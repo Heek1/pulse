@@ -106,7 +106,7 @@ flowchart LR
 | | Threat | Mitigation | Status |
 |---|---|---|---|
 | **S/E** | Unauthenticated access to Redis | `requirepass`, never published beyond the internal network (Compose binds to `127.0.0.1`) | ✅ M0 |
-| **T** | Poison message blocks the consumer group | Validation at ingest; worker moves an entry to `pulse:spans:dead` after 3 failures | ✅ unreadable entries (M1), 🗓 repeated failures (M1) |
+| **T** | Poison message blocks the consumer group | Validation at ingest; worker moves an entry to `pulse:spans:dead` after 3 failures | ✅ M1 (decision 0012) |
 | **D** | Redis restart loses accepted spans | Append-only file enabled; entries acknowledged only after the PostgreSQL commit | ✅ AOF (M0), 🗓 ack |
 | **I** | Live events leak across tenants | Pub/Sub channels and SignalR groups keyed by `project_id`, membership checked on join | 🗓 M5 |
 
@@ -116,7 +116,7 @@ flowchart LR
 |---|---|---|---|
 | **T** | Replayed or duplicated entries double-count cost | Idempotent writes: `(project_id, span_id, started_at)` key, `ON CONFLICT DO NOTHING` via staging table | ✅ M1 (decisions 0008, 0011) |
 | **T** | Crafted span content breaks SQL | Binary `COPY` and parameterised statements only; no string-built SQL | ✅ M1 |
-| **D** | Crash loses in-flight work | Acknowledge after commit; `XAUTOCLAIM` re-delivers pending entries to a live worker | ✅ ack after commit (M1), 🗓 `XAUTOCLAIM` (M1) |
+| **D** | Crash loses in-flight work | Acknowledge after commit; `XAUTOCLAIM` re-delivers pending entries to a live worker | ✅ M1 (decisions 0011, 0012) |
 | **S/I** | Alert webhooks used for SSRF into the internal network | HTTPS only; resolve DNS, block private, loopback, link-local and metadata ranges *after* resolution; pin the resolved address; timeouts and response size limits | 🗓 M5 |
 | **S** | Receivers cannot tell real webhooks from forged ones | HMAC-SHA256 signature over timestamp + body; replay window | 🗓 M5 |
 

@@ -130,7 +130,7 @@ sequenceDiagram
 - **Fast acknowledgement:** the API never touches PostgreSQL on the hot path; target p99 under 20 ms.
 - **Backpressure:** if the stream grows past a limit, the API answers `429` with `Retry-After`; the SDK keeps the batch and backs off. Nothing is dropped silently.
 - **Crash safety:** an entry is acknowledged only after it is committed. If a worker dies, pending entries are claimed by another worker (`XAUTOCLAIM`).
-- **Poison messages:** a batch that fails three times goes to `pulse:spans:dead` with the error, visible in the dashboard.
+- **Poison messages:** a failing batch is retried entry by entry; an entry that fails three times *because of its data* goes to `pulse:spans:dead` with the error, visible in the dashboard. Connectivity failures are never counted, so an outage delays data but never dead-letters it ([decision 0012](decisions/0012-worker-reliability.md)).
 - **OpenTelemetry (v1.0):** a second endpoint accepts OTLP/HTTP with the GenAI semantic conventions, so apps already instrumented with OpenTelemetry can send to Pulse without the SDK.
 
 ---
