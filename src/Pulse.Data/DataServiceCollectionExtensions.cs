@@ -83,6 +83,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<PriceCatalog>();
         services.TryAddSingleton<TraceDayAssigner>();
         services.TryAddSingleton<SpanBatchWriter>();
+        services.TryAddSingleton<ISpanBatchWriter>(serviceProvider => serviceProvider.GetRequiredService<SpanBatchWriter>());
 
         services.TryAddSingleton<ApiKeyHasher>();
         services.TryAddSingleton<ApiKeyAuthenticator>();

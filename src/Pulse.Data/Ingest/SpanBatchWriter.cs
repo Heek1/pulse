@@ -22,7 +22,7 @@ public sealed partial class SpanBatchWriter(
     TraceDayAssigner assigner,
     PartitionManager partitions,
     TimeProvider time,
-    ILogger<SpanBatchWriter> logger)
+    ILogger<SpanBatchWriter> logger) : ISpanBatchWriter
 {
     private const string StagingTable = "pulse_staging_spans";
 
@@ -319,6 +319,13 @@ public sealed partial class SpanBatchWriter(
                 newer ? seenAt : SeenAt);
         }
     }
+}
+
+/// <summary>Stores accepted batches; implemented by <see cref="SpanBatchWriter"/>.</summary>
+public interface ISpanBatchWriter
+{
+    /// <summary>Stores the envelopes in one transaction; idempotent.</summary>
+    Task<SpanWriteResult> WriteAsync(IReadOnlyList<IngestEnvelope> envelopes, CancellationToken cancellationToken);
 }
 
 /// <summary>Outcome of one write.</summary>

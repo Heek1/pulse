@@ -12,6 +12,9 @@ public sealed class RedisKeys(string prefix)
     /// <summary>Entries that failed processing repeatedly, with the error.</summary>
     public RedisKey DeadLetterStream { get; } = prefix + "spans:dead";
 
+    /// <summary>Hash of stream entry id → number of non-transient processing failures.</summary>
+    public RedisKey FailureCounts { get; } = prefix + "spans:failures";
+
     /// <summary>A token bucket for rate limiting.</summary>
     public RedisKey RateLimit(string bucket) => prefix + "rl:" + bucket;
 
