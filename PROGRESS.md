@@ -12,7 +12,7 @@
 
 **Milestone 1 — Data path (MVP core)**
 
-- [ ] .NET SDK policy: `global.json` as a minimum, CI on the newest 10.0.4xx patch (replaces closed Dependabot #3)
+- [x] .NET SDK policy: `global.json` as a minimum, CI on the newest 10.0.4xx patch (replaces closed Dependabot #3)
 - [ ] `docs/THREAT-MODEL.md` v1 (STRIDE per component)
 - [ ] Data model and EF Core migrations; daily partitions on `traces`/`spans` with a maintenance job; `model_prices` with seed prices
 - [ ] `POST /v1/spans`: API-key auth (Argon2id, cached 60 s), strict schema, limits (≤ 1 MB, ≤ 500 spans, gzip-bomb safe), rate limits (Redis token bucket, `429` + `Retry-After`), `XADD` to `pulse:spans`, backpressure
@@ -22,10 +22,11 @@
 
 ## In flight
 
-- PR [#4](https://github.com/Heek1/pulse/pull/4) (`feat/docker-compose`): waiting for CI, then squash-merge.
-- Next step after it merges: branch `chore/sdk-floor` → `global.json` stays `10.0.401` as a floor; `ci.yml` uses `setup-dotnet` with `dotnet-version: 10.0.4xx`; remove the `dotnet-sdk` Dependabot entry; short decision record. Then start the threat model.
+- Next step: branch `docs/threat-model` → `docs/THREAT-MODEL.md` v1 (assets, trust boundaries, STRIDE per component, mitigations mapped to milestones), link it from `SECURITY.md` and `README.md`.
 
 ## Done
+
+- [#5](https://github.com/Heek1/pulse/pull/5) .NET SDK floor policy (decision 0007); Dependabot #3 closed with the reasoning.
 
 - [#4](https://github.com/Heek1/pulse/pull/4) Distroless images (one `Dockerfile`), Docker Compose stack with hardening, CI smoke test, Dependabot for images. **Milestone 0 complete.**
 - [#2](https://github.com/Heek1/pulse/pull/2) .NET solution: `Pulse.Api`, `Pulse.Worker`, `Pulse.Core`, `Pulse.Data`, `Pulse.Hosting`; `/healthz` + `/readyz`; 43 unit and Testcontainers integration tests (96 % line coverage); CI with coverage gate and badge; CodeQL C#.

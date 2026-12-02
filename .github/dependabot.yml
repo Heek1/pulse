@@ -71,15 +71,6 @@ updates:
       - dependency-name: "redis"
         update-types: ["version-update:semver-major"]
 
-  - package-ecosystem: dotnet-sdk
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    labels: [dependencies]
-    commit-message:
-      prefix: chore
-      include: scope
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
+  # No `dotnet-sdk` entry: global.json is a minimum, not a pin. CI installs the
+  # newest 10.0.4xx patch and the Docker SDK image is pinned by digest above
+  # (docs/decisions/0007).
