@@ -32,6 +32,11 @@ def answer(ticket: str) -> str:
 - **Async-aware.** Context propagates with `contextvars`, so nesting survives
   `await` and `asyncio` tasks. `trace` and `span` work as decorators on sync
   and async functions, and as `with` / `async with` blocks.
+- **Every span fits the ingest contract.** Pulse rejects a whole batch when one
+  span is invalid, so the SDK cleans each span before it is queued: names lose
+  control characters, attributes are cut to 64 values within 16 KiB, and
+  content is copied when captured. Content over 32 KiB is replaced by a
+  preview marker, and requests are split to stay under 1 MiB.
 
 ## Configuration
 

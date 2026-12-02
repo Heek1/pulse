@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from pulse._config import Config
 from pulse._version import __version__
+from pulse._wire import MAX_BODY_BYTES
 
 logger = logging.getLogger("pulse")
 
@@ -144,7 +145,14 @@ class BatchExporter:
             logger.exception("pulse: dropped %d spans after an unexpected error", len(batch))
 
     def _send(self, batch: list[dict[str, Any]]) -> None:
-        body = gzip.compress(json.dumps({"spans": batch}, separators=(",", ":"), default=str).encode())
+        raw = json.dumps({"spans": batch}, separators=(",", ":"), default=str).encode()
+        if len(raw) > MAX_BODY_BYTES and len(batch) > 1:
+            # The API refuses bodies over 1 MiB without retry; halves are sent separately.
+            middle = len(batch) // 2
+            self._send(batch[:middle])
+            self._send(batch[middle:])
+            return
+        body = gzip.compress(raw)
         headers = {
             "Content-Type": "application/json",
             "Content-Encoding": "gzip",
