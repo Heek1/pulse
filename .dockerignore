@@ -1,0 +1,27 @@
+# Keep the build context small and free of secrets. The Dockerfile copies only
+# what it needs, but everything here is never even sent to the daemon.
+PROMPT.md
+.git/
+.github/
+.vs/
+.idea/
+.vscode/
+.nuget/
+**/bin/
+**/obj/
+**/TestResults/
+coverage/
+tests/
+docs/
+web/
+sdk/
+examples/
+deploy/
+**/node_modules/
+**/*.md
+.env
+.env.*
+**/*.pfx
+**/*.key
+**/*.pem
+**/appsettings.Development.json

@@ -19,7 +19,15 @@ git clone https://github.com/Heek1/pulse.git
 cd pulse
 docker compose up -d --build      # Postgres, Redis, API, worker
 curl http://localhost:8080/readyz # {"status":"Healthy",...}
+curl http://localhost:8081/readyz # the worker
 ```
+
+If a port is already taken on your machine, copy `.env.example` to `.env` and
+change `PULSE_API_PORT` (or the other ports) there.
+
+To run a service from your IDE instead, start only the stores with
+`docker compose up -d postgres redis` and run `dotnet run --project src/Pulse.Api`
+(it listens on `http://localhost:5080`; the worker on `5081`).
 
 Run the .NET tests (Docker must be running for the integration tests):
 

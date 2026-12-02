@@ -1,0 +1,4 @@
+# `docker compose up -d --build` from the repository root starts the full local
+# stack. The definition lives in deploy/docker-compose.yml.
+include:
+  - deploy/docker-compose.yml
