@@ -8,8 +8,9 @@ internal static class ConnectionSettings
 {
     /// <summary>
     /// Tags PostgreSQL connections with the service name, so <c>pg_stat_activity</c>
-    /// shows which Pulse process holds each connection. An explicit
-    /// <c>Application Name</c> in the configuration wins.
+    /// shows which Pulse process holds each connection, and turns off GSS encryption
+    /// negotiation: the distroless images ship no Kerberos library, and probing for
+    /// it only prints errors. Explicit settings in the configuration win.
     /// </summary>
     public static string ForPostgres(string connectionString, string clientName)
     {
@@ -17,6 +18,11 @@ internal static class ConnectionSettings
         if (string.IsNullOrEmpty(builder.ApplicationName))
         {
             builder.ApplicationName = clientName;
+        }
+
+        if (!connectionString.Contains("gss", StringComparison.OrdinalIgnoreCase))
+        {
+            builder.GssEncryptionMode = GssEncryptionMode.Disable;
         }
 
         return builder.ConnectionString;
