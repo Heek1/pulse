@@ -1,0 +1,187 @@
+# Pulse threat model
+
+- **Version:** 1 (2026-12-02), written at the start of Milestone 1
+- **Method:** STRIDE per component, then mitigations mapped to where they are
+  implemented and how they are tested
+- **Keep current:** every pull request that adds an endpoint, a data store, an
+  outbound call or a new kind of secret updates this document
+
+Status legend: ✅ implemented and tested · 🔨 in progress · 🗓 planned (milestone)
+
+---
+
+## 1. What we protect
+
+| Asset | Why it matters | Where it lives |
+|---|---|---|
+| **Trace content** (prompts, outputs, tool arguments) | Can contain customer PII, secrets pasted into prompts, business data | SDK memory → ingest → Redis stream → `spans.input/output` |
+| **Ingest API keys** (`pk_…`) | Let anyone write data into a project and spend its rate budget | Customer apps; Pulse stores prefix + Argon2id hash only |
+| **Provider API keys** (Replay) | Spend the customer's money at OpenAI / Anthropic / Google | Encrypted at rest (ASP.NET Data Protection), server-side only |
+| **Dashboard sessions** | Full read access to a tenant's traces and settings | Browser cookie (HttpOnly) |
+| **Tenant boundaries** | One organisation must never see another's data | Every query scoped by `project_id` |
+| **Budgets, guard policy, alert rules** | Changing them can block a customer's production traffic or silence alerts | PostgreSQL, audit-logged |
+| **Audit log integrity** | Evidence of who changed what | Hash-chained table |
+| **Ingest availability** | If ingest is slow, SDK buffers grow; if down, data is lost after retries | API + Redis |
+| **Build and release pipeline** | A compromised build ships malicious SDKs to every customer | GitHub Actions, package registries |
+
+## 2. Actors
+
+- **Legitimate SDK** in a customer application (holds one project's API key).
+- **Dashboard user** signed in with GitHub, member of one or more organisations.
+- **External attacker** on the internet with no credentials.
+- **Attacker with a leaked API key** for one project.
+- **Malicious or compromised tenant** with valid credentials who targets other tenants.
+- **Prompt injector:** anyone who can put text into an LLM conversation that a
+  customer's app later traces (end users of the customer's product).
+- **Compromised dependency or CI action.**
+
+## 3. Trust boundaries
+
+```mermaid
+flowchart LR
+    subgraph Customer["Customer infrastructure (untrusted to Pulse)"]
+        APP["App + SDK"]
+    end
+    subgraph Internet["Internet"]
+        BROWSER["Browser"]
+        GH["GitHub OAuth"]
+        PROV["Model providers"]
+        HOOK["Webhook receivers"]
+    end
+    subgraph Pulse["Pulse deployment"]
+        API["Ingest / Query API"]
+        WEB["Dashboard"]
+        subgraph Internal["Internal network"]
+            REDIS[("Redis")]
+            PG[("PostgreSQL")]
+            WORKER["Worker"]
+        end
+    end
+    APP -- "TB1: HTTPS + API key" --> API
+    BROWSER -- "TB2: HTTPS + session cookie" --> WEB
+    WEB --> API
+    API -- "TB3" --> REDIS
+    API --> PG
+    WORKER --> REDIS
+    WORKER --> PG
+    WORKER -- "TB4: outbound HTTPS" --> HOOK
+    API -- "TB4: outbound HTTPS (Replay)" --> PROV
+    API -- "TB5: OAuth" --> GH
+```
+
+- **TB1** SDK → ingest: everything in a span batch is attacker-controllable.
+- **TB2** browser → dashboard/query API: classic web boundary (CSRF, XSS, session theft).
+- **TB3** API/worker → Redis/PostgreSQL: internal; still authenticated, never exposed publicly.
+- **TB4** Pulse → third parties: outbound requests to URLs or providers chosen by tenants (SSRF risk).
+- **TB5** Pulse ↔ GitHub OAuth: identity provider.
+
+## 4. STRIDE by component
+
+### 4.1 SDKs (Python, TypeScript)
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **I** | Sensitive prompt content leaves the customer's app | Privacy Shield masks emails, phones, IBANs, Luhn-valid cards, API keys, JWTs and custom patterns *before* sending; `capture_content=False` sends metadata only | 🗓 M2 |
+| **I** | Masked values become unlinkable, making debugging impossible — pressure to disable masking | Deterministic HMAC placeholders per project (same email → same token) | 🗓 M2 |
+| **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | 🗓 M2 |
+| **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key, cached; failure fails open unless configured otherwise | 🗓 M5 |
+| **S** | Key embedded in client-side code (browser) | Docs: server-side only; keys are write-only (cannot read data) | 🗓 M2 |
+
+### 4.2 Ingest API (`POST /v1/spans`, later OTLP)
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **S** | Forged or guessed API keys | `pk_<prefix>_<secret>`, 256-bit secret, Argon2id hash, constant-time comparison, prefix lookup | 🗓 M1 |
+| **S** | Brute force of keys | Per-IP rate limit on authentication failures; keys high-entropy | 🗓 M1 |
+| **T** | Batch claims another project's `project_id` | `project_id` is taken **only** from the authenticated key; any client-supplied project field is rejected | 🗓 M1 |
+| **R** | Tenant denies sending data | Ingest accepted counts per key; `last_used_at` per key | 🗓 M1 |
+| **I** | Error messages reveal internals | Problem-details errors with stable codes, no stack traces; health endpoints expose status only | ✅ health (M0), 🗓 ingest |
+| **D** | Oversized or compressed-bomb batches exhaust memory | ≤ 1 MB compressed and decompressed, ≤ 500 spans, streaming decompression with a hard limit, per-field size caps, unknown fields rejected | 🗓 M1 |
+| **D** | Flood from one key or IP | Redis token bucket per key and per IP, `429` + `Retry-After` | 🗓 M1 |
+| **D** | Workers fall behind, stream grows without bound | Stream length limit → `429` backpressure (SDK keeps the batch and retries) | 🗓 M1 |
+| **E** | Revoked key keeps working | Key cache ≤ 60 s; revocation is effective within a minute (documented) | 🗓 M1 |
+
+### 4.3 Redis (stream, pub/sub, rate limits)
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **S/E** | Unauthenticated access to Redis | `requirepass`, never published beyond the internal network (Compose binds to `127.0.0.1`) | ✅ M0 |
+| **T** | Poison message blocks the consumer group | Validation at ingest; worker moves an entry to `pulse:spans:dead` after 3 failures | 🗓 M1 |
+| **D** | Redis restart loses accepted spans | Append-only file enabled; entries acknowledged only after the PostgreSQL commit | ✅ AOF (M0), 🗓 ack |
+| **I** | Live events leak across tenants | Pub/Sub channels and SignalR groups keyed by `project_id`, membership checked on join | 🗓 M5 |
+
+### 4.4 Worker
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **T** | Replayed or duplicated entries double-count cost | Idempotent writes: `(project_id, span_id, started_at)` key, `ON CONFLICT DO NOTHING` via staging table | 🗓 M1 |
+| **T** | Crafted span content breaks SQL | Binary `COPY` and parameterised statements only; no string-built SQL | 🗓 M1 |
+| **D** | Crash loses in-flight work | Acknowledge after commit; `XAUTOCLAIM` re-delivers pending entries to a live worker | 🗓 M1 |
+| **S/I** | Alert webhooks used for SSRF into the internal network | HTTPS only; resolve DNS, block private, loopback, link-local and metadata ranges *after* resolution; pin the resolved address; timeouts and response size limits | 🗓 M5 |
+| **S** | Receivers cannot tell real webhooks from forged ones | HMAC-SHA256 signature over timestamp + body; replay window | 🗓 M5 |
+
+### 4.5 PostgreSQL
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **I** | Cross-tenant reads | Every query takes `project_id` derived from key or membership; repository methods require it; an adversarial integration suite tries cross-tenant reads/writes and must fail closed | 🗓 M1 (suite), M3 (dashboard) |
+| **T** | SQL injection | EF Core / Npgsql parameters only; Ask Pulse compiles to a typed filter, never SQL | 🗓 M1, M5 |
+| **I** | Retained data outlives its purpose | Per-project retention enforced by dropping daily partitions; export and delete endpoints | 🗓 M1 (partitions), M6 (export/delete) |
+| **D** | Unbounded queries | Time-bounded queries (partition pruning), cursor pagination, statement timeouts | 🗓 M1/M3 |
+| **R** | Admin changes cannot be attributed | Hash-chained audit log of keys, members, budgets, settings, replay | 🗓 M5 |
+
+### 4.6 Query API, SignalR and dashboard
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **S** | Session theft | GitHub OAuth; `Secure`, `HttpOnly`, `SameSite=Lax` cookies; session rotated at sign-in | 🗓 M3 |
+| **T** | CSRF on state-changing endpoints | Antiforgery tokens on every non-GET dashboard endpoint, plus `SameSite` | 🗓 M3 |
+| **T/I** | XSS via trace content (prompts are attacker-controlled text) | Trace content rendered as text only (React escaping, no `dangerouslySetInnerHTML`); strict CSP with nonces; `frame-ancestors 'none'` | 🗓 M3 |
+| **I** | API keys or provider keys shown again or sent to the browser | Ingest keys shown once at creation; provider keys never leave the server | 🗓 M3, M6 |
+| **E** | Member performs owner-only actions | Role checks (`owner`/`member`) on every administrative endpoint, tested | 🗓 M3 |
+| **I** | Clickjacking, MIME sniffing, referrer leaks | HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `frame-ancestors 'none'` | 🗓 M3 |
+| **D** | Live view floods the browser | Server-side rate cap per connection; client renders at a capped rate | 🗓 M5 |
+
+### 4.7 Ask Pulse (natural-language queries)
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **T/E** | Prompt injection makes the model emit a harmful query | The model only ever sees field names and the user's question — **never trace content**; output is JSON validated against a strict schema and an allow-list of fields and operators, then executed through the normal parameterised query layer scoped to the user's project | 🗓 M5 |
+| **I** | Question text sent to a third-party model | Opt-in per project; deterministic rule-based parser works without any model | 🗓 M5 |
+
+### 4.8 Replay (re-running a recorded call on another model)
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **I** | Provider keys stolen from the database | Encrypted at rest with ASP.NET Data Protection (key ring outside the table), never logged, never returned to clients | 🗓 M6 |
+| **D** | Replay abused to burn the customer's provider credits | Owner-only, rate-limited per project, each call audit-logged | 🗓 M6 |
+| **S** | Replay used as an SSRF proxy | Fixed allow-list of provider base URLs; no user-supplied endpoints | 🗓 M6 |
+
+### 4.9 Build, release and supply chain
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **T** | Compromised or retagged GitHub Action | Actions pinned by commit SHA; Dependabot updates; least-privilege `permissions`; `persist-credentials: false` | ✅ M0 |
+| **T** | Malicious or vulnerable dependency | Central package versions, committed lockfiles, locked-mode restore in CI, dependency review (vulnerabilities + licences), CodeQL | ✅ M0 |
+| **I** | Secrets committed to the repository | gitleaks over full history on every PR and push; GitHub secret scanning with push protection | ✅ M0 |
+| **T** | Tampered tool binaries in CI | gitleaks and actionlint downloaded with SHA-256 verification | ✅ M0 |
+| **E** | Container breakout or privilege escalation | Distroless chiseled images, non-root UID, read-only root filesystem, all capabilities dropped, `no-new-privileges`; asserted in CI | ✅ M0 |
+| **T** | Malicious SDK release | Publishing from tagged CI only, trusted publishing / provenance once registry accounts exist | 🗓 M6 (needs Vlad's registry accounts) |
+
+## 5. Assumptions and out of scope
+
+- TLS termination is provided by the hosting platform or a reverse proxy in front
+  of the API; Pulse services speak plain HTTP inside the deployment.
+- PostgreSQL and Redis are never reachable from the internet.
+- A tenant fully controls what its own SDK sends; Pulse protects *other*
+  tenants and Pulse itself from that data, not a tenant from itself (beyond
+  Privacy Shield).
+- Volumetric DDoS protection belongs to the hosting edge, not to Pulse.
+
+## 6. Residual risks
+
+| Risk | Why it remains | Plan |
+|---|---|---|
+| Key revocation takes up to 60 s | Keys are cached to keep ingest off the database | Publish revocations over Redis to evict caches immediately (M5) |
+| Privacy Shield is pattern-based | Free-text PII (names, addresses) is not reliably detectable with patterns | Document clearly; `capture_content=False` for strict environments |
+| Trace content is stored in PostgreSQL `jsonb` unencrypted | Encrypting at rest per column breaks search and adds key management | Rely on disk encryption of the managed database; retention by partition drop |
