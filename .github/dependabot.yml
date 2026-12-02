@@ -41,6 +41,36 @@ updates:
       - dependency-name: "Npgsql*"
         update-types: ["version-update:semver-major"]
 
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # Base images follow the .NET 10 LTS line (docs/decisions/0002).
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # PostgreSQL 17 and Redis 7 are the supported majors; upgrades are deliberate.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:

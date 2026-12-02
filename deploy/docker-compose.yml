@@ -1,0 +1,101 @@
+# Pulse local stack: PostgreSQL, Redis, the API and the worker.
+#
+#   docker compose up -d --build        (from the repository root)
+#   curl http://localhost:8080/readyz   # API
+#   curl http://localhost:8081/readyz   # worker
+#
+# Every port is bound to 127.0.0.1; host ports can be changed in `.env` if one
+# is already taken on your machine. The default credentials are development
+# placeholders; override them with a `.env` file (see `.env.example`) and never
+# reuse them anywhere reachable from a network (docs/decisions/0006).
+
+name: pulse
+
+x-pulse-service: &pulse-service
+  restart: unless-stopped
+  # Hardening: read-only root filesystem, no Linux capabilities, no privilege
+  # escalation. The images already run as an unprivileged user.
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=pulse;Username=pulse;Password=${POSTGRES_PASSWORD:-pulse-dev-password}
+    ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:-pulse-dev-password}
+  healthcheck:
+    test: ["CMD", "/app/pulse", "--probe", "http://127.0.0.1:8080/readyz"]
+    interval: 10s
+    timeout: 5s
+    start_period: 20s
+    retries: 5
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pulse
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulse-dev-password}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username=pulse --dbname=pulse"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 10
+
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    # Append-only file: the ingest stream must survive a Redis restart.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-pulse-dev-password}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-pulse-dev-password}
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+
+  api:
+    <<: *pulse-service
+    image: pulse-api:local
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        PROJECT: Pulse.Api
+    ports:
+      - "127.0.0.1:${PULSE_API_PORT:-8080}:8080"
+
+  worker:
+    <<: *pulse-service
+    image: pulse-worker:local
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        PROJECT: Pulse.Worker
+    ports:
+      - "127.0.0.1:${PULSE_WORKER_PORT:-8081}:8080"
+
+volumes:
+  postgres-data:
+  redis-data:
