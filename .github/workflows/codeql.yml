@@ -26,9 +26,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # More languages are added as their code lands (csharp, python,
+          # More languages are added as their code lands (python,
           # javascript-typescript); see docs/decisions/0003.
           - language: actions
+            build-mode: none
+          - language: csharp
             build-mode: none
     steps:
       - name: Checkout

@@ -208,12 +208,15 @@ Each step is behind an interface in `Pulse.Core`, so it does not touch the API c
 pulse/
 ├── src/
 │   ├── Pulse.Api/          # ingest + query endpoints, SignalR hub, auth
-│   ├── Pulse.Worker/       # stream consumers, pricing, rollups, alerts
+│   ├── Pulse.Worker/       # stream consumers, pricing, rollups, alerts (+ /healthz, /readyz)
 │   ├── Pulse.Core/         # domain model, pricing, interfaces
-│   └── Pulse.Data/         # EF Core (config tables), Npgsql COPY, migrations, partition maintenance
+│   ├── Pulse.Data/         # PostgreSQL: EF Core (config tables), Npgsql COPY, migrations, partitions;
+│   │                       # Redis: ingest stream, pub/sub, rate-limit buckets
+│   └── Pulse.Hosting/      # shared hosting: health endpoints, container probe, logging, hardening
 ├── tests/
 │   ├── Pulse.UnitTests/
 │   └── Pulse.IntegrationTests/   # Testcontainers: real Postgres + Redis
+│                                 # (layout decisions: docs/decisions/0004)
 ├── sdk/
 │   ├── python/             # pulse-sdk (PyPI)
 │   └── typescript/         # @pulse/sdk (npm)

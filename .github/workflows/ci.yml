@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+  # Minimum line coverage for the .NET services (PROMPT quality bar: 80 %).
+  COVERAGE_THRESHOLD: "80"
+
+jobs:
+  dotnet:
+    name: .NET build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET (version from global.json)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore (locked)
+        run: |
+          dotnet restore Pulse.slnx --locked-mode
+          dotnet tool restore
+
+      - name: Check formatting and code style
+        run: dotnet format Pulse.slnx --verify-no-changes --no-restore
+
+      - name: Build (warnings are errors)
+        run: dotnet build Pulse.slnx --configuration Release --no-restore
+
+      - name: Test with coverage (Testcontainers runs real Postgres and Redis)
+        run: >-
+          dotnet test --solution Pulse.slnx --configuration Release --no-build
+          --results-directory "$RUNNER_TEMP/test-results"
+          --report-trx
+          --coverlet --coverlet-output-format cobertura
+          --coverlet-include "[Pulse.*]*" --coverlet-exclude "[Pulse.*Tests]*"
+
+      - name: Coverage report
+        if: ${{ !cancelled() }}
+        run: |
+          dotnet reportgenerator \
+            -reports:"$RUNNER_TEMP/test-results/*.cobertura.*.xml" \
+            -targetdir:coverage/report \
+            -reporttypes:"Cobertura;JsonSummary;MarkdownSummaryGithub;HtmlInline" \
+            -verbosity:Warning
+          cat coverage/report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce coverage threshold and build badge
+        run: |
+          line=$(jq -r '.summary.linecoverage' coverage/report/Summary.json)
+          echo "Line coverage: ${line} % (threshold ${COVERAGE_THRESHOLD} %)"
+          if awk -v l="$line" -v t="$COVERAGE_THRESHOLD" 'BEGIN { exit !(l < t) }'; then
+            echo "::error::Line coverage ${line} % is below ${COVERAGE_THRESHOLD} %"
+            exit 1
+          fi
+          color=$(awk -v l="$line" 'BEGIN {
+            if (l >= 90) print "brightgreen"; else if (l >= 80) print "green";
+            else if (l >= 70) print "yellowgreen"; else if (l >= 60) print "yellow"; else print "red" }')
+          mkdir -p coverage/badge
+          jq -n --arg message "$(printf '%.0f%%' "$line")" --arg color "$color" \
+            '{schemaVersion: 1, label: "coverage", message: $message, color: $color}' \
+            > coverage/badge/coverage-dotnet.json
+          cat coverage/badge/coverage-dotnet.json
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-dotnet
+          path: coverage/
+          retention-days: 14
+
+      - name: Upload test results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-dotnet
+          path: ${{ runner.temp }}/test-results/
+          retention-days: 14
+
+  coverage-badge:
+    name: Publish coverage badge
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: dotnet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # pushes the badge JSON to the `badges` branch only
+    concurrency:
+      group: coverage-badge
+      cancel-in-progress: false
+    steps:
+      - name: Checkout the badges branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: badges
+
+      - name: Download coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-dotnet
+          path: ${{ runner.temp }}/coverage
+
+      - name: Commit the badge if it changed
+        run: |
+          cp "$RUNNER_TEMP/coverage/badge/coverage-dotnet.json" coverage-dotnet.json
+          git add coverage-dotnet.json
+          if git diff --cached --quiet; then
+            echo "Badge unchanged."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "chore: update .NET coverage badge for ${GITHUB_SHA::7}"
+          git push origin HEAD:badges

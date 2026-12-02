@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the real API and worker against real PostgreSQL and Redis (Testcontainers). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.Redis" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Both hosts define a top-level Program; aliases keep them apart. -->
+    <ProjectReference Include="..\..\src\Pulse.Api\Pulse.Api.csproj" Aliases="api" />
+    <ProjectReference Include="..\..\src\Pulse.Worker\Pulse.Worker.csproj" Aliases="worker" />
+  </ItemGroup>
+</Project>

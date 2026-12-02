@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Ingest and query API, SignalR hub, dashboard authentication. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Pulse.Data\Pulse.Data.csproj" />
+    <ProjectReference Include="..\Pulse.Hosting\Pulse.Hosting.csproj" />
+  </ItemGroup>
+</Project>

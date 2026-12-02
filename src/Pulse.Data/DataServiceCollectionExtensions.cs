@@ -1,0 +1,68 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using Pulse.Core.Diagnostics;
+using Pulse.Data.Health;
+using StackExchange.Redis;
+
+namespace Pulse.Data;
+
+/// <summary>Registers PostgreSQL and Redis clients and their readiness checks.</summary>
+public static class DataServiceCollectionExtensions
+{
+    /// <summary>Upper bound for one readiness check, so a hung dependency cannot hang the probe.</summary>
+    internal static readonly TimeSpan HealthCheckTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Adds a pooled <see cref="NpgsqlDataSource"/>, a shared
+    /// <see cref="IConnectionMultiplexer"/>, and readiness checks for both.
+    /// Connection strings are read from configuration when first needed and
+    /// validated when the host starts, so a missing value fails fast with a clear message.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="clientName">Service name reported to PostgreSQL and Redis, e.g. <c>pulse-api</c>.</param>
+    public static IServiceCollection AddPulseData(this IServiceCollection services, string clientName)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientName);
+
+        services.AddOptions<DataOptions>()
+            .Configure<IConfiguration>(static (options, configuration) =>
+            {
+                options.PostgresConnectionString = configuration.GetConnectionString(DataOptions.PostgresName) ?? string.Empty;
+                options.RedisConnectionString = configuration.GetConnectionString(DataOptions.RedisName) ?? string.Empty;
+            })
+            .Validate(
+                static options => !string.IsNullOrWhiteSpace(options.PostgresConnectionString),
+                "Connection string 'Postgres' is missing. Set ConnectionStrings__Postgres.")
+            .Validate(
+                static options => !string.IsNullOrWhiteSpace(options.RedisConnectionString),
+                "Connection string 'Redis' is missing. Set ConnectionStrings__Redis.")
+            .ValidateOnStart();
+
+        services.AddSingleton(serviceProvider =>
+        {
+            var options = serviceProvider.GetRequiredService<IOptions<DataOptions>>().Value;
+            var builder = new NpgsqlDataSourceBuilder(ConnectionSettings.ForPostgres(options.PostgresConnectionString, clientName));
+            builder.UseLoggerFactory(serviceProvider.GetRequiredService<ILoggerFactory>());
+            return builder.Build();
+        });
+
+        services.AddSingleton<IConnectionMultiplexer>(serviceProvider =>
+        {
+            var options = serviceProvider.GetRequiredService<IOptions<DataOptions>>().Value;
+            var configuration = ConnectionSettings.ForRedis(options.RedisConnectionString, clientName);
+            configuration.LoggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
+            return ConnectionMultiplexer.Connect(configuration);
+        });
+
+        services.AddHealthChecks()
+            .AddCheck<PostgresHealthCheck>("postgres", HealthStatus.Unhealthy, [HealthTags.Ready], HealthCheckTimeout)
+            .AddCheck<RedisHealthCheck>("redis", HealthStatus.Unhealthy, [HealthTags.Ready], HealthCheckTimeout);
+
+        return services;
+    }
+}
