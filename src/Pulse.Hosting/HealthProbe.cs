@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Pulse.Hosting;
 
 /// <summary>
@@ -65,17 +67,8 @@ public static class HealthProbe
         }
     }
 
-    private static bool TryParseLoopbackHttp(string value, out Uri uri)
-    {
-        if (Uri.TryCreate(value, UriKind.Absolute, out var parsed)
-            && parsed.Scheme == Uri.UriSchemeHttp
-            && parsed.IsLoopback)
-        {
-            uri = parsed;
-            return true;
-        }
-
-        uri = null!;
-        return false;
-    }
+    private static bool TryParseLoopbackHttp(string value, [NotNullWhen(true)] out Uri? uri) =>
+        Uri.TryCreate(value, UriKind.Absolute, out uri)
+        && uri.Scheme == Uri.UriSchemeHttp
+        && uri.IsLoopback;
 }
