@@ -41,6 +41,19 @@ updates:
       - dependency-name: "Npgsql*"
         update-types: ["version-update:semver-major"]
 
+  - package-ecosystem: pip
+    directory: /sdk/python
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      python-dev-tools:
+        patterns: ["*"]
+
   - package-ecosystem: docker
     directory: /
     schedule:
