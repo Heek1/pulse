@@ -5,8 +5,16 @@
   -->
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="EFCore.NamingConventions" />
     <PackageReference Include="Npgsql" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="StackExchange.Redis" />
+    <!-- Design-time only (dotnet ef migrations); not shipped. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Seed\model-prices.json" LogicalName="Pulse.Data.Seed.model-prices.json" />
   </ItemGroup>
 
   <ItemGroup>
@@ -15,5 +23,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Pulse.UnitTests" />
+    <InternalsVisibleTo Include="Pulse.IntegrationTests" />
   </ItemGroup>
 </Project>

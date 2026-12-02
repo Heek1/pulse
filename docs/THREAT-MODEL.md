@@ -126,7 +126,7 @@ flowchart LR
 |---|---|---|---|
 | **I** | Cross-tenant reads | Every query takes `project_id` derived from key or membership; repository methods require it; an adversarial integration suite tries cross-tenant reads/writes and must fail closed | 🗓 M1 (suite), M3 (dashboard) |
 | **T** | SQL injection | EF Core / Npgsql parameters only; Ask Pulse compiles to a typed filter, never SQL | 🗓 M1, M5 |
-| **I** | Retained data outlives its purpose | Per-project retention enforced by dropping daily partitions; export and delete endpoints | 🗓 M1 (partitions), M6 (export/delete) |
+| **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); export and delete endpoints | ✅ partitions (M1), 🗓 export/delete (M6) |
 | **D** | Unbounded queries | Time-bounded queries (partition pruning), cursor pagination, statement timeouts | 🗓 M1/M3 |
 | **R** | Admin changes cannot be attributed | Hash-chained audit log of keys, members, budgets, settings, replay | 🗓 M5 |
 

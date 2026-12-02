@@ -1,0 +1,44 @@
+using Pulse.Data.Partitions;
+
+namespace Pulse.Worker;
+
+/// <summary>
+/// Runs <see cref="PartitionManager"/> at start-up and then hourly: creates
+/// tomorrow's partitions long before midnight and drops expired ones. A failed
+/// run is retried after a minute rather than an hour.
+/// </summary>
+internal sealed partial class PartitionMaintenanceService(
+    PartitionManager partitions,
+    TimeProvider time,
+    ILogger<PartitionMaintenanceService> logger) : BackgroundService
+{
+    internal static readonly TimeSpan Interval = TimeSpan.FromHours(1);
+    internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(1);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var succeeded = await RunOnceAsync(stoppingToken);
+            await Task.Delay(succeeded ? Interval : RetryInterval, time, stoppingToken);
+        }
+    }
+
+    /// <summary>One maintenance pass; never throws except on shutdown.</summary>
+    internal async Task<bool> RunOnceAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await partitions.MaintainAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogFailed(logger, exception);
+            return false;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Partition maintenance failed; retrying in a minute")]
+    private static partial void LogFailed(ILogger logger, Exception exception);
+}

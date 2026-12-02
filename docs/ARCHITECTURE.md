@@ -72,29 +72,32 @@ memberships   (org_id, user_id, role: owner|member)
 projects      (id, org_id, name, slug, retention_days, created_at)
 api_keys      (id, project_id, prefix, secret_hash, name, created_at, last_used_at, revoked_at)
 
-traces  (project_id, trace_id, name, started_at, ended_at, status,
-         user_ref, session_ref, tags text[], metadata jsonb,
-         span_count, total_tokens, total_cost_usd, error_count)
-         PARTITION BY RANGE (started_at)
+traces  (project_id, retention_days, day, trace_id uuid, name, started_at, ended_at,
+         status, user_ref, session_ref, tags text[], metadata jsonb,
+         span_count, error_count, input_tokens, output_tokens, total_cost_usd)
+         PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
 
-spans   (project_id, span_id, trace_id, parent_span_id, kind, name,
-         started_at, ended_at, duration_ms, status, error_message,
-         provider, model, input_tokens, output_tokens, cost_usd,
+spans   (project_id, retention_days, day, trace_id uuid, span_id bigint,
+         parent_span_id, kind, name, started_at, ended_at, duration_ms, status,
+         error_message, provider, model, input_tokens, output_tokens, cost_usd,
          input jsonb, output jsonb, attributes jsonb)
-         PARTITION BY RANGE (started_at)
+         PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
 
 model_prices   (provider, model, valid_from, input_per_mtok, output_per_mtok)
 rollups_minute (project_id, bucket, provider, model, calls, errors,
-                input_tokens, output_tokens, cost_usd, p50_ms, p95_ms)
+                input_tokens, output_tokens, cost_usd, duration_ms_sum,
+                latency_histogram int[])
 alert_rules    (id, project_id, metric, window, op, threshold, channel, enabled)
 alert_events   (id, rule_id, fired_at, value, resolved_at)
 scores         (project_id, trace_id, span_id, name, value, source: rule|judge|human, created_at)   -- v1.0
 ```
 
 ### Decisions
-- **Daily partitions** on `traces` and `spans`. Retention is "drop old partitions", which is instant, instead of a slow `DELETE`. Queries are almost always time-bounded, so Postgres prunes partitions.
-- **Indexes:** `(project_id, started_at DESC)` for lists, `(project_id, trace_id)` for opening a trace, BRIN on `started_at`, GIN on `tags`.
-- **Idempotency:** the primary key `(project_id, span_id, started_at)` plus `ON CONFLICT DO NOTHING` (via a staging table for `COPY`). SDK retries never create duplicates.
+- **Retention classes × daily partitions** on `traces` and `spans` ([decision 0008](decisions/0008-telemetry-storage-layout.md)): each allowed retention (1, 7, 30, 90 days) is a list partition, sub-partitioned by `day` — the UTC day a trace was first received, assigned once per trace so a trace and its spans share a partition. Retention is "drop old partitions", which is instant, instead of a slow `DELETE`, and it works per project. Queries are always time-bounded, so Postgres prunes partitions.
+- **Indexes:** primary keys lead with `(project_id, trace_id)` for opening a trace, `(project_id, started_at DESC)` for lists, GIN on `tags`, BRIN on rollup buckets.
+- **Idempotency:** the primary key `(project_id, trace_id, span_id, day, retention_days)` plus `ON CONFLICT DO NOTHING` (via a staging table for `COPY`); trace and rollup increments are computed only from rows actually inserted, so SDK retries never create duplicates or double-count cost.
+- **Mergeable latency:** rollups keep a log-bucketed latency histogram per minute instead of p50/p95, because percentiles of separate batches cannot be combined; percentiles are computed when read.
+- **Schema changes** run as a one-shot `migrate` command (EF Core migrations for configuration tables, hand-written SQL for partitioned tables), which also creates partitions and loads model prices; the worker maintains partitions hourly.
 - **Big payloads:** `input`/`output` are truncated to 32 KB per span by default; storing content can be switched off per project for privacy.
 - **Money as `numeric(14,8)`**, never floats. Cost is computed by the worker from `model_prices`, so a price change never rewrites history.
 - **Rollups** per minute feed every chart; the dashboard never scans raw spans for a 30-day graph.

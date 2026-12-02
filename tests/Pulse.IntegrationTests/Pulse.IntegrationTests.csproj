@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <!-- Both hosts define a top-level Program; aliases keep them apart. -->
+    <ProjectReference Include="..\..\src\Pulse.Data\Pulse.Data.csproj" />
     <ProjectReference Include="..\..\src\Pulse.Api\Pulse.Api.csproj" Aliases="api" />
     <ProjectReference Include="..\..\src\Pulse.Worker\Pulse.Worker.csproj" Aliases="worker" />
   </ItemGroup>

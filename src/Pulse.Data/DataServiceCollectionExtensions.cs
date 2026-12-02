@@ -1,11 +1,14 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Pulse.Core.Diagnostics;
 using Pulse.Data.Health;
+using Pulse.Data.Partitions;
+using Pulse.Data.Seed;
 using StackExchange.Redis;
 
 namespace Pulse.Data;
@@ -58,6 +61,14 @@ public static class DataServiceCollectionExtensions
             configuration.LoggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
             return ConnectionMultiplexer.Connect(configuration);
         });
+
+        services.AddDbContext<PulseDbContext>((serviceProvider, options) =>
+            PulseDbContextOptions.Configure(options, serviceProvider.GetRequiredService<NpgsqlDataSource>()));
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<PartitionManager>();
+        services.TryAddSingleton<ModelPriceSeeder>();
+        services.TryAddScoped<DatabaseMigrator>();
 
         services.AddHealthChecks()
             .AddCheck<PostgresHealthCheck>("postgres", HealthStatus.Unhealthy, [HealthTags.Ready], HealthCheckTimeout)
