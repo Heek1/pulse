@@ -11,18 +11,18 @@
 **Milestone 0 — Foundation**
 
 - [x] Repository, licence, README skeleton, `PROGRESS.md`, `.editorconfig`, issue and PR templates, `CONTRIBUTING.md`, `SECURITY.md`
-- [ ] CI security baseline: CodeQL, gitleaks, dependency review, Dependabot
+- [x] CI security baseline: CodeQL, gitleaks, dependency review, actionlint, Dependabot
 - [ ] Solution layout from `docs/ARCHITECTURE.md`; health and readiness endpoints; unit and integration tests; .NET CI with coverage badge
 - [ ] Dockerfiles and Docker Compose (Postgres, Redis, API, worker) with a CI smoke test
 
 ## In flight
 
-- Bootstrap commit pushed directly to `main` (the repository was empty, so no PR was possible).
-- Next step: branch `ci/security-baseline` → CodeQL (actions), gitleaks, dependency review, Dependabot.
+- Next step: branch `feat/solution-skeleton` → .NET solution (`Pulse.Api`, `Pulse.Worker`, `Pulse.Core`, `Pulse.Data`), `/healthz` + `/readyz`, unit and Testcontainers integration tests, `ci.yml` with coverage badge, CodeQL `csharp`, Dependabot `nuget`.
 
 ## Done
 
-- Bootstrap commit on `main`: licence, docs, templates.
+- [#1](https://github.com/Heek1/pulse/pull/1) CI security baseline: CodeQL, gitleaks, dependency review, actionlint, Dependabot.
+- Bootstrap commit on `main` (the repository was empty, so no PR was possible): licence, docs, templates.
 
 ## Needs Vlad
 

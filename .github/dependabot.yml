@@ -1,0 +1,17 @@
+# Dependabot keeps pinned versions current. Updates are grouped so that one
+# pull request per ecosystem per week stays reviewable; security updates are
+# opened immediately and individually regardless of the schedule.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns: ["*"]
