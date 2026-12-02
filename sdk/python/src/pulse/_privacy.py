@@ -217,8 +217,10 @@ def _key_material(explicit: str | bytes | None, api_key: str | None) -> bytes:
     if explicit:
         return explicit.encode() if isinstance(explicit, str) else explicit
     if api_key:
-        # Derived, never the API key itself: placeholders must not help anyone guess it.
-        return hashlib.sha256(_KEY_CONTEXT + api_key.encode()).digest()
+        # A subkey, never the API key itself: placeholders must not help anyone guess it. The API
+        # key is random (260 bits), so one PRF call is the right derivation (NIST SP 800-108);
+        # a slow password hash would only delay start-up.
+        return hmac.new(api_key.encode(), _KEY_CONTEXT, hashlib.sha256).digest()
     return os.urandom(32)  # nothing is sent without an API key; stable within the process
 
 

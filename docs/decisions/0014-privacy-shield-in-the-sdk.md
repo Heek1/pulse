@@ -30,7 +30,9 @@ per project so traces stay debuggable.
   with the letters a–p so that no detector can match a placeholder again.
   40 bits keep collisions rare below about a million distinct values per kind.
 - **Key:** `PrivacyShield(key=...)` or `PULSE_PRIVACY_KEY` if set; otherwise
-  derived from the API key with SHA-256 and a fixed context. Pulse stores only an
+  derived from the API key as HMAC-SHA256(API key, fixed context), a
+  one-call key derivation in the style of NIST SP 800-108: the API key is
+  random (260 bits), so a slow password hash would add nothing. Pulse stores only an
   Argon2id hash of API keys, so whoever can read traces (including Pulse
   operators) cannot brute-force low-entropy values such as phone numbers. The
   cost of the default: rotating the API key changes placeholders, which is why
