@@ -19,6 +19,12 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddPulseServiceDefaults();
 builder.Services.AddPulseData(clientName: "pulse-worker");
 builder.Services.AddHostedService<PartitionMaintenanceService>();
+builder.Services.AddOptions<WorkerOptions>()
+    .BindConfiguration(WorkerOptions.Section)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddSingleton<SpanStreamConsumer>();
+builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<SpanStreamConsumer>());
 
 var app = builder.Build();
 

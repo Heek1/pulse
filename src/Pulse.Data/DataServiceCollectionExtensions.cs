@@ -8,6 +8,7 @@ using Npgsql;
 using Pulse.Core.Diagnostics;
 using Pulse.Data.ApiKeys;
 using Pulse.Data.Health;
+using Pulse.Data.Ingest;
 using Pulse.Data.Partitions;
 using Pulse.Data.Redis;
 using Pulse.Data.Seed;
@@ -79,6 +80,9 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton(serviceProvider => new RedisKeys(serviceProvider.GetRequiredService<IOptions<DataOptions>>().Value.RedisKeyPrefix));
         services.TryAddSingleton<RedisRateLimiter>();
         services.TryAddSingleton<SpanStreamProducer>();
+        services.TryAddSingleton<PriceCatalog>();
+        services.TryAddSingleton<TraceDayAssigner>();
+        services.TryAddSingleton<SpanBatchWriter>();
 
         services.TryAddSingleton<ApiKeyHasher>();
         services.TryAddSingleton<ApiKeyAuthenticator>();

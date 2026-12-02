@@ -38,6 +38,7 @@ public sealed class DataTestHost : IAsyncDisposable
             {
                 ["ConnectionStrings:Postgres"] = database.ConnectionString,
                 ["ConnectionStrings:Redis"] = infrastructure.RedisConnectionString,
+                ["Pulse:Redis:KeyPrefix"] = $"test-{Guid.NewGuid():N}:",
             })
             .Build();
 

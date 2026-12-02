@@ -2,10 +2,10 @@
 
 ## Status for Vlad
 
-- **Milestone 0 (фундамент) завершено.** Репозиторій https://github.com/Heek1/pulse: .NET 10 рішення (API, воркер), `/healthz` і `/readyz`, 43 тести з реальними Postgres і Redis (Testcontainers), покриття 96 %, бейдж покриття працює.
-- `docker compose up -d --build` піднімає весь стек (Postgres, Redis, API, воркер) у захищених контейнерах: без root, файлова система лише для читання, порти тільки на localhost.
-- CI на кожен PR: збірка з warnings-as-errors, тести, поріг покриття 80 %, CodeQL, gitleaks, перевірка залежностей і ліцензій, smoke-тест Docker Compose.
-- Далі: **Milestone 1** — модель даних і міграції, `POST /v1/spans` з API-ключами й лімітами, воркер, що пише спани в Postgres.
+- **Milestone 0 завершено; Milestone 1 майже готовий.** Шлях даних працює від початку до кінця: `POST /v1/spans` (API-ключі з Argon2id, ліміти, захист від gzip-бомб, rate limit у Redis) → Redis Stream → воркер → PostgreSQL з вартістю кожного виклику, агрегатами трейсів і похвилинними метриками.
+- Сховище: таблиці, розбиті на партиції за терміном зберігання й днем; видалення старих даних — це `DROP` партиції, а не повільний `DELETE`. Повторна доставка батчу нічого не дублює.
+- 213 тестів (з реальними Postgres і Redis), покриття ~95 %; CI: CodeQL, gitleaks, перевірка залежностей, smoke-тест Docker Compose.
+- Далі: надійність воркера (повтори, dead-letter), тести ізоляції між проєктами, потім Python SDK (Milestone 2).
 - Демо ще немає — воно з'явиться в Milestone 4.
 
 ## Current milestone
@@ -17,18 +17,19 @@
 - [x] Data model and EF Core migrations; daily partitions on `traces`/`spans` with a maintenance job; `model_prices` with seed prices
 - [x] API keys: `pk_<prefix>_<secret>` format, Argon2id (PHC), issue/revoke scoped to a project, authenticator with 60 s cache and shared verification, `last_used_at`
 - [x] `POST /v1/spans`: API-key authentication handler, strict schema, limits (≤ 1 MB, ≤ 500 spans, gzip-bomb safe), rate limits (Redis token bucket, `429` + `Retry-After`, auth failures per IP), `XADD` to `pulse:spans`, backpressure
-- [ ] Worker: consumer group, pricing, `COPY` via staging table, idempotency, trace upserts, minute rollups
+- [x] Worker: consumer group, pricing, `COPY` via staging table, idempotency, trace upserts, minute rollups
 - [ ] Worker reliability: dead-letter stream after 3 failures, `XAUTOCLAIM` recovery; Testcontainers tests for crash recovery and duplicates
 - [ ] Tenant-isolation suite: cross-tenant reads and writes fail closed
 
 ## In flight
 
-- PR `feat/ingest-api`: waiting for CI, then squash-merge.
-- Next step after it merges: branch `feat/worker-consumer` → `SpanStreamConsumer` `BackgroundService` in the worker: consumer group on `{prefix}spans` (`XREADGROUP` count 50, block 1 s); per trace assign storage day + retention once via Redis `SET NX` (decision 0008); price LLM spans from `model_prices` (cached, `valid_from` ≤ `started_at`, numeric rounding to 8 dp); binary `COPY` into a temp staging table → `INSERT … ON CONFLICT DO NOTHING RETURNING` → trace upsert and `rollups_minute` upsert computed only from inserted rows (log-bucketed latency histogram, `pulse_merge_histograms`); `XACK` after commit; `XTRIM MINID` to the oldest pending id; Testcontainers tests for pricing, idempotency (same entry twice), trace aggregates across batches, rollup histogram merge.
+- PR `feat/worker-consumer`: waiting for CI, then squash-merge.
+- Next step after it merges: branch `feat/worker-reliability` → in `SpanStreamConsumer`: `XAUTOCLAIM` entries idle > 60 s (from crashed workers) before reading new ones; track delivery count (`XPENDING` extended) and move an entry to `{prefix}spans:dead` with the error after 3 failed attempts (`XACK`+`XDEL`); when a multi-entry batch fails, retry its entries one by one to isolate the poison entry; Testcontainers tests: a worker that "crashes" after reading (entries pending, not acked) is recovered by another consumer; a batch whose write always fails ends in the dead-letter stream after 3 attempts while the other entries are stored; duplicates delivered twice stay single. Then the tenant-isolation suite.
 
 ## Done
 
-- Ingest endpoint PR: `POST /v1/spans` with API-key authentication handler, per-key/per-IP/auth-failure token buckets in Redis, streaming 1 MiB limits (gzip-bomb safe), strict validation with JSON paths, truncation of large payloads, Lua append with backpressure, RFC 9457 errors with stable codes, `docs/api/ingest.md`; 174 tests (decision 0010).
+- Worker consumer PR: consumer group, per-trace storage day via Redis, price book with dated-id matching, binary `COPY` → staging → `INSERT … ON CONFLICT DO NOTHING RETURNING`, trace and rollup upserts from inserted rows only, on-demand partitions for backlogs, dead-letter for unreadable entries, `XACK`+`XDEL` after commit; end-to-end test API → worker → PostgreSQL; 213 tests (decision 0011).
+- [#9](https://github.com/Heek1/pulse/pull/9) Ingest endpoint PR: `POST /v1/spans` with API-key authentication handler, per-key/per-IP/auth-failure token buckets in Redis, streaming 1 MiB limits (gzip-bomb safe), strict validation with JSON paths, truncation of large payloads, Lua append with backpressure, RFC 9457 errors with stable codes, `docs/api/ingest.md`; 174 tests (decision 0010).
 - [#8](https://github.com/Heek1/pulse/pull/8) API keys: format, Argon2id hashing (PHC, OWASP parameters), issue/revoke scoped to a project, cached authenticator (decision 0009).
 
 - [#7](https://github.com/Heek1/pulse/pull/7) Data model: EF Core configuration tables, `traces`/`spans` partitioned by retention class × day, mergeable latency-histogram rollups, `migrate` command + Compose one-shot, hourly partition maintenance, 27 seed prices; Docker build now honours `.editorconfig` (decision 0008).
