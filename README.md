@@ -20,7 +20,7 @@ Most LLM observability tools only *show* data. Pulse also **acts on it**,
 **predicts** where it is heading and **protects** what flows through it.
 
 > **Status: early development.** Pulse is being built in public, milestone by
-> milestone. Current progress is tracked in [`PROGRESS.md`](PROGRESS.md).
+> milestone; see the [pull requests](https://github.com/Heek1/pulse/pulls?q=is%3Apr) for what landed.
 
 ## Signature features
 

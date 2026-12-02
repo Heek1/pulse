@@ -17,4 +17,3 @@
 - [ ] `dotnet format`, linters and type checks pass locally
 - [ ] No secrets, tokens or personal data in code, tests, fixtures or logs
 - [ ] Docs, `docs/ARCHITECTURE.md` or a decision record updated if behaviour or design changed
-- [ ] `PROGRESS.md` updated
