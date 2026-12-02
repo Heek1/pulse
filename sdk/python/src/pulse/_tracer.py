@@ -41,6 +41,11 @@ class Tracer:
         self._sample_rate = sample_rate
         self._capture_content = capture_content
 
+    @property
+    def recording(self) -> bool:
+        """Whether finished spans go anywhere; integrations skip capture work when they do not."""
+        return self._sink is not None
+
     def start(self, name: str, kind: str, trace: TraceInfo | None) -> Span:
         parent = _current.get()
         if parent is None:

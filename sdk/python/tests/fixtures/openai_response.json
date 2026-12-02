@@ -1,0 +1,46 @@
+{
+  "id": "resp_68a1b2c3d4e5f6",
+  "object": "response",
+  "created_at": 1764633604,
+  "status": "completed",
+  "model": "gpt-5-mini-2025-08-07",
+  "output": [
+    {
+      "id": "rs_01",
+      "type": "reasoning",
+      "summary": []
+    },
+    {
+      "id": "msg_01",
+      "type": "message",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "Paris.",
+          "annotations": []
+        }
+      ]
+    },
+    {
+      "id": "fc_01",
+      "type": "function_call",
+      "status": "completed",
+      "call_id": "call_weather1",
+      "name": "get_weather",
+      "arguments": "{\"city\":\"Paris\"}"
+    }
+  ],
+  "usage": {
+    "input_tokens": 36,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens": 70,
+    "output_tokens_details": {
+      "reasoning_tokens": 64
+    },
+    "total_tokens": 106
+  }
+}

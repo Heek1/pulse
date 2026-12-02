@@ -1,0 +1,4 @@
+{"type":"response.created","sequence_number":0,"response":{"id":"resp_68a1stream","object":"response","status":"in_progress","model":"gpt-5-mini-2025-08-07","output":[],"usage":null}}
+{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_01","delta":"Par"}
+{"type":"response.output_text.delta","sequence_number":2,"item_id":"msg_01","delta":"is."}
+{"type":"response.completed","sequence_number":3,"response":{"id":"resp_68a1stream","object":"response","status":"completed","model":"gpt-5-mini-2025-08-07","output":[{"id":"msg_01","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Paris.","annotations":[]}]}],"usage":{"input_tokens":36,"input_tokens_details":{"cached_tokens":0},"output_tokens":3,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":39}}}

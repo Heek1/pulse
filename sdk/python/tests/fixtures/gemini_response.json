@@ -1,0 +1,28 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "The user wants the order status.",
+            "thought": true
+          },
+          {
+            "text": "Your order shipped yesterday."
+          }
+        ],
+        "role": "model"
+      },
+      "finish_reason": "STOP",
+      "index": 0
+    }
+  ],
+  "model_version": "gemini-2.5-flash",
+  "response_id": "cjN0aWZhb3Jkc2V4YW1wbGU",
+  "usage_metadata": {
+    "prompt_token_count": 12,
+    "candidates_token_count": 7,
+    "thoughts_token_count": 20,
+    "total_token_count": 39
+  }
+}
