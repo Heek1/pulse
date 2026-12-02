@@ -131,6 +131,26 @@ jobs:
             test "$(jq -r .status <<<"$body")" = Healthy
           done
 
+      - name: A span sent to the API is stored by the worker
+        run: |
+          key=$(docker compose exec -T worker /app/pulse create-key --project smoke)
+          now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+          body=$(jq -n --arg now "$now" '{spans: [{
+            traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7", kind: "llm",
+            name: "smoke", startedAt: $now, endedAt: $now, status: "ok",
+            provider: "openai", model: "gpt-4.1", inputTokens: 1000, outputTokens: 500}]}')
+          status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/spans \
+            -H "Authorization: Bearer ${key}" -H 'Content-Type: application/json' -d "$body")
+          test "$status" = 202
+          psql() { docker compose exec -T postgres psql --username=pulse --dbname=pulse --tuples-only --no-align --command="$1"; }
+          for _ in $(seq 1 30); do
+            [ "$(psql "SELECT count(*) FROM traces")" = 1 ] && break
+            sleep 1
+          done
+          test "$(psql "SELECT count(*) FROM traces")" = 1
+          # gpt-4.1 seed price: 1 000 × $2/M + 500 × $8/M = $0.006
+          test "$(psql "SELECT total_cost_usd FROM traces")" = "0.00600000"
+
       - name: Containers are hardened
         run: |
           for service in api worker; do
