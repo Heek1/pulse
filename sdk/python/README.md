@@ -71,6 +71,48 @@ For any other call, a `with pulse.span("...", kind="llm") as span:` block with
   content is copied when captured. Content over 32 KiB is replaced by a
   preview marker, and requests are split to stay under 1 MiB.
 
+## Privacy Shield
+
+On by default. Before anything leaves your process, captured content (prompts,
+outputs, error messages, text attributes, user and session references, trace
+metadata) is scanned and each finding is replaced by a placeholder:
+
+```text
+"Refund jane@example.com, card 4111 1111 1111 1111"
+→ "Refund <email:hcnhbkijpj>, card <card:aakodmboic>"
+```
+
+| Detector | Finds |
+|---|---|
+| `secret` | API keys (OpenAI, Anthropic, Stripe, AWS, GitHub, GitLab, Slack, Google, Pulse) and PEM private keys |
+| `jwt` | JSON Web Tokens |
+| `email` | E-mail addresses |
+| `iban` | IBANs with a valid ISO 13616 checksum |
+| `card` | Card numbers that pass the Luhn check |
+| `phone` | International numbers (`+…` or `00…`) and North American formats |
+
+- **Same value, same placeholder.** Placeholders are an HMAC of the value, so
+  you can still see that two calls concern the same customer, but nobody who
+  only sees the traces can recover or brute-force the value. The key is derived
+  from your API key; set `PULSE_PRIVACY_KEY` (or `PrivacyShield(key=...)`) to
+  keep placeholders stable when you rotate keys.
+- **Only the recorded copy is masked.** Your provider still receives the real
+  request.
+- Each span counts what was masked (`pulse.privacy.email: 2`, …) so the dashboard
+  can show what was blocked, by type, without ever seeing the values.
+- Patterns cannot find everything (names and street addresses, for example). Add
+  your own patterns, a `redact` function, or turn content capture off:
+
+```python
+pulse.init(
+    privacy=pulse.PrivacyShield(
+        detect=["secret", "jwt", "email", "card"],  # default: all
+        patterns={"order": r"ORD-\d{6}"},  # → <order:…>
+        redact=lambda text: text.replace("Acme Corp", "<client>"),  # runs last; if it raises, the text is dropped
+    )
+)
+```
+
 ## Configuration
 
 | Argument | Environment | Default |
@@ -79,6 +121,8 @@ For any other call, a `with pulse.span("...", kind="llm") as span:` block with
 | `endpoint` | `PULSE_ENDPOINT` | `http://localhost:8080` |
 | `sample_rate` | `PULSE_SAMPLE_RATE` | `1.0` (decided once per trace) |
 | `capture_content` | `PULSE_CAPTURE_CONTENT` | `true` — set `false` to send metadata only |
+| `privacy` | `PULSE_PRIVACY` | `true` — Privacy Shield with every detector; `False` or a `PrivacyShield(...)` |
+| `privacy_key` | `PULSE_PRIVACY_KEY` | derived from the API key |
 | `enabled` | `PULSE_ENABLED` | `true` |
 
 Call `pulse.flush()` before a short-lived process exits if you cannot wait for

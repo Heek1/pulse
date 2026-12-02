@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pulse import _wire
+
+if TYPE_CHECKING:
+    from pulse._privacy import Masker
 
 SpanKind = Literal["llm", "tool", "retrieval", "chain", "agent"]
 KINDS: frozenset[str] = frozenset({"llm", "tool", "retrieval", "chain", "agent"})
@@ -49,9 +52,12 @@ class Span:
     output: Any = None
     attributes: dict[str, Any] = field(default_factory=dict)
     trace: TraceInfo | None = None
+    privacy: Masker | None = field(default=None, repr=False)
 
     def set_attribute(self, key: str, value: str | int | float | bool | None) -> None:
-        """Attaches a small, non-sensitive value (it is sent as is)."""
+        """Attaches a small value; text is masked by Privacy Shield like captured content."""
+        if isinstance(value, str) and self.privacy is not None:
+            value = self.privacy.mask(value, self.attributes)
         self.attributes[key] = value
 
     def set_model(self, provider: str, model: str) -> None:
@@ -70,18 +76,34 @@ class Span:
         now, so later changes to ``value`` are not recorded; above 32 KiB only a preview is kept.
         """
         if self.capture_content:
-            self.input = _wire.content(value)
+            self.input = _wire.content(value, self.privacy, self.attributes)
 
     def set_output(self, value: Any) -> None:
         """Records the completion or result, unless content capture is off (copied like ``set_input``)."""
         if self.capture_content:
-            self.output = _wire.content(value)
+            self.output = _wire.content(value, self.privacy, self.attributes)
 
     def record_error(self, error: BaseException | str) -> None:
-        """Marks the span as failed."""
+        """Marks the span as failed. The message is masked: errors often quote the input."""
         self.status = "error"
         message = error if isinstance(error, str) else f"{type(error).__name__}: {error}"
+        if self.privacy is not None:
+            message = self.privacy.mask(message, self.attributes)
         self.error_message = message[:_MAX_ERROR_MESSAGE]
+
+    def mask_trace(self) -> None:
+        """Masks the trace-level fields a root span carries (user and session references, tags, metadata)."""
+        info, masker = self.trace, self.privacy
+        if info is None or masker is None:
+            return
+        counts = self.attributes
+        self.trace = TraceInfo(
+            name=info.name,
+            user_ref=masker.mask(info.user_ref, counts) if info.user_ref else info.user_ref,
+            session_ref=masker.mask(info.session_ref, counts) if info.session_ref else info.session_ref,
+            tags=[masker.mask(str(tag), counts) for tag in info.tags],
+            metadata=masker.mask_tree(_wire.to_json(info.metadata), counts),
+        )
 
     def end(self) -> None:
         """Stamps the end time (idempotent)."""

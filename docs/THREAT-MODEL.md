@@ -81,8 +81,8 @@ flowchart LR
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
-| **I** | Sensitive prompt content leaves the customer's app | Privacy Shield masks emails, phones, IBANs, Luhn-valid cards, API keys, JWTs and custom patterns *before* sending; `capture_content=False` sends metadata only | 🗓 M2 |
-| **I** | Masked values become unlinkable, making debugging impossible — pressure to disable masking | Deterministic HMAC placeholders per project (same email → same token) | 🗓 M2 |
+| **I** | Sensitive prompt content leaves the customer's app | Privacy Shield masks emails, phones, IBANs, Luhn-valid cards, API keys, JWTs and custom patterns *before* sending, on by default (decision 0014); `capture_content=False` sends metadata only | ✅ Python SDK (M2), 🗓 TypeScript SDK (M6) |
+| **I** | Masked values become unlinkable, making debugging impossible — pressure to disable masking | Deterministic HMAC placeholders (same email → same token) under a key that never leaves the app, so placeholders cannot be brute-forced from stored traces | ✅ M2 |
 | **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | 🗓 M2 |
 | **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key, cached; failure fails open unless configured otherwise | 🗓 M5 |
 | **S** | Key embedded in client-side code (browser) | Docs: server-side only; keys are write-only (cannot read data) | 🗓 M2 |
