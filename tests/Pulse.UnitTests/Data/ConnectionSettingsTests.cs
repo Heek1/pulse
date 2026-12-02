@@ -35,6 +35,15 @@ public sealed class ConnectionSettingsTests
     }
 
     [Fact]
+    public void ForPostgres_DisablesGssEncryptionUnlessConfigured()
+    {
+        new NpgsqlConnectionStringBuilder(ConnectionSettings.ForPostgres("Host=db", "pulse-api"))
+            .GssEncryptionMode.ShouldBe(GssEncryptionMode.Disable);
+        new NpgsqlConnectionStringBuilder(ConnectionSettings.ForPostgres("Host=db;Gss Encryption Mode=Require", "pulse-api"))
+            .GssEncryptionMode.ShouldBe(GssEncryptionMode.Require);
+    }
+
+    [Fact]
     public void ForRedis_StartsEvenWhenRedisIsDown()
     {
         var options = ConnectionSettings.ForRedis("cache:6379,abortConnect=true", "pulse-worker");

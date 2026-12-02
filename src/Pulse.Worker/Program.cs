@@ -14,6 +14,12 @@ if (MigrateCommand.IsRequested(args))
     return await MigrateCommand.RunAsync(args);
 }
 
+// Local development and demos: `dotnet Pulse.Worker.dll create-key --project demo`.
+if (CreateKeyCommand.IsRequested(args))
+{
+    return await CreateKeyCommand.RunAsync(args);
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddPulseServiceDefaults();

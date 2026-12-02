@@ -25,6 +25,13 @@ curl http://localhost:8081/readyz # the worker
 If a port is already taken on your machine, copy `.env.example` to `.env` and
 change `PULSE_API_PORT` (or the other ports) there.
 
+To send a first span, create an API key for a local project (printed once, on
+standard output) and post a batch as described in [`docs/api/ingest.md`](docs/api/ingest.md):
+
+```bash
+export PULSE_API_KEY=$(docker compose exec -T worker /app/pulse create-key --project demo)
+```
+
 To run a service from your IDE instead, start only the stores with
 `docker compose up -d postgres redis` and run `dotnet run --project src/Pulse.Api`
 (it listens on `http://localhost:5080`; the worker on `5081`).
