@@ -23,4 +23,15 @@ public sealed class WorkerOptions
     /// <summary>Pause after a failed batch before trying again.</summary>
     [Range(100, 60_000)]
     public int ErrorDelayMilliseconds { get; set; } = 2_000;
+
+    /// <summary>
+    /// An entry read but not acknowledged for this long is taken over by another
+    /// worker (its reader crashed, or its batch failed).
+    /// </summary>
+    [Range(100, 3_600_000)]
+    public int ClaimIdleMilliseconds { get; set; } = 60_000;
+
+    /// <summary>Non-transient failures of one entry before it moves to the dead-letter stream.</summary>
+    [Range(1, 20)]
+    public int MaxFailures { get; set; } = 3;
 }

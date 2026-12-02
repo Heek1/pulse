@@ -1,5 +1,7 @@
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using Pulse.Core.Ingest;
 using Pulse.Data.Ingest;
 using Pulse.Data.Redis;
@@ -8,20 +10,30 @@ using StackExchange.Redis;
 namespace Pulse.Worker;
 
 /// <summary>
-/// Moves accepted batches from the ingest stream into PostgreSQL. Entries are
-/// read through a consumer group, so several workers share the stream, and are
-/// acknowledged — then deleted, keeping the stream's length equal to the
-/// backlog that ingest backpressure watches — only after the database commit.
-/// An entry that cannot be read at all goes straight to the dead-letter stream.
+/// Moves accepted batches from the ingest stream into PostgreSQL (decision 0011).
+/// <list type="bullet">
+/// <item>Entries are read through a consumer group, so several workers share the
+/// stream, and acknowledged — then deleted, keeping the stream's length equal to
+/// the backlog ingest backpressure watches — only after the database commit.</item>
+/// <item>Entries left pending by a crashed worker are taken over with
+/// <c>XAUTOCLAIM</c> once idle for <see cref="WorkerOptions.ClaimIdleMilliseconds"/>.</item>
+/// <item>When a batch fails because of its data, its entries are retried one by
+/// one so a single bad entry cannot hold back the others; an entry that fails
+/// <see cref="WorkerOptions.MaxFailures"/> times moves to the dead-letter stream.
+/// Transient failures (database or Redis unreachable) are never counted, so an
+/// outage cannot push good data into the dead-letter stream (decision 0012).</item>
+/// </list>
 /// </summary>
 internal sealed partial class SpanStreamConsumer(
     IConnectionMultiplexer redis,
     RedisKeys keys,
-    SpanBatchWriter writer,
+    ISpanBatchWriter writer,
     TimeProvider time,
     IOptions<WorkerOptions> options,
     ILogger<SpanStreamConsumer> logger) : BackgroundService
 {
+    private static readonly TimeSpan FailureMemory = TimeSpan.FromDays(1);
+
     // Unique per process. Not truncated: container hostnames are short and the PID is often 1.
     private readonly string _consumer = $"{Environment.MachineName}-{Environment.ProcessId}-{Guid.NewGuid():N}";
 
@@ -41,53 +53,15 @@ internal sealed partial class SpanStreamConsumer(
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                // Unacknowledged entries stay pending and are retried; never crash the loop.
+                // Unacknowledged entries stay pending and are taken over later; never crash the loop.
                 LogBatchFailed(logger, exception);
                 await Task.Delay(TimeSpan.FromMilliseconds(settings.ErrorDelayMilliseconds), time, stoppingToken);
             }
         }
     }
 
-    /// <summary>Reads, stores and acknowledges one batch of entries; returns how many were handled.</summary>
-    internal async Task<int> ProcessNextAsync(CancellationToken cancellationToken)
-    {
-        var settings = options.Value;
-        var database = redis.GetDatabase();
-        var entries = await database.StreamReadGroupAsync(keys.SpanStream, settings.ConsumerGroup, _consumer, StreamPosition.NewMessages, settings.BatchSize);
-        if (entries.Length == 0)
-        {
-            return 0;
-        }
-
-        var envelopes = new List<IngestEnvelope>(entries.Length);
-        var done = new List<RedisValue>(entries.Length);
-        foreach (var entry in entries)
-        {
-            if (TryRead(entry, out var envelope, out var error))
-            {
-                envelopes.Add(envelope);
-            }
-            else
-            {
-                await DeadLetterAsync(database, entry, error);
-            }
-
-            done.Add(entry.Id);
-        }
-
-        if (envelopes.Count > 0)
-        {
-            var result = await writer.WriteAsync(envelopes, cancellationToken);
-            LogStored(logger, entries.Length, result.Received, result.Inserted, result.Expired);
-        }
-
-        var ids = done.ToArray();
-        await database.StreamAcknowledgeAsync(keys.SpanStream, settings.ConsumerGroup, ids);
-        await database.StreamDeleteAsync(keys.SpanStream, ids);
-        return entries.Length;
-    }
-
-    private async Task EnsureGroupAsync()
+    /// <summary>Creates the consumer group if it does not exist yet.</summary>
+    internal async Task EnsureGroupAsync()
     {
         try
         {
@@ -99,6 +73,146 @@ internal sealed partial class SpanStreamConsumer(
             // Another worker created it.
         }
     }
+
+    /// <summary>
+    /// Takes over abandoned entries, reads new ones, stores them and acknowledges
+    /// what is done. Returns how many entries were handled. Throws on transient
+    /// failures, leaving the entries pending.
+    /// </summary>
+    internal async Task<int> ProcessNextAsync(CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        var database = redis.GetDatabase();
+
+        var claimed = await database.StreamAutoClaimAsync(
+            keys.SpanStream, settings.ConsumerGroup, _consumer, settings.ClaimIdleMilliseconds, "0-0", settings.BatchSize);
+        var entries = claimed.ClaimedEntries.Where(e => !e.IsNull).ToList();
+        if (entries.Count < settings.BatchSize)
+        {
+            entries.AddRange(await database.StreamReadGroupAsync(
+                keys.SpanStream, settings.ConsumerGroup, _consumer, StreamPosition.NewMessages, settings.BatchSize - entries.Count));
+        }
+
+        if (entries.Count == 0)
+        {
+            return 0;
+        }
+
+        var failures = await database.HashGetAsync(keys.FailureCounts, [.. entries.Select(e => e.Id)]);
+        var done = new List<RedisValue>(entries.Count);
+        var batch = new List<(StreamEntry Entry, IngestEnvelope Envelope)>(entries.Count);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            var failed = failures[i].IsNull ? 0 : (int)failures[i];
+            if (failed >= settings.MaxFailures)
+            {
+                await DeadLetterAsync(database, entry, $"Failed {failed} times.", failed);
+                done.Add(entry.Id);
+            }
+            else if (TryRead(entry, out var envelope, out var error))
+            {
+                batch.Add((entry, envelope));
+            }
+            else
+            {
+                await DeadLetterAsync(database, entry, error, failed);
+                done.Add(entry.Id);
+            }
+        }
+
+        try
+        {
+            if (batch.Count > 0)
+            {
+                await StoreAsync(database, batch, done, settings, cancellationToken);
+            }
+        }
+        finally
+        {
+            // Acknowledge whatever is finished even when a transient error interrupts the rest.
+            if (done.Count > 0)
+            {
+                var ids = done.ToArray();
+                await database.StreamAcknowledgeAsync(keys.SpanStream, settings.ConsumerGroup, ids);
+                await database.StreamDeleteAsync(keys.SpanStream, ids);
+                await database.HashDeleteAsync(keys.FailureCounts, ids);
+            }
+        }
+
+        return entries.Count;
+    }
+
+    private async Task StoreAsync(
+        IDatabase database,
+        List<(StreamEntry Entry, IngestEnvelope Envelope)> batch,
+        List<RedisValue> done,
+        WorkerOptions settings,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await writer.WriteAsync([.. batch.Select(b => b.Envelope)], cancellationToken);
+            LogStored(logger, batch.Count, result.Received, result.Inserted, result.Expired);
+            done.AddRange(batch.Select(b => b.Entry.Id));
+            return;
+        }
+        catch (Exception exception) when (IsTransient(exception))
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException && batch.Count > 1)
+        {
+            // Something in the batch is bad; find out which entry by storing them one at a time.
+            LogIsolating(logger, exception, batch.Count);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            await RecordFailureAsync(database, batch[0].Entry, exception, done, settings);
+            return;
+        }
+
+        foreach (var (entry, envelope) in batch)
+        {
+            try
+            {
+                await writer.WriteAsync([envelope], cancellationToken);
+                done.Add(entry.Id);
+            }
+            catch (Exception exception) when (IsTransient(exception))
+            {
+                throw;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                await RecordFailureAsync(database, entry, exception, done, settings);
+            }
+        }
+    }
+
+    // Counts a data failure; at the limit the entry moves to the dead-letter stream,
+    // otherwise it stays pending and is retried once another worker (or this one) claims it.
+    private async Task RecordFailureAsync(IDatabase database, StreamEntry entry, Exception exception, List<RedisValue> done, WorkerOptions settings)
+    {
+        var failed = (int)await database.HashIncrementAsync(keys.FailureCounts, entry.Id);
+        await database.KeyExpireAsync(keys.FailureCounts, FailureMemory);
+        LogEntryFailed(logger, exception, entry.Id.ToString(), failed, settings.MaxFailures);
+
+        if (failed >= settings.MaxFailures)
+        {
+            await DeadLetterAsync(database, entry, $"{exception.GetType().Name}: {exception.Message}", failed);
+            done.Add(entry.Id);
+        }
+    }
+
+    private static bool IsTransient(Exception exception) => exception switch
+    {
+        PostgresException => false, // the server answered: the problem is the data or the schema
+        NpgsqlException { IsTransient: true } => true,
+        NpgsqlException { InnerException: SocketException or IOException or TimeoutException } => true,
+        RedisConnectionException or RedisTimeoutException or TimeoutException or SocketException => true,
+        _ => false,
+    };
 
     private static bool TryRead(StreamEntry entry, out IngestEnvelope envelope, out string error)
     {
@@ -130,13 +244,15 @@ internal sealed partial class SpanStreamConsumer(
         }
     }
 
-    private async Task DeadLetterAsync(IDatabase database, StreamEntry entry, string error)
+    private async Task DeadLetterAsync(IDatabase database, StreamEntry entry, string error, int failures)
     {
         LogDeadLettered(logger, entry.Id.ToString(), error);
+        var message = error.Length > 1_000 ? error[..1_000] : error;
         await database.StreamAddAsync(keys.DeadLetterStream,
         [
             new NameValueEntry("id", entry.Id),
-            new NameValueEntry("error", error),
+            new NameValueEntry("error", message),
+            new NameValueEntry("failures", failures),
             new NameValueEntry("body", entry["body"]),
         ]);
     }
@@ -144,9 +260,15 @@ internal sealed partial class SpanStreamConsumer(
     [LoggerMessage(Level = LogLevel.Error, Message = "Storing a batch failed; its entries stay pending and will be retried")]
     private static partial void LogBatchFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A batch of {Count} entries failed; storing them one by one to isolate the cause")]
+    private static partial void LogIsolating(ILogger logger, Exception exception, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Stream entry {EntryId} failed ({Failures} of {MaxFailures})")]
+    private static partial void LogEntryFailed(ILogger logger, Exception exception, string entryId, int failures, int maxFailures);
+
     [LoggerMessage(Level = LogLevel.Debug, Message = "Stored {Entries} entries: {Spans} spans, {Inserted} new, {Expired} past retention")]
     private static partial void LogStored(ILogger logger, int entries, int spans, int inserted, int expired);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Moved stream entry {EntryId} to the dead-letter stream: {Error}")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Moved stream entry {EntryId} to the dead-letter stream: {Error}")]
     private static partial void LogDeadLettered(ILogger logger, string entryId, string error);
 }

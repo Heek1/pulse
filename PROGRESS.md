@@ -18,16 +18,18 @@
 - [x] API keys: `pk_<prefix>_<secret>` format, Argon2id (PHC), issue/revoke scoped to a project, authenticator with 60 s cache and shared verification, `last_used_at`
 - [x] `POST /v1/spans`: API-key authentication handler, strict schema, limits (≤ 1 MB, ≤ 500 spans, gzip-bomb safe), rate limits (Redis token bucket, `429` + `Retry-After`, auth failures per IP), `XADD` to `pulse:spans`, backpressure
 - [x] Worker: consumer group, pricing, `COPY` via staging table, idempotency, trace upserts, minute rollups
-- [ ] Worker reliability: dead-letter stream after 3 failures, `XAUTOCLAIM` recovery; Testcontainers tests for crash recovery and duplicates
+- [x] Worker reliability: dead-letter stream after 3 failures, `XAUTOCLAIM` recovery; Testcontainers tests for crash recovery and duplicates
 - [ ] Tenant-isolation suite: cross-tenant reads and writes fail closed
 
 ## In flight
 
-- PR `feat/worker-consumer`: waiting for CI, then squash-merge.
-- Next step after it merges: branch `feat/worker-reliability` → in `SpanStreamConsumer`: `XAUTOCLAIM` entries idle > 60 s (from crashed workers) before reading new ones; track delivery count (`XPENDING` extended) and move an entry to `{prefix}spans:dead` with the error after 3 failed attempts (`XACK`+`XDEL`); when a multi-entry batch fails, retry its entries one by one to isolate the poison entry; Testcontainers tests: a worker that "crashes" after reading (entries pending, not acked) is recovered by another consumer; a batch whose write always fails ends in the dead-letter stream after 3 attempts while the other entries are stored; duplicates delivered twice stay single. Then the tenant-isolation suite.
+- PR [#10](https://github.com/Heek1/pulse/pull/10) (`feat/worker-consumer`): build, tests, Compose smoke test, gitleaks and dependency review passed; only GitHub's CodeQL summary check is pending because **GitHub Actions had a major outage** (2026-12-02 ~16:30 UTC). Next step: when `gh pr checks 10` shows no pending check, squash-merge it.
+- Branch `feat/worker-reliability` is stacked on `feat/worker-consumer` (committed locally/pushed). After #10 merges: `git rebase --onto main feat/worker-consumer feat/worker-reliability`, push with `--force-with-lease` (feature branch only), open the PR.
+- Then: branch `feat/tenant-isolation` → adversarial integration suite: two projects with their own keys; key A can never write into project B (unknown fields rejected, stream entry carries A), spans/traces/rollups for A never show up under B's project id, revoking A's key never affects B, `ApiKeyIssuer.RevokeAsync` with B's id fails for A's key; plus a `create-key` worker command (dev/demo) and a Compose smoke step that sends a span through the real containers and waits for it in PostgreSQL.
 
 ## Done
 
+- Worker reliability (branch `feat/worker-reliability`): `XAUTOCLAIM` takeover of abandoned entries, isolation of bad entries, failure counter that ignores transient errors, dead-letter after 3 data failures; 218 tests (decision 0012).
 - Worker consumer PR: consumer group, per-trace storage day via Redis, price book with dated-id matching, binary `COPY` → staging → `INSERT … ON CONFLICT DO NOTHING RETURNING`, trace and rollup upserts from inserted rows only, on-demand partitions for backlogs, dead-letter for unreadable entries, `XACK`+`XDEL` after commit; end-to-end test API → worker → PostgreSQL; 213 tests (decision 0011).
 - [#9](https://github.com/Heek1/pulse/pull/9) Ingest endpoint PR: `POST /v1/spans` with API-key authentication handler, per-key/per-IP/auth-failure token buckets in Redis, streaming 1 MiB limits (gzip-bomb safe), strict validation with JSON paths, truncation of large payloads, Lua append with backpressure, RFC 9457 errors with stable codes, `docs/api/ingest.md`; 174 tests (decision 0010).
 - [#8](https://github.com/Heek1/pulse/pull/8) API keys: format, Argon2id hashing (PHC, OWASP parameters), issue/revoke scoped to a project, cached authenticator (decision 0009).
