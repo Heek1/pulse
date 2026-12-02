@@ -58,7 +58,10 @@ reasoning behind it in [`docs/decisions/`](docs/decisions/).
 git clone https://github.com/Heek1/pulse.git && cd pulse
 docker compose up -d --build
 export PULSE_API_KEY=$(docker compose exec -T worker /app/pulse create-key --project demo)
-curl http://localhost:8080/v1/spans -H "Authorization: Bearer $PULSE_API_KEY"   -H "Content-Type: application/json"   -d '{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7",
+curl http://localhost:8080/v1/spans \
+  -H "Authorization: Bearer $PULSE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7",
        "kind":"llm","name":"chat","startedAt":"2026-12-02T12:00:00Z","endedAt":"2026-12-02T12:00:01Z",
        "status":"ok","provider":"openai","model":"gpt-4.1","inputTokens":1000,"outputTokens":500}]}'
 ```
@@ -66,8 +69,9 @@ curl http://localhost:8080/v1/spans -H "Authorization: Bearer $PULSE_API_KEY"   
 The worker stores the span — with its cost — within a second. Use a current
 timestamp: spans older than seven days are rejected.
 
-The two-line SDK snippet and the dashboard arrive in Milestones 2 and 3. Until
-then, spans can be sent directly with the [ingest API](docs/api/ingest.md).
+From Python, the [SDK](sdk/python) does this for you (`pip install ./sdk/python`
+until it is published); the dashboard arrives in Milestone 3. Any other client
+can use the [ingest API](docs/api/ingest.md) directly.
 
 ## Repository layout
 
