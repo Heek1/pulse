@@ -152,7 +152,7 @@ def answer(ticket):
 - **Never breaks the app:** every SDK error is caught and logged; if Pulse is down, the app runs exactly as before.
 - **Background sender:** a thread (Python) or timer (TypeScript) flushes every 2 s or 100 spans, gzip, with retries and jitter; `atexit`/`beforeExit` flush on shutdown.
 - **Context propagation:** `contextvars` (Python) and `AsyncLocalStorage` (Node) keep the parent span across `await`, so agent steps nest correctly.
-- **Privacy:** `capture_content=False` sends only metadata; a `redact` hook can mask emails, keys or anything else before data leaves the app.
+- **Privacy:** Privacy Shield (on by default) replaces emails, phone numbers, IBANs, card numbers, API keys, JWTs and custom patterns with deterministic HMAC placeholders before data leaves the app; a `redact` hook handles anything else, and `capture_content=False` sends only metadata (decision 0014).
 - **Sampling:** `sample_rate=0.1` keeps 10 % of traces, decided once per trace.
 
 ---

@@ -24,9 +24,10 @@ import logging
 from collections.abc import Iterable, Mapping
 from typing import Any, TypeVar
 
-from pulse import _wrap
+from pulse import _privacy, _wrap
 from pulse._config import Config, from_environment
 from pulse._exporter import BatchExporter, Transport
+from pulse._privacy import PrivacyShield
 from pulse._providers import SHAPES
 from pulse._span import Span, SpanKind, TraceInfo
 from pulse._tracer import SpanScope, Tracer, current_span
@@ -35,6 +36,7 @@ from pulse._version import __version__
 __all__ = [
     "Client",
     "Config",
+    "PrivacyShield",
     "Span",
     "SpanKind",
     "__version__",
@@ -59,7 +61,13 @@ class Client:
         self.config = config
         sending = config.enabled and bool(config.api_key)
         self.exporter = (BatchExporter(config, transport) if transport else BatchExporter(config)) if sending else None
-        self.tracer = Tracer(self.exporter, sample_rate=config.sample_rate, capture_content=config.capture_content)
+        masker = _privacy.build(config.privacy, key=config.privacy_key, api_key=config.api_key)
+        self.tracer = Tracer(
+            self.exporter,
+            sample_rate=config.sample_rate,
+            capture_content=config.capture_content,
+            privacy=masker,
+        )
         if self.exporter is not None:
             atexit.register(self.shutdown)
 
@@ -82,6 +90,7 @@ def init(
     endpoint: str | None = None,
     sample_rate: float | None = None,
     capture_content: bool | None = None,
+    privacy: bool | PrivacyShield | None = None,
     enabled: bool | None = None,
     transport: Transport | None = None,
     **advanced: Any,
@@ -89,6 +98,10 @@ def init(
     """
     Configures Pulse for this process. Arguments override ``PULSE_*`` environment
     variables. Calling ``init`` again replaces the previous configuration.
+
+    Privacy Shield is on by default: emails, phone numbers, IBANs, card numbers, API
+    keys and JWTs in captured content are replaced by stable placeholders before they
+    leave the process. Pass ``privacy=PrivacyShield(...)`` to tune it, or ``False``.
     """
     global _client
     config = from_environment(
@@ -96,6 +109,7 @@ def init(
         endpoint=endpoint,
         sample_rate=sample_rate,
         capture_content=capture_content,
+        privacy=privacy,
         enabled=enabled,
         **advanced,
     )

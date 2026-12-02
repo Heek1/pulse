@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from pulse._privacy import PrivacyShield
+
 DEFAULT_ENDPOINT = "http://localhost:8080"
 
 
@@ -17,6 +19,8 @@ class Config:
     enabled: bool = True
     sample_rate: float = 1.0
     capture_content: bool = True
+    privacy: bool | PrivacyShield = True
+    privacy_key: str | None = None
     flush_interval: float = 2.0
     max_batch_spans: int = 100
     max_queue_spans: int = 10_000
@@ -69,5 +73,9 @@ def from_environment(**overrides: object) -> Config:
         values["capture_content"] = capture
     if (rate := _env_float("PULSE_SAMPLE_RATE")) is not None:
         values["sample_rate"] = rate
+    if (privacy := _env_bool("PULSE_PRIVACY")) is not None:
+        values["privacy"] = privacy
+    if privacy_key := os.environ.get("PULSE_PRIVACY_KEY"):
+        values["privacy_key"] = privacy_key
     values.update({key: value for key, value in overrides.items() if value is not None})
     return Config(**values)  # type: ignore[arg-type]

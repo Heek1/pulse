@@ -13,10 +13,10 @@ import json
 import logging
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from datetime import date, datetime, time
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol
 
 logger = logging.getLogger("pulse")
 
@@ -28,6 +28,7 @@ MAX_BODY_BYTES = 1_000_000
 
 _MAX_DEPTH = 20  # the API allows 32 levels for the whole body; a span's content starts at level 4
 _PREVIEW_CHARS = 1024
+_LONGEST_MASKED_VALUE = 9 * 1024  # a PEM private key block, the longest value Privacy Shield detects
 _MAX_ATTRIBUTES = 64
 _MAX_ATTRIBUTE_BYTES = 16 * 1024
 _MAX_ATTRIBUTE_TEXT = 1024
@@ -77,8 +78,18 @@ def to_json(value: Any, depth: int = 0) -> Any:  # noqa: PLR0911 - one return pe
     return str(value)
 
 
-def content(value: Any) -> Any:
-    """Captured ``input``/``output``: a JSON-safe copy, replaced by a marker when larger than 32 KiB."""
+class Masking(Protocol):
+    """Privacy Shield, as content capture sees it."""
+
+    def mask_tree(self, value: Any, counts: MutableMapping[str, Any]) -> Any: ...
+
+
+def content(value: Any, masking: Masking | None = None, counts: MutableMapping[str, Any] | None = None) -> Any:
+    """
+    Captured ``input``/``output``: a JSON-safe copy, masked by Privacy Shield (masked
+    values are counted into ``counts``), and replaced by a marker with a masked preview
+    when larger than 32 KiB.
+    """
     try:
         copy = to_json(value)
         encoded = json.dumps(copy, separators=(",", ":"), ensure_ascii=False)
@@ -86,9 +97,28 @@ def content(value: Any) -> Any:
         logger.debug("pulse: could not capture content of type %s", type(value).__name__, exc_info=True)
         return None
     size = len(encoded.encode())
+    tally = counts if counts is not None else {}
     if size <= MAX_CONTENT_BYTES:
-        return copy
-    return {"pulseTruncated": True, "originalBytes": size, "preview": encoded[:_PREVIEW_CHARS]}
+        return masking.mask_tree(copy, tally) if masking is not None else copy
+    preview = _masked_preview(encoded, masking, tally) if masking is not None else encoded[:_PREVIEW_CHARS]
+    return {"pulseTruncated": True, "originalBytes": size, "preview": preview}
+
+
+def _masked_preview(encoded: str, masking: Masking, counts: MutableMapping[str, Any]) -> str:
+    """
+    Masks only as much text as the preview needs. A value cut off at the end of the masked
+    window is not detected, so the window grows until that unmasked tail lies beyond the
+    preview, even after masking has shortened the text in front of it.
+    """
+    window = 16 * 1024
+    while True:
+        scratch: dict[str, Any] = {}
+        masked = masking.mask_tree(encoded[:window], scratch)
+        if window >= len(encoded) or len(masked) - _LONGEST_MASKED_VALUE >= _PREVIEW_CHARS:
+            for key, count in scratch.items():
+                counts[key] = counts.get(key, 0) + count
+            return str(masked)[:_PREVIEW_CHARS]
+        window *= 2
 
 
 def text(value: Any, max_length: int) -> str | None:
