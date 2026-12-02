@@ -1,0 +1,60 @@
+# --- Private working notes (never commit) ---
+PROMPT.md
+
+# --- Secrets and local environment ---
+.env
+.env.*
+!.env.example
+*.pfx
+*.key
+*.pem
+secrets/
+
+# --- .NET ---
+bin/
+obj/
+*.user
+*.suo
+*.rsuser
+.vs/
+TestResults/
+*.trx
+coverage/
+coverage-report/
+BenchmarkDotNet.Artifacts/
+
+# --- Node / Next.js ---
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+npm-debug.log*
+playwright-report/
+test-results/
+blob-report/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# --- Editors and OS ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

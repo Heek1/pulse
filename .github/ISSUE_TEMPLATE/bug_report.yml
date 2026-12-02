@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in Pulse does not work as documented.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+        **Security problems must not be reported here** — use
+        [private vulnerability reporting](https://github.com/Heek1/pulse/security/advisories/new) instead.
+        Please remove API keys, prompts and personal data from logs before pasting them.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Python SDK
+        - TypeScript SDK
+        - Ingest / query API
+        - Worker
+        - Dashboard
+        - Docker / deployment
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence of steps or code that shows the problem.
+      placeholder: |
+        1. pulse.init(...)
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v0.1.0 or a commit SHA
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, runtime versions (Python, Node, .NET, Docker), browser if relevant.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Redact secrets and personal data. This will be rendered as code.
+      render: shell

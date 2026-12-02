@@ -1,0 +1,276 @@
+# Pulse — architecture
+
+Pulse shows what the language models inside your product are doing: every call, what it cost, how long it took, which step of an agent failed, and when quality or spend changes.
+
+This document describes the system as it should look at **v1.0**, and marks what belongs to the **MVP**.
+
+---
+
+## 1. Goals and non-goals
+
+**Goals**
+- Two lines of code to start sending data from any app (Python, TypeScript; .NET later).
+- Ingest bursts of events without slowing the app that sends them, and without losing data when Pulse is under load.
+- A dashboard that answers, in seconds: *what did this request do, what does each model cost me, what got slower or more expensive today?*
+- Several teams (organizations) and projects in one installation, isolated from each other.
+- Self-hostable with one `docker compose up`.
+
+**Non-goals (for v1.0)**
+- Being a general-purpose APM or log store. Pulse is about LLM calls and agent steps.
+- Billions of events per day. The design keeps a path to that (section 9), but v1.0 targets a small team's traffic.
+- Proxying model calls. The SDK observes calls the app already makes; Pulse is never in the request path.
+
+---
+
+## 2. System overview
+
+```mermaid
+flowchart LR
+    subgraph App["Your app"]
+        SDK["Pulse SDK<br/>(Python / TypeScript)"]
+    end
+
+    SDK -- "batched spans<br/>HTTPS + API key" --> ING["Ingest API<br/>ASP.NET Core"]
+    ING -- "XADD" --> RS[("Redis Stream<br/>pulse:spans")]
+    RS -- "consumer group" --> W["Workers<br/>.NET BackgroundService"]
+    W -- "COPY batches" --> PG[("PostgreSQL<br/>partitioned by day")]
+    W -- "rollups, alerts" --> PG
+    W -- "PUBLISH live" --> PS[("Redis Pub/Sub")]
+    PS --> HUB["Query API + SignalR hub"]
+    PG --> HUB
+    HUB --> WEB["Dashboard<br/>Next.js"]
+    W -. "evals (v1.0)" .-> LLM["Judge model"]
+```
+
+| Part | Responsibility | Tech |
+|---|---|---|
+| **SDK** | Wrap model clients and functions, build spans, batch and send them in the background | Python package `pulse-sdk`, npm package `@pulse/sdk` |
+| **Ingest API** | Authenticate the API key, validate and size-limit the batch, push to the stream, answer `202` fast | ASP.NET Core 10 minimal API |
+| **Redis Stream** | Buffer between ingest and storage; absorbs bursts; lets workers fail and resume | Redis 7 Streams + consumer group |
+| **Workers** | Price spans, write them in bulk, update rollups, evaluate alert rules, publish live events | .NET `BackgroundService`, Npgsql binary `COPY` |
+| **PostgreSQL** | Source of truth: traces, spans, rollups, config | PostgreSQL 17, declarative partitioning |
+| **Query API + SignalR** | Read endpoints for the dashboard, live stream of new spans per project | ASP.NET Core 10, SignalR |
+| **Dashboard** | Live view, trace explorer, cost and latency, alerts, settings | Next.js, React, Canvas 2D (same visual language as heek1.github.io) |
+
+Ingest and Query run in the same ASP.NET Core process in the MVP and can be split later; workers are a separate process from day one, so a slow database never blocks ingestion.
+
+---
+
+## 3. Data model
+
+### Concepts
+- **Trace** — one end-to-end operation in the app, such as "answer a support ticket". It has a tree of spans.
+- **Span** — one step: a model call (`llm`), a tool call (`tool`), a vector search (`retrieval`), or a grouping step (`chain`, `agent`).
+- Every span belongs to a trace; the trace row is created or updated by the worker when its spans arrive.
+
+### Tables
+
+```
+organizations (id, name, created_at)
+users         (id, email, name, avatar_url, created_at)
+memberships   (org_id, user_id, role: owner|member)
+projects      (id, org_id, name, slug, retention_days, created_at)
+api_keys      (id, project_id, prefix, secret_hash, name, created_at, last_used_at, revoked_at)
+
+traces  (project_id, trace_id, name, started_at, ended_at, status,
+         user_ref, session_ref, tags text[], metadata jsonb,
+         span_count, total_tokens, total_cost_usd, error_count)
+         PARTITION BY RANGE (started_at)
+
+spans   (project_id, span_id, trace_id, parent_span_id, kind, name,
+         started_at, ended_at, duration_ms, status, error_message,
+         provider, model, input_tokens, output_tokens, cost_usd,
+         input jsonb, output jsonb, attributes jsonb)
+         PARTITION BY RANGE (started_at)
+
+model_prices   (provider, model, valid_from, input_per_mtok, output_per_mtok)
+rollups_minute (project_id, bucket, provider, model, calls, errors,
+                input_tokens, output_tokens, cost_usd, p50_ms, p95_ms)
+alert_rules    (id, project_id, metric, window, op, threshold, channel, enabled)
+alert_events   (id, rule_id, fired_at, value, resolved_at)
+scores         (project_id, trace_id, span_id, name, value, source: rule|judge|human, created_at)   -- v1.0
+```
+
+### Decisions
+- **Daily partitions** on `traces` and `spans`. Retention is "drop old partitions", which is instant, instead of a slow `DELETE`. Queries are almost always time-bounded, so Postgres prunes partitions.
+- **Indexes:** `(project_id, started_at DESC)` for lists, `(project_id, trace_id)` for opening a trace, BRIN on `started_at`, GIN on `tags`.
+- **Idempotency:** the primary key `(project_id, span_id, started_at)` plus `ON CONFLICT DO NOTHING` (via a staging table for `COPY`). SDK retries never create duplicates.
+- **Big payloads:** `input`/`output` are truncated to 32 KB per span by default; storing content can be switched off per project for privacy.
+- **Money as `numeric(14,8)`**, never floats. Cost is computed by the worker from `model_prices`, so a price change never rewrites history.
+- **Rollups** per minute feed every chart; the dashboard never scans raw spans for a 30-day graph.
+
+---
+
+## 4. Ingestion path
+
+```mermaid
+sequenceDiagram
+    participant App as App + SDK
+    participant API as Ingest API
+    participant R as Redis Stream
+    participant W as Worker
+    participant DB as PostgreSQL
+
+    App->>App: span finished → in-memory queue
+    App->>API: POST /v1/spans (batch ≤ 500 spans or 1 MB, gzip)
+    API->>API: key → project (cached 60 s), validate schema, rate limit
+    API->>R: XADD pulse:spans (one entry per batch)
+    API-->>App: 202 Accepted {accepted: n}
+    W->>R: XREADGROUP (count 50, block 1 s)
+    W->>W: price spans, build trace updates
+    W->>DB: COPY into staging → INSERT … ON CONFLICT DO NOTHING
+    W->>DB: upsert traces, rollups_minute
+    W->>R: XACK
+    W-->>W: evaluate alert rules, PUBLISH live events
+```
+
+- **Fast acknowledgement:** the API never touches PostgreSQL on the hot path; target p99 under 20 ms.
+- **Backpressure:** if the stream grows past a limit, the API answers `429` with `Retry-After`; the SDK keeps the batch and backs off. Nothing is dropped silently.
+- **Crash safety:** an entry is acknowledged only after it is committed. If a worker dies, pending entries are claimed by another worker (`XAUTOCLAIM`).
+- **Poison messages:** a batch that fails three times goes to `pulse:spans:dead` with the error, visible in the dashboard.
+- **OpenTelemetry (v1.0):** a second endpoint accepts OTLP/HTTP with the GenAI semantic conventions, so apps already instrumented with OpenTelemetry can send to Pulse without the SDK.
+
+---
+
+## 5. SDK design
+
+```python
+import pulse
+pulse.init(api_key="pk_...")          # reads PULSE_API_KEY if omitted
+
+client = pulse.wrap(OpenAI())          # also Anthropic, Gemini
+
+@pulse.trace(name="answer_ticket")
+def answer(ticket):
+    docs = search(ticket)              # @pulse.span(kind="retrieval")
+    return client.chat.completions.create(...)
+```
+
+- **Never breaks the app:** every SDK error is caught and logged; if Pulse is down, the app runs exactly as before.
+- **Background sender:** a thread (Python) or timer (TypeScript) flushes every 2 s or 100 spans, gzip, with retries and jitter; `atexit`/`beforeExit` flush on shutdown.
+- **Context propagation:** `contextvars` (Python) and `AsyncLocalStorage` (Node) keep the parent span across `await`, so agent steps nest correctly.
+- **Privacy:** `capture_content=False` sends only metadata; a `redact` hook can mask emails, keys or anything else before data leaves the app.
+- **Sampling:** `sample_rate=0.1` keeps 10 % of traces, decided once per trace.
+
+---
+
+## 6. Read path and real time
+
+- **REST** (`/v1/projects/{id}/…`): traces list with filters (time, status, model, tag, user), one trace with its span tree, metrics from rollups, alert rules, API keys.
+- **Cursor pagination** on `(started_at, trace_id)`, never `OFFSET`.
+- **SignalR hub** `/hubs/live`: a dashboard joins a project group; workers publish compact "span finished" events through Redis Pub/Sub, and every API instance forwards them to its connected clients. The live view caps the rate it renders, so a burst never freezes the browser.
+
+---
+
+## 7. Dashboard
+
+Same visual language as heek1.github.io: dark background, green accent, dot-matrix motifs, Bricolage Grotesque, Figtree and JetBrains Mono.
+
+| Page | What it shows |
+|---|---|
+| **Live** | The signature view: requests stream across a dot field as they happen, coloured by model, red when they fail. Click a dot to open the trace. |
+| **Traces** | Filterable table; opening a trace shows a **waterfall** of spans, with prompts, outputs, tokens and cost for each step. |
+| **Models** | Cost and latency per provider and model over time, p50/p95, error rate, cost per user or session. |
+| **Alerts** | Rules such as "cost per hour > $5" or "error rate > 3 % for 10 min", and their history. |
+| **Settings** | Projects, API keys (shown once), retention, members. |
+
+Sign-in with GitHub (OAuth), cookie session, CSRF protection on the dashboard API.
+
+---
+
+## 8. Security and multi-tenancy
+
+- **API keys:** `pk_<prefix>_<secret>`; only the prefix and an Argon2id hash are stored; a key is shown once, can be revoked, and records `last_used_at`.
+- **Isolation:** every query is scoped by `project_id`, resolved from the key or the signed-in user's membership; an integration test suite tries to read across projects and must fail.
+- **Rate limits** per key (token bucket in Redis) and request size limits.
+- **Secrets** only from environment variables; nothing in the repository.
+- **Data retention** per project, enforced by dropping partitions daily.
+- Pulse traces itself with OpenTelemetry, and the dashboard shows Pulse's own health.
+
+---
+
+## 9. Scaling path
+
+The MVP runs on one API process, one worker, one Postgres and one Redis. When traffic grows, in this order:
+
+1. More worker replicas (the consumer group already shares the work).
+2. Separate ingest and query processes; ingest scales horizontally behind a load balancer.
+3. Store `input`/`output` in object storage (S3-compatible) instead of `jsonb`.
+4. Move spans and rollups to ClickHouse if analytical queries on raw spans become the bottleneck; Postgres keeps configuration and auth.
+
+Each step is behind an interface in `Pulse.Core`, so it does not touch the API contract or the SDKs.
+
+---
+
+## 10. Repository layout
+
+```
+pulse/
+├── src/
+│   ├── Pulse.Api/          # ingest + query endpoints, SignalR hub, auth
+│   ├── Pulse.Worker/       # stream consumers, pricing, rollups, alerts
+│   ├── Pulse.Core/         # domain model, pricing, interfaces
+│   └── Pulse.Data/         # EF Core (config tables), Npgsql COPY, migrations, partition maintenance
+├── tests/
+│   ├── Pulse.UnitTests/
+│   └── Pulse.IntegrationTests/   # Testcontainers: real Postgres + Redis
+├── sdk/
+│   ├── python/             # pulse-sdk (PyPI)
+│   └── typescript/         # @pulse/sdk (npm)
+├── web/                    # Next.js dashboard
+├── deploy/
+│   ├── docker-compose.yml  # api, worker, postgres, redis, web
+│   └── render.yaml         # demo deployment
+├── examples/               # tiny apps that send traces (FastAPI, Node)
+└── docs/
+    ├── ARCHITECTURE.md
+    └── decisions/          # one short record per important decision
+```
+
+**CI (GitHub Actions):** build and test .NET with Testcontainers, test both SDKs, lint and build the dashboard, CodeQL, coverage badge. **Releases** publish the SDKs to PyPI and npm from tags.
+
+---
+
+## 11. Tech choices
+
+| Choice | Why | Alternative kept in mind |
+|---|---|---|
+| ASP.NET Core 10 for API and workers | Your strongest stack; fast, good for streaming and background work | Go for ingest only, if it ever becomes a hotspot |
+| PostgreSQL with partitions | One database for config and events; enough for v1.0 | ClickHouse for events at large scale |
+| Redis Streams | Durable buffer with consumer groups and replays, plus Pub/Sub for live, in one service | Kafka / NATS JetStream at larger scale |
+| Npgsql binary `COPY` | Tens of thousands of rows per second from one worker | Batched `INSERT` (simpler, slower) |
+| SignalR | First-class in .NET, handles reconnects and scale-out via Redis | Server-Sent Events |
+| Next.js dashboard | Same stack as the portfolio, so the design system carries over | — |
+| Testcontainers | Integration tests against real Postgres and Redis, in CI | In-memory fakes (miss real bugs) |
+
+---
+
+## 12. Milestones
+
+### MVP (about 2–3 weeks)
+1. Repository, CI, `docker compose` with Postgres and Redis; health endpoints.
+2. Data model and migrations, partitions created ahead by a scheduled job.
+3. `POST /v1/spans` → Redis Stream → worker → Postgres, with idempotency and pricing.
+4. Python SDK: `init`, `trace`, `span`, `wrap(OpenAI | Anthropic | Gemini)`, background sender.
+5. Dashboard: sign-in, project and API key, traces list, trace waterfall, cost and latency per model.
+6. ProofFit sends its traces to Pulse; a public demo project with real data.
+
+### v1.0
+- Live view over SignalR; alerts with email or webhook; TypeScript SDK.
+- Multi-org, roles, retention; dead-letter view; Pulse observing itself.
+- Demo deployment, SDKs published to PyPI and npm, docs site.
+
+### Later
+- Evals: rule checks and LLM-as-judge scores, compared across prompt versions (connects to Prompt Manager).
+- OTLP ingest; .NET SDK; object storage for payloads; ClickHouse path.
+
+---
+
+## 13. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Scope grows before anything ships | Strict MVP list above; everything else waits for v1.0 |
+| Free hosting sleeps or limits connections | Demo uses managed Postgres and Redis free tiers; ingest answers 202 even while workers wake up |
+| Storing prompts leaks private data | Content capture off by default in the demo, redaction hook, per-project retention |
+| Provider SDKs change their APIs | Wrappers are thin and tested against recorded responses; the generic `@pulse.span` always works |

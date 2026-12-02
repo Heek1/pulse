@@ -1,0 +1,91 @@
+<div align="center">
+
+# Pulse
+
+**Observability for LLM applications that acts, predicts and protects.**
+
+[![CI](https://github.com/Heek1/pulse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Heek1/pulse/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/Heek1/pulse/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Heek1/pulse/actions/workflows/codeql.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHeek1%2Fpulse%2Fbadges%2Fcoverage-dotnet.json)](https://github.com/Heek1/pulse/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-30D158.svg)](LICENSE)
+
+</div>
+
+Pulse shows what the language models inside your product are doing: every model
+call and agent step, what it cost, how long it took, where it failed, and how
+quality and spend change over time. Apps send data with a two-line SDK; Pulse
+ingests it reliably and presents it in a fast, keyboard-first dashboard.
+
+Most LLM observability tools only *show* data. Pulse also **acts on it**,
+**predicts** where it is heading and **protects** what flows through it.
+
+> **Status: early development.** Pulse is being built in public, milestone by
+> milestone. Current progress is tracked in [`PROGRESS.md`](PROGRESS.md).
+
+## Signature features
+
+| | Feature | What it does |
+|---|---|---|
+| 💓 | **Heartbeat** | An ECG line driven by real traffic: every request is a beat, latency shifts the colour, errors show as arrhythmia spikes. Click a beat to open its trace. |
+| 🔁 | **Model Swap Simulator & Replay** | "What would the last 30 days have cost on model X?" — re-prices recorded token counts offline. With your own provider key, replays any recorded call on another model and diffs the result. |
+| 🛡️ | **Budget Guard** | Forecasts end-of-month spend and lets the SDK *warn*, *downgrade* to a cheaper model, or *block* when a budget is exceeded — recorded on every trace. |
+| ⌘ | **Ask Pulse** | Ask "slowest Gemini calls from yesterday that failed" — translated into a typed, validated filter DSL, never into SQL. Trace content is never sent to a model. |
+| 🔒 | **Privacy Shield & audit chain** | The SDK masks emails, phones, IBANs, card numbers, API keys and JWTs before data leaves your app. Admin actions go to a hash-chained, tamper-evident audit log. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    SDK["SDK<br/>Python · TypeScript"] -- "batched spans" --> API["Ingest API<br/>ASP.NET Core 10"]
+    API -- "XADD" --> RS[("Redis Stream")]
+    RS -- "consumer group" --> W["Workers<br/>.NET"]
+    W -- "binary COPY" --> PG[("PostgreSQL 17<br/>daily partitions")]
+    W -- "live events" --> PS[("Redis Pub/Sub")]
+    PS --> HUB["Query API + SignalR"]
+    PG --> HUB
+    HUB --> WEB["Dashboard<br/>Next.js"]
+```
+
+The ingest API never touches the database on the hot path: it authenticates,
+validates and enqueues, then answers `202`. Workers price spans, bulk-write them
+with idempotent `COPY`, maintain per-minute rollups and publish live events.
+Read the full design in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and the
+reasoning behind it in [`docs/decisions/`](docs/decisions/).
+
+## Quick start
+
+```bash
+git clone https://github.com/Heek1/pulse.git && cd pulse
+docker compose up -d --build
+curl http://localhost:8080/readyz
+```
+
+The two-line SDK snippet and the dashboard arrive in Milestones 2 and 3.
+
+## Repository layout
+
+```
+src/        .NET services: Pulse.Api, Pulse.Worker, Pulse.Core, Pulse.Data
+tests/      unit tests and Testcontainers integration tests
+sdk/        Python and TypeScript SDKs
+web/        Next.js dashboard
+deploy/     Docker Compose and deployment files
+examples/   sample apps and the synthetic traffic simulator
+docs/       architecture, threat model, decision records
+```
+
+## Security
+
+Security is designed in, not bolted on: hashed API keys, strict tenant
+isolation tested by an adversarial integration suite, input limits, rate
+limiting, SSRF-safe outbound calls, client-side PII masking and a pinned,
+scanned supply chain. See [`SECURITY.md`](SECURITY.md) to report a
+vulnerability.
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Licence
+
+[MIT](LICENSE) © 2026 Vladyslav Yuzevych

@@ -1,0 +1,25 @@
+# Normalise line endings: LF in the repository and in working trees,
+# so Linux CI, Docker builds and Windows checkouts agree byte for byte.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.mp4  binary
+*.webm binary
+
+# Lockfiles: treat as generated in diffs.
+packages.lock.json linguist-generated=true -diff
+package-lock.json  linguist-generated=true -diff
+uv.lock            linguist-generated=true -diff
