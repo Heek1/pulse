@@ -13,7 +13,7 @@
 **Milestone 1 — Data path (MVP core)**
 
 - [x] .NET SDK policy: `global.json` as a minimum, CI on the newest 10.0.4xx patch (replaces closed Dependabot #3)
-- [ ] `docs/THREAT-MODEL.md` v1 (STRIDE per component)
+- [x] `docs/THREAT-MODEL.md` v1 (STRIDE per component)
 - [ ] Data model and EF Core migrations; daily partitions on `traces`/`spans` with a maintenance job; `model_prices` with seed prices
 - [ ] `POST /v1/spans`: API-key auth (Argon2id, cached 60 s), strict schema, limits (≤ 1 MB, ≤ 500 spans, gzip-bomb safe), rate limits (Redis token bucket, `429` + `Retry-After`), `XADD` to `pulse:spans`, backpressure
 - [ ] Worker: consumer group, pricing, `COPY` via staging table, idempotency, trace upserts, minute rollups
@@ -22,9 +22,11 @@
 
 ## In flight
 
-- Next step: branch `docs/threat-model` → `docs/THREAT-MODEL.md` v1 (assets, trust boundaries, STRIDE per component, mitigations mapped to milestones), link it from `SECURITY.md` and `README.md`.
+- Next step: branch `feat/data-model` → `Pulse.Core` domain types (span kinds, statuses, ids, money), EF Core + Npgsql in `Pulse.Data`, initial migration (organizations, users, memberships, projects, api_keys, model_prices, rollups_minute, partitioned traces/spans), partition maintenance `BackgroundService` in the worker, seed prices; Testcontainers tests for migrations and partition creation/drop.
 
 ## Done
+
+- [#6](https://github.com/Heek1/pulse/pull/6) Threat model v1: assets, actors, trust boundaries, STRIDE for 9 components with mitigation status.
 
 - [#5](https://github.com/Heek1/pulse/pull/5) .NET SDK floor policy (decision 0007); Dependabot #3 closed with the reasoning.
 

@@ -79,8 +79,9 @@ docs/       architecture, threat model, decision records
 Security is designed in, not bolted on: hashed API keys, strict tenant
 isolation tested by an adversarial integration suite, input limits, rate
 limiting, SSRF-safe outbound calls, client-side PII masking and a pinned,
-scanned supply chain. See [`SECURITY.md`](SECURITY.md) to report a
-vulnerability.
+scanned supply chain. The [threat model](docs/THREAT-MODEL.md) maps every
+threat to its mitigation and status; see [`SECURITY.md`](SECURITY.md) to report
+a vulnerability.
 
 ## Contributing
 

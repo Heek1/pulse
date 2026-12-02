@@ -2,8 +2,8 @@
 
 Pulse stores traces of LLM applications, which can contain prompts, outputs and
 identifiers. Security is a first-class requirement, not an afterthought. The
-threat model lives in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) once it is
-written (Milestone 1).
+threat model — assets, trust boundaries, STRIDE per component, and the status
+of every mitigation — lives in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md).
 
 ## Supported versions
 
