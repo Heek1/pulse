@@ -9,7 +9,7 @@ import logging
 import random
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar, Token
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any, ParamSpec, Protocol, TypeVar, cast
 
@@ -22,6 +22,9 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 _current: ContextVar[Span | None] = ContextVar("pulse_current_span", default=None)
+
+# The API accepts spans that started within the last 7 days; an hour of margin covers clock skew.
+_MAX_AGE = timedelta(days=7) - timedelta(hours=1)
 
 
 class SpanSink(Protocol):
@@ -61,8 +64,12 @@ class Tracer:
 
     def finish(self, span: Span) -> None:
         span.end()
-        if span.sampled and self._sink is not None:
-            self._sink.enqueue(span.to_wire())
+        if not span.sampled or self._sink is None:
+            return
+        if datetime.now(UTC) - span.started_at > _MAX_AGE:
+            logger.warning("pulse: span %r started more than 7 days ago; the API would reject it", span.name)
+            return
+        self._sink.enqueue(span.to_wire())
 
 
 def current_span() -> Span | None:

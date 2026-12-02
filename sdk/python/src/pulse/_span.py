@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+
+from pulse import _wire
 
 SpanKind = Literal["llm", "tool", "retrieval", "chain", "agent"]
 KINDS: frozenset[str] = frozenset({"llm", "tool", "retrieval", "chain", "agent"})
 
 _MAX_ERROR_MESSAGE = 4096
+_MAX_DURATION = timedelta(hours=24)
 
 
 @dataclass(slots=True)
@@ -62,14 +65,17 @@ class Span:
         self.output_tokens = output_tokens
 
     def set_input(self, value: Any) -> None:
-        """Records the prompt or arguments, unless content capture is off."""
+        """
+        Records the prompt or arguments, unless content capture is off. A copy is taken
+        now, so later changes to ``value`` are not recorded; above 32 KiB only a preview is kept.
+        """
         if self.capture_content:
-            self.input = value
+            self.input = _wire.content(value)
 
     def set_output(self, value: Any) -> None:
-        """Records the completion or result, unless content capture is off."""
+        """Records the completion or result, unless content capture is off (copied like ``set_input``)."""
         if self.capture_content:
-            self.output = value
+            self.output = _wire.content(value)
 
     def record_error(self, error: BaseException | str) -> None:
         """Marks the span as failed."""
@@ -83,36 +89,40 @@ class Span:
             self.ended_at = datetime.now(UTC)
 
     def to_wire(self) -> dict[str, Any]:
-        """The span as the ingest API expects it (camelCase, RFC 3339 UTC timestamps)."""
-        ended = self.ended_at or datetime.now(UTC)
+        """
+        The span as the ingest API expects it (camelCase, RFC 3339 UTC timestamps). Values
+        the API would reject are cleaned or dropped here, because one invalid span makes
+        the API reject its whole batch.
+        """
+        ended = min(max(self.ended_at or datetime.now(UTC), self.started_at), self.started_at + _MAX_DURATION)
         wire: dict[str, Any] = {
             "traceId": self.trace_id,
             "spanId": self.span_id,
             "kind": self.kind,
-            "name": self.name[:256],
+            "name": _wire.text(self.name, 256) or "span",
             "startedAt": _timestamp(self.started_at),
-            "endedAt": _timestamp(max(ended, self.started_at)),
+            "endedAt": _timestamp(ended),
             "status": self.status,
         }
         optional: dict[str, Any] = {
             "parentSpanId": self.parent_span_id,
             "errorMessage": self.error_message,
-            "provider": self.provider,
-            "model": self.model,
-            "inputTokens": self.input_tokens,
-            "outputTokens": self.output_tokens,
+            "provider": _wire.token(self.provider, 64),
+            "model": _wire.token(self.model, 128),
+            "inputTokens": _wire.token_count(self.input_tokens),
+            "outputTokens": _wire.token_count(self.output_tokens),
             "input": self.input,
             "output": self.output,
-            "attributes": self.attributes or None,
+            "attributes": _wire.attributes(self.attributes),
         }
         wire.update({key: value for key, value in optional.items() if value is not None})
         if self.trace is not None:
             trace = {
-                "name": self.trace.name,
-                "userRef": self.trace.user_ref,
-                "sessionRef": self.trace.session_ref,
-                "tags": self.trace.tags or None,
-                "metadata": self.trace.metadata or None,
+                "name": _wire.text(self.trace.name, 256),
+                "userRef": _wire.text(self.trace.user_ref, 256),
+                "sessionRef": _wire.text(self.trace.session_ref, 256),
+                "tags": _wire.tags(self.trace.tags),
+                "metadata": _wire.metadata(self.trace.metadata),
             }
             wire["trace"] = {key: value for key, value in trace.items() if value is not None}
         return wire
