@@ -25,4 +25,7 @@ jobs:
           # Pulse ships under MIT and accepts only permissive licences.
           allow-licenses: >-
             MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
-            PostgreSQL, Unlicense, CC0-1.0, Python-2.0, BlueOak-1.0.0, Zlib
+            PostgreSQL, Unlicense, CC0-1.0, Python-2.0, PSF-2.0, BlueOak-1.0.0, Zlib
+          # pathspec (MPL-2.0) is only a transitive dependency of the mypy type checker
+          # used in CI; pulse-sdk itself has no runtime dependencies and never ships it.
+          allow-dependencies-licenses: pkg:pypi/pathspec
