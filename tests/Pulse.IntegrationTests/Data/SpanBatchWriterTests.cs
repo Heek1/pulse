@@ -1,0 +1,158 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Pulse.Core.Ingest;
+using Pulse.Data.Ingest;
+using Pulse.IntegrationTests.Infrastructure;
+
+namespace Pulse.IntegrationTests.Data;
+
+public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) : IAsyncLifetime
+{
+    private static readonly Guid Trace = Guid.Parse("4bf92f35-77b3-4da6-a3ce-929d0e0e4736");
+
+    private DataTestHost _host = null!;
+    private Guid _project;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private SpanBatchWriter Writer => _host.Services.GetRequiredService<SpanBatchWriter>();
+
+    private NpgsqlDataSource DataSource => _host.Services.GetRequiredService<NpgsqlDataSource>();
+
+    private DateTimeOffset Now => _host.Time.GetUtcNow();
+
+    public async ValueTask InitializeAsync()
+    {
+        _host = await DataTestHost.CreateAsync(infrastructure, Ct);
+        _project = await _host.CreateProjectAsync(cancellationToken: Ct);
+    }
+
+    public async ValueTask DisposeAsync() => await _host.DisposeAsync();
+
+    [Fact]
+    public async Task Batch_IsStoredAsSpansATraceAndModelRollups()
+    {
+        var result = await Writer.WriteAsync([Envelope(AgentTrace())], Ct);
+
+        result.ShouldBe(new SpanWriteResult(Received: 3, Inserted: 3, Expired: 0));
+        (await ScalarAsync<long>("SELECT count(*) FROM spans")).ShouldBe(3);
+
+        await using var trace = await ReadRowAsync(
+            "SELECT name, user_ref, tags, span_count, error_count, input_tokens, output_tokens, total_cost_usd, status FROM traces");
+        trace.GetString(0).ShouldBe("answer_ticket");
+        trace.GetString(1).ShouldBe("user-42");
+        trace.GetFieldValue<string[]>(2).ShouldBe(["support"]);
+        (trace.GetInt32(3), trace.GetInt32(4)).ShouldBe((3, 1));
+        (trace.GetInt64(5), trace.GetInt64(6)).ShouldBe((1_600L, 700L));
+        // gpt-4.1 seed price $2 / $8 per million tokens: (1 000·2 + 500·8 + 600·2 + 200·8) / 10⁶ = $0.0088.
+        trace.GetDecimal(7).ShouldBe(0.0088m);
+        trace.GetInt16(8).ShouldBe((short)SpanStatus.Error);
+
+        await using var rollup = await ReadRowAsync("SELECT calls, errors, cost_usd, latency_histogram FROM rollups_minute");
+        (rollup.GetInt32(0), rollup.GetInt32(1)).ShouldBe((2, 1));
+        rollup.GetFieldValue<int[]>(3).Sum().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task WritingTheSameBatchTwice_ChangesNothing()
+    {
+        var envelope = Envelope(AgentTrace());
+        await Writer.WriteAsync([envelope], Ct);
+        var totals = await TotalsAsync();
+
+        var again = await Writer.WriteAsync([envelope], Ct);
+
+        again.Inserted.ShouldBe(0);
+        (await TotalsAsync()).ShouldBe(totals);
+    }
+
+    [Fact]
+    public async Task SpansOfOneTrace_ArrivingOnDifferentDays_ShareOneTraceRowAndPartition()
+    {
+        var spans = AgentTrace();
+        await Writer.WriteAsync([Envelope([spans[1], spans[2]])], Ct);
+
+        _host.Time.Advance(TimeSpan.FromDays(1)); // the root span arrives the next day
+        await Writer.WriteAsync([Envelope([spans[0]])], Ct);
+
+        (await ScalarAsync<long>("SELECT count(*) FROM traces")).ShouldBe(1);
+        (await ScalarAsync<int>("SELECT span_count FROM traces")).ShouldBe(3);
+        (await ScalarAsync<string>("SELECT name FROM traces")).ShouldBe("answer_ticket");
+        (await ScalarAsync<long>("SELECT count(DISTINCT tableoid) FROM spans")).ShouldBe(1);
+        (await ScalarAsync<string>("SELECT DISTINCT tableoid::regclass::text FROM spans")).ShouldBe("spans_r30_20261202");
+    }
+
+    [Fact]
+    public async Task UnknownModels_AreStoredWithoutACost()
+    {
+        var span = AgentTrace()[1] with { Model = "experimental-model" };
+
+        await Writer.WriteAsync([Envelope([span])], Ct);
+
+        (await ScalarAsync<object>("SELECT cost_usd FROM spans")).ShouldBe(DBNull.Value);
+        (await ScalarAsync<decimal>("SELECT total_cost_usd FROM traces")).ShouldBe(0m);
+        (await ScalarAsync<decimal>("SELECT cost_usd FROM rollups_minute")).ShouldBe(0m);
+    }
+
+    [Fact]
+    public async Task SpansPastTheirRetention_AreSkipped()
+    {
+        var envelope = Envelope(AgentTrace()) with { RetentionDays = 1, ReceivedAt = Now.AddDays(-5) };
+
+        var result = await Writer.WriteAsync([envelope], Ct);
+
+        result.ShouldBe(new SpanWriteResult(Received: 3, Inserted: 0, Expired: 3));
+        (await ScalarAsync<long>("SELECT count(*) FROM spans")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ABacklogOlderThanTheMaintenanceWindow_GetsItsPartitionCreated()
+    {
+        var envelope = Envelope(AgentTrace()) with { ReceivedAt = Now.AddDays(-4) }; // 2026-11-28: never pre-created
+
+        await Writer.WriteAsync([envelope], Ct);
+
+        (await ScalarAsync<string>("SELECT DISTINCT tableoid::regclass::text FROM spans")).ShouldBe("spans_r30_20261128");
+        (await ScalarAsync<string>("SELECT tableoid::regclass::text FROM traces")).ShouldBe("traces_r30_20261128");
+    }
+
+    private IngestEnvelope Envelope(IReadOnlyList<IngestSpan> spans) =>
+        new(IngestEnvelope.CurrentVersion, _project, 30, Guid.CreateVersion7(), Now, spans);
+
+    /// <summary>An agent step with two model calls, one of which failed.</summary>
+    private List<IngestSpan> AgentTrace()
+    {
+        var start = Now.AddSeconds(-10);
+        using var metadata = JsonDocument.Parse("""{"plan":"pro"}""");
+        var root = new IngestSpan(
+            Trace, 1, null, SpanKind.Agent, "answer_ticket", start, start.AddSeconds(3), SpanStatus.Ok, null,
+            null, null, null, null, null, null, null,
+            new IngestTrace("answer_ticket", "user-42", null, ["support"], metadata.RootElement.Clone()));
+        var call = new IngestSpan(
+            Trace, 2, 1, SpanKind.Llm, "chat.completions", start.AddMilliseconds(100), start.AddMilliseconds(1_300), SpanStatus.Ok, null,
+            "openai", "gpt-4.1-2025-04-14", 1_000, 500, null, null, null, null);
+        var retry = call with { SpanId = 3, StartedAt = start.AddMilliseconds(1_400), EndedAt = start.AddMilliseconds(2_000), Status = SpanStatus.Error, ErrorMessage = "rate limited", InputTokens = 600, OutputTokens = 200 };
+        return [root, call, retry];
+    }
+
+    private async Task<(long Spans, long TraceSpans, decimal Cost, long Calls)> TotalsAsync() => (
+        await ScalarAsync<long>("SELECT count(*) FROM spans"),
+        await ScalarAsync<int>("SELECT span_count FROM traces"),
+        await ScalarAsync<decimal>("SELECT total_cost_usd FROM traces"),
+        await ScalarAsync<int>("SELECT calls FROM rollups_minute"));
+
+    private async Task<T> ScalarAsync<T>(string sql)
+    {
+        await using var command = DataSource.CreateCommand(sql);
+        return (T)(await command.ExecuteScalarAsync(Ct))!;
+    }
+
+    private async Task<NpgsqlDataReader> ReadRowAsync(string sql)
+    {
+        var command = DataSource.CreateCommand(sql);
+        var reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.CloseConnection, Ct);
+        (await reader.ReadAsync(Ct)).ShouldBeTrue();
+        return reader;
+    }
+}

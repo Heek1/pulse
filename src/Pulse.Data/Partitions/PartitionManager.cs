@@ -35,6 +35,8 @@ public sealed partial class PartitionManager(NpgsqlDataSource dataSource, TimePr
     /// <summary>Arbitrary, stable key for <c>pg_try_advisory_lock</c> ("Puls" in ASCII).</summary>
     internal const long AdvisoryLockKey = 0x50756C73;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _known = new(StringComparer.Ordinal);
+
     /// <summary>Name of the retention-class partition, e.g. <c>spans_r30</c>.</summary>
     public static string ClassPartition(string table, int retentionDays) =>
         $"{table}_r{retentionDays.ToString(CultureInfo.InvariantCulture)}";
@@ -86,6 +88,52 @@ public sealed partial class PartitionManager(NpgsqlDataSource dataSource, TimePr
         finally
         {
             await ExecuteAsync(connection, $"SELECT pg_advisory_unlock({AdvisoryLockKey})", CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// Makes sure the partitions for the given storage days exist. The writer calls
+    /// this before every batch, so a worker catching up on a backlog older than
+    /// the maintenance window never fails on a missing partition. Known partitions
+    /// are remembered, so the common case costs nothing.
+    /// </summary>
+    public async Task EnsureDailyPartitionsAsync(IEnumerable<(short RetentionDays, DateOnly Day)> days, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(days);
+        var missing = days.Distinct().Where(d => !_known.ContainsKey(DailyPartition("spans", d.RetentionDays, d.Day))).ToList();
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await ExecuteAsync(connection, "SET lock_timeout = '5s'", cancellationToken);
+        foreach (var (retention, day) in missing)
+        {
+            if (!RetentionPolicy.IsAllowed(retention))
+            {
+                throw new ArgumentOutOfRangeException(nameof(days), retention, "Not an allowed retention period.");
+            }
+
+            foreach (var table in Tables)
+            {
+                await IgnoreConcurrentCreateAsync(() => EnsureClassPartitionAsync(connection, table, retention, cancellationToken));
+                await IgnoreConcurrentCreateAsync(() => EnsureDailyPartitionAsync(connection, table, retention, day, cancellationToken));
+            }
+
+            _known[DailyPartition("spans", retention, day)] = true;
+        }
+    }
+
+    // Another worker may create the same partition between our check and our CREATE.
+    private static async Task IgnoreConcurrentCreateAsync(Func<Task<int>> create)
+    {
+        try
+        {
+            await create();
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DuplicateTable)
+        {
         }
     }
 

@@ -1,0 +1,328 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using NpgsqlTypes;
+using Pulse.Core.Ingest;
+using Pulse.Core.Retention;
+using Pulse.Data.Partitions;
+
+namespace Pulse.Data.Ingest;
+
+/// <summary>
+/// Stores accepted batches. In one transaction it binary-<c>COPY</c>s the spans into
+/// a staging table, inserts them with <c>ON CONFLICT DO NOTHING … RETURNING</c>,
+/// and upserts trace and per-minute rollup rows computed <em>only from the rows
+/// that were actually inserted</em>. Writing the same batch twice therefore
+/// changes nothing — no duplicate spans, no double-counted tokens or cost.
+/// </summary>
+public sealed partial class SpanBatchWriter(
+    NpgsqlDataSource dataSource,
+    PriceCatalog prices,
+    TraceDayAssigner assigner,
+    PartitionManager partitions,
+    TimeProvider time,
+    ILogger<SpanBatchWriter> logger)
+{
+    private const string StagingTable = "pulse_staging_spans";
+
+    private const string SpanColumns =
+        "project_id, retention_days, day, trace_id, span_id, parent_span_id, kind, name, started_at, ended_at, " +
+        "duration_ms, status, error_message, provider, model, input_tokens, output_tokens, cost_usd, input, output, attributes";
+
+    public async Task<SpanWriteResult> WriteAsync(IReadOnlyList<IngestEnvelope> envelopes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(envelopes);
+
+        var assignments = await assigner.AssignAsync(
+        [
+            .. envelopes
+                .SelectMany(e => e.Spans.Select(s => (e.ProjectId, s.TraceId, Proposed: new TraceAssignment(DayOf(e.ReceivedAt), e.RetentionDays))))
+                .DistinctBy(t => (t.ProjectId, t.TraceId)),
+        ]);
+        var book = await prices.GetAsync(cancellationToken);
+        var today = DayOf(time.GetUtcNow());
+
+        var rows = new List<SpanRow>();
+        var traceInfo = new Dictionary<TraceKey, TraceInfo>();
+        var received = 0;
+        var expired = 0;
+        foreach (var envelope in envelopes)
+        {
+            foreach (var span in envelope.Spans)
+            {
+                received++;
+                var assignment = assignments[(envelope.ProjectId, span.TraceId)];
+                if (assignment.Day < RetentionPolicy.OldestKeptDay(today, assignment.RetentionDays))
+                {
+                    expired++; // older than its retention allows; already gone from storage
+                    continue;
+                }
+
+                // Guard against a far-future day from a skewed clock: keep it in an existing partition.
+                var day = assignment.Day > today.AddDays(PartitionManager.DaysAhead) ? today : assignment.Day;
+                var key = new TraceKey(envelope.ProjectId, span.TraceId, day, assignment.RetentionDays);
+                rows.Add(new SpanRow(key, span, book.Cost(span.Provider, span.Model, span.InputTokens, span.OutputTokens, span.StartedAt)));
+                if (span.Trace is { } trace)
+                {
+                    traceInfo[key] = traceInfo.TryGetValue(key, out var known) ? known.Merge(trace, span.EndedAt) : TraceInfo.From(trace, span.EndedAt);
+                }
+            }
+        }
+
+        if (rows.Count == 0)
+        {
+            return new SpanWriteResult(received, 0, expired);
+        }
+
+        await partitions.EnsureDailyPartitionsAsync(rows.Select(r => (r.Key.RetentionDays, r.Key.Day)), cancellationToken);
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        await ExecuteAsync(connection, $"CREATE TEMP TABLE {StagingTable} (LIKE spans INCLUDING DEFAULTS) ON COMMIT DROP", cancellationToken);
+        await CopyAsync(connection, rows, cancellationToken);
+        var inserted = await InsertAsync(connection, cancellationToken);
+
+        await UpsertTracesAsync(connection, IngestAggregator.Traces(inserted), traceInfo, cancellationToken);
+        await UpsertRollupsAsync(connection, IngestAggregator.Rollups(inserted), cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+        LogWritten(logger, received, inserted.Count, expired);
+        return new SpanWriteResult(received, inserted.Count, expired);
+    }
+
+    private static async Task CopyAsync(NpgsqlConnection connection, List<SpanRow> rows, CancellationToken cancellationToken)
+    {
+        await using var importer = await connection.BeginBinaryImportAsync(
+            $"COPY {StagingTable} ({SpanColumns}) FROM STDIN (FORMAT BINARY)", cancellationToken);
+        foreach (var (key, span, cost) in rows)
+        {
+            await importer.StartRowAsync(cancellationToken);
+            await importer.WriteAsync(key.ProjectId, NpgsqlDbType.Uuid, cancellationToken);
+            await importer.WriteAsync(key.RetentionDays, NpgsqlDbType.Smallint, cancellationToken);
+            await importer.WriteAsync(key.Day, NpgsqlDbType.Date, cancellationToken);
+            await importer.WriteAsync(key.TraceId, NpgsqlDbType.Uuid, cancellationToken);
+            await importer.WriteAsync(span.SpanId, NpgsqlDbType.Bigint, cancellationToken);
+            await WriteNullableAsync(importer, span.ParentSpanId, NpgsqlDbType.Bigint, cancellationToken);
+            await importer.WriteAsync((short)span.Kind, NpgsqlDbType.Smallint, cancellationToken);
+            await importer.WriteAsync(span.Name, NpgsqlDbType.Text, cancellationToken);
+            await importer.WriteAsync(span.StartedAt.UtcDateTime, NpgsqlDbType.TimestampTz, cancellationToken);
+            await importer.WriteAsync(span.EndedAt.UtcDateTime, NpgsqlDbType.TimestampTz, cancellationToken);
+            await importer.WriteAsync((span.EndedAt - span.StartedAt).TotalMilliseconds, NpgsqlDbType.Double, cancellationToken);
+            await importer.WriteAsync((short)span.Status, NpgsqlDbType.Smallint, cancellationToken);
+            await WriteNullableAsync(importer, span.ErrorMessage, NpgsqlDbType.Text, cancellationToken);
+            await WriteNullableAsync(importer, span.Provider, NpgsqlDbType.Text, cancellationToken);
+            await WriteNullableAsync(importer, span.Model, NpgsqlDbType.Text, cancellationToken);
+            await WriteNullableAsync(importer, span.InputTokens, NpgsqlDbType.Integer, cancellationToken);
+            await WriteNullableAsync(importer, span.OutputTokens, NpgsqlDbType.Integer, cancellationToken);
+            await WriteNullableAsync(importer, cost, NpgsqlDbType.Numeric, cancellationToken);
+            await WriteNullableAsync(importer, span.Input?.GetRawText(), NpgsqlDbType.Jsonb, cancellationToken);
+            await WriteNullableAsync(importer, span.Output?.GetRawText(), NpgsqlDbType.Jsonb, cancellationToken);
+            await WriteNullableAsync(importer, span.Attributes?.GetRawText(), NpgsqlDbType.Jsonb, cancellationToken);
+        }
+
+        await importer.CompleteAsync(cancellationToken);
+    }
+
+    private static async Task<List<StoredSpan>> InsertAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"""
+            INSERT INTO spans ({SpanColumns})
+            SELECT {SpanColumns} FROM {StagingTable}
+            ON CONFLICT DO NOTHING
+            RETURNING project_id, retention_days, day, trace_id, span_id, kind, started_at, ended_at, duration_ms,
+                      status, provider, model, input_tokens, output_tokens, cost_usd
+            """,
+            connection);
+
+        var inserted = new List<StoredSpan>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            inserted.Add(new StoredSpan(
+                reader.GetGuid(0),
+                reader.GetInt16(1),
+                reader.GetFieldValue<DateOnly>(2),
+                reader.GetGuid(3),
+                reader.GetInt64(4),
+                (SpanKind)reader.GetInt16(5),
+                reader.GetFieldValue<DateTimeOffset>(6),
+                reader.GetFieldValue<DateTimeOffset>(7),
+                reader.GetDouble(8),
+                (SpanStatus)reader.GetInt16(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.IsDBNull(11) ? null : reader.GetString(11),
+                reader.IsDBNull(12) ? null : reader.GetInt32(12),
+                reader.IsDBNull(13) ? null : reader.GetInt32(13),
+                reader.IsDBNull(14) ? null : reader.GetDecimal(14)));
+        }
+
+        return inserted;
+    }
+
+    private static async Task UpsertTracesAsync(
+        NpgsqlConnection connection,
+        IReadOnlyList<TraceIncrement> traces,
+        Dictionary<TraceKey, TraceInfo> info,
+        CancellationToken cancellationToken)
+    {
+        if (traces.Count == 0)
+        {
+            return;
+        }
+
+        TraceInfo Info(TraceKey key) => info.TryGetValue(key, out var found) ? found : TraceInfo.None;
+
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO traces (project_id, retention_days, day, trace_id, name, started_at, ended_at, status, user_ref,
+                                session_ref, tags, metadata, span_count, error_count, input_tokens, output_tokens, total_cost_usd)
+            SELECT t.project_id, t.retention_days, t.day, t.trace_id, t.name, t.started_at, t.ended_at, t.status, t.user_ref,
+                   t.session_ref, ARRAY(SELECT jsonb_array_elements_text(t.tags)), t.metadata, t.span_count, t.error_count,
+                   t.input_tokens, t.output_tokens, t.total_cost_usd
+            FROM unnest(@project, @retention, @day, @trace, @name, @started, @ended, @status, @user_ref, @session_ref,
+                        @tags, @metadata, @spans, @errors, @input, @output, @cost)
+                 AS t(project_id, retention_days, day, trace_id, name, started_at, ended_at, status, user_ref, session_ref,
+                      tags, metadata, span_count, error_count, input_tokens, output_tokens, total_cost_usd)
+            ON CONFLICT (project_id, trace_id, day, retention_days) DO UPDATE SET
+                name           = COALESCE(EXCLUDED.name, traces.name),
+                started_at     = LEAST(traces.started_at, EXCLUDED.started_at),
+                ended_at       = GREATEST(traces.ended_at, EXCLUDED.ended_at),
+                status         = GREATEST(traces.status, EXCLUDED.status),
+                user_ref       = COALESCE(EXCLUDED.user_ref, traces.user_ref),
+                session_ref    = COALESCE(EXCLUDED.session_ref, traces.session_ref),
+                tags           = (ARRAY(SELECT DISTINCT tag FROM unnest(traces.tags || EXCLUDED.tags) AS tag ORDER BY tag))[1:20],
+                metadata       = CASE WHEN EXCLUDED.metadata IS NULL THEN traces.metadata
+                                      WHEN traces.metadata IS NULL THEN EXCLUDED.metadata
+                                      ELSE traces.metadata || EXCLUDED.metadata END,
+                span_count     = traces.span_count + EXCLUDED.span_count,
+                error_count    = traces.error_count + EXCLUDED.error_count,
+                input_tokens   = traces.input_tokens + EXCLUDED.input_tokens,
+                output_tokens  = traces.output_tokens + EXCLUDED.output_tokens,
+                total_cost_usd = traces.total_cost_usd + EXCLUDED.total_cost_usd
+            """,
+            connection);
+
+        command.Parameters.Add(Array("project", traces.Select(t => t.Key.ProjectId), NpgsqlDbType.Uuid));
+        command.Parameters.Add(Array("retention", traces.Select(t => t.Key.RetentionDays), NpgsqlDbType.Smallint));
+        command.Parameters.Add(Array("day", traces.Select(t => t.Key.Day), NpgsqlDbType.Date));
+        command.Parameters.Add(Array("trace", traces.Select(t => t.Key.TraceId), NpgsqlDbType.Uuid));
+        command.Parameters.Add(Array("name", traces.Select(t => Info(t.Key).Name), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("started", traces.Select(t => t.StartedAt.UtcDateTime), NpgsqlDbType.TimestampTz));
+        command.Parameters.Add(Array("ended", traces.Select(t => t.EndedAt.UtcDateTime), NpgsqlDbType.TimestampTz));
+        command.Parameters.Add(Array("status", traces.Select(t => (short)t.Status), NpgsqlDbType.Smallint));
+        command.Parameters.Add(Array("user_ref", traces.Select(t => Info(t.Key).UserRef), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("session_ref", traces.Select(t => Info(t.Key).SessionRef), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("tags", traces.Select(t => JsonSerializer.Serialize(Info(t.Key).Tags)), NpgsqlDbType.Jsonb));
+        command.Parameters.Add(Array("metadata", traces.Select(t => Info(t.Key).Metadata), NpgsqlDbType.Jsonb));
+        command.Parameters.Add(Array("spans", traces.Select(t => t.SpanCount), NpgsqlDbType.Integer));
+        command.Parameters.Add(Array("errors", traces.Select(t => t.ErrorCount), NpgsqlDbType.Integer));
+        command.Parameters.Add(Array("input", traces.Select(t => t.InputTokens), NpgsqlDbType.Bigint));
+        command.Parameters.Add(Array("output", traces.Select(t => t.OutputTokens), NpgsqlDbType.Bigint));
+        command.Parameters.Add(Array("cost", traces.Select(t => t.CostUsd), NpgsqlDbType.Numeric));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task UpsertRollupsAsync(NpgsqlConnection connection, IReadOnlyList<RollupIncrement> rollups, CancellationToken cancellationToken)
+    {
+        if (rollups.Count == 0)
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO rollups_minute (project_id, bucket, provider, model, calls, errors, input_tokens, output_tokens,
+                                        cost_usd, duration_ms_sum, latency_histogram)
+            SELECT r.project_id, r.bucket, r.provider, r.model, r.calls, r.errors, r.input_tokens, r.output_tokens,
+                   r.cost_usd, r.duration_ms_sum, r.histogram::integer[]
+            FROM unnest(@project, @bucket, @provider, @model, @calls, @errors, @input, @output, @cost, @duration, @histogram)
+                 AS r(project_id, bucket, provider, model, calls, errors, input_tokens, output_tokens, cost_usd,
+                      duration_ms_sum, histogram)
+            ON CONFLICT (project_id, bucket, provider, model) DO UPDATE SET
+                calls             = rollups_minute.calls + EXCLUDED.calls,
+                errors            = rollups_minute.errors + EXCLUDED.errors,
+                input_tokens      = rollups_minute.input_tokens + EXCLUDED.input_tokens,
+                output_tokens     = rollups_minute.output_tokens + EXCLUDED.output_tokens,
+                cost_usd          = rollups_minute.cost_usd + EXCLUDED.cost_usd,
+                duration_ms_sum   = rollups_minute.duration_ms_sum + EXCLUDED.duration_ms_sum,
+                latency_histogram = pulse_merge_histograms(rollups_minute.latency_histogram, EXCLUDED.latency_histogram)
+            """,
+            connection);
+
+        command.Parameters.Add(Array("project", rollups.Select(r => r.Key.ProjectId), NpgsqlDbType.Uuid));
+        command.Parameters.Add(Array("bucket", rollups.Select(r => r.Key.Bucket.UtcDateTime), NpgsqlDbType.TimestampTz));
+        command.Parameters.Add(Array("provider", rollups.Select(r => r.Key.Provider), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("model", rollups.Select(r => r.Key.Model), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("calls", rollups.Select(r => r.Calls), NpgsqlDbType.Integer));
+        command.Parameters.Add(Array("errors", rollups.Select(r => r.Errors), NpgsqlDbType.Integer));
+        command.Parameters.Add(Array("input", rollups.Select(r => r.InputTokens), NpgsqlDbType.Bigint));
+        command.Parameters.Add(Array("output", rollups.Select(r => r.OutputTokens), NpgsqlDbType.Bigint));
+        command.Parameters.Add(Array("cost", rollups.Select(r => r.CostUsd), NpgsqlDbType.Numeric));
+        command.Parameters.Add(Array("duration", rollups.Select(r => r.DurationMsSum), NpgsqlDbType.Double));
+        command.Parameters.Add(Array(
+            "histogram",
+            rollups.Select(r => "{" + string.Join(',', r.LatencyHistogram.Select(c => c.ToString(CultureInfo.InvariantCulture))) + "}"),
+            NpgsqlDbType.Text));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static NpgsqlParameter Array<T>(string name, IEnumerable<T> values, NpgsqlDbType elementType) =>
+        new(name, NpgsqlDbType.Array | elementType) { Value = values.ToArray() };
+
+    private static async Task WriteNullableAsync<T>(NpgsqlBinaryImporter importer, T? value, NpgsqlDbType type, CancellationToken cancellationToken)
+    {
+        if (value is null)
+        {
+            await importer.WriteNullAsync(cancellationToken);
+        }
+        else
+        {
+            await importer.WriteAsync(value, type, cancellationToken);
+        }
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql, CancellationToken cancellationToken)
+    {
+#pragma warning disable CA2100 // Fixed statement; the table name is a constant.
+        await using var command = new NpgsqlCommand(sql, connection);
+#pragma warning restore CA2100
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static DateOnly DayOf(DateTimeOffset value) => DateOnly.FromDateTime(value.UtcDateTime);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Stored batch: {Received} spans received, {Inserted} new, {Expired} past retention")]
+    private static partial void LogWritten(ILogger logger, int received, int inserted, int expired);
+
+    private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost);
+
+    /// <summary>Trace-level fields gathered from a batch; the latest-ending span wins.</summary>
+    private sealed record TraceInfo(string? Name, string? UserRef, string? SessionRef, IReadOnlyList<string> Tags, string? Metadata, DateTimeOffset SeenAt)
+    {
+        public static TraceInfo None { get; } = new(null, null, null, [], null, DateTimeOffset.MinValue);
+
+        public static TraceInfo From(IngestTrace trace, DateTimeOffset seenAt) =>
+            new(trace.Name, trace.UserRef, trace.SessionRef, trace.Tags, trace.Metadata?.GetRawText(), seenAt);
+
+        public TraceInfo Merge(IngestTrace trace, DateTimeOffset seenAt)
+        {
+            var newer = seenAt >= SeenAt;
+            return new TraceInfo(
+                newer ? trace.Name ?? Name : Name ?? trace.Name,
+                newer ? trace.UserRef ?? UserRef : UserRef ?? trace.UserRef,
+                newer ? trace.SessionRef ?? SessionRef : SessionRef ?? trace.SessionRef,
+                [.. Tags.Union(trace.Tags, StringComparer.Ordinal)],
+                newer ? trace.Metadata?.GetRawText() ?? Metadata : Metadata ?? trace.Metadata?.GetRawText(),
+                newer ? seenAt : SeenAt);
+        }
+    }
+}
+
+/// <summary>Outcome of one write.</summary>
+/// <param name="Received">Spans in the batch.</param>
+/// <param name="Inserted">Spans that were new (the rest were duplicates).</param>
+/// <param name="Expired">Spans older than their project's retention, skipped.</param>
+public sealed record SpanWriteResult(int Received, int Inserted, int Expired);
