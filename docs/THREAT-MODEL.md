@@ -91,15 +91,15 @@ flowchart LR
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
-| **S** | Forged or guessed API keys | `pk_<prefix>_<secret>`, 256-bit secret, Argon2id hash, constant-time comparison, prefix lookup | 🗓 M1 |
+| **S** | Forged or guessed API keys | `pk_<prefix>_<secret>`, 256-bit secret, Argon2id hash, constant-time comparison, prefix lookup (decision 0009) | ✅ M1 |
 | **S** | Brute force of keys | Per-IP rate limit on authentication failures; keys high-entropy | 🗓 M1 |
 | **T** | Batch claims another project's `project_id` | `project_id` is taken **only** from the authenticated key; any client-supplied project field is rejected | 🗓 M1 |
-| **R** | Tenant denies sending data | Ingest accepted counts per key; `last_used_at` per key | 🗓 M1 |
+| **R** | Tenant denies sending data | Ingest accepted counts per key; `last_used_at` per key | ✅ `last_used_at` (M1), 🗓 counts |
 | **I** | Error messages reveal internals | Problem-details errors with stable codes, no stack traces; health endpoints expose status only | ✅ health (M0), 🗓 ingest |
 | **D** | Oversized or compressed-bomb batches exhaust memory | ≤ 1 MB compressed and decompressed, ≤ 500 spans, streaming decompression with a hard limit, per-field size caps, unknown fields rejected | 🗓 M1 |
 | **D** | Flood from one key or IP | Redis token bucket per key and per IP, `429` + `Retry-After` | 🗓 M1 |
 | **D** | Workers fall behind, stream grows without bound | Stream length limit → `429` backpressure (SDK keeps the batch and retries) | 🗓 M1 |
-| **E** | Revoked key keeps working | Key cache ≤ 60 s; revocation is effective within a minute (documented) | 🗓 M1 |
+| **E** | Revoked key keeps working | Key cache ≤ 60 s; revocation is effective within a minute (documented, tested) | ✅ M1 |
 
 ### 4.3 Redis (stream, pub/sub, rate limits)
 

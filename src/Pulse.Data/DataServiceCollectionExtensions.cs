@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Pulse.Core.Diagnostics;
+using Pulse.Data.ApiKeys;
 using Pulse.Data.Health;
 using Pulse.Data.Partitions;
 using Pulse.Data.Seed;
@@ -69,6 +70,10 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<PartitionManager>();
         services.TryAddSingleton<ModelPriceSeeder>();
         services.TryAddScoped<DatabaseMigrator>();
+
+        services.TryAddSingleton<ApiKeyHasher>();
+        services.TryAddSingleton<ApiKeyAuthenticator>();
+        services.TryAddScoped<ApiKeyIssuer>();
 
         services.AddHealthChecks()
             .AddCheck<PostgresHealthCheck>("postgres", HealthStatus.Unhealthy, [HealthTags.Ready], HealthCheckTimeout)
