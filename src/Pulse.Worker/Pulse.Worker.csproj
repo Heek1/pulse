@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!--
+    Stream consumers, pricing, rollups and alerts. Hosted on a minimal web host
+    so orchestrators can probe /healthz and /readyz (docs/decisions/0004).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Pulse.Data\Pulse.Data.csproj" />
+    <ProjectReference Include="..\Pulse.Hosting\Pulse.Hosting.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Pulse.Core\Pulse.Core.csproj" />
+    <ProjectReference Include="..\..\src\Pulse.Data\Pulse.Data.csproj" />
+    <ProjectReference Include="..\..\src\Pulse.Hosting\Pulse.Hosting.csproj" />
+  </ItemGroup>
+</Project>

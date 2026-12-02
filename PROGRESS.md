@@ -12,14 +12,16 @@
 
 - [x] Repository, licence, README skeleton, `PROGRESS.md`, `.editorconfig`, issue and PR templates, `CONTRIBUTING.md`, `SECURITY.md`
 - [x] CI security baseline: CodeQL, gitleaks, dependency review, actionlint, Dependabot
-- [ ] Solution layout from `docs/ARCHITECTURE.md`; health and readiness endpoints; unit and integration tests; .NET CI with coverage badge
+- [x] Solution layout from `docs/ARCHITECTURE.md`; health and readiness endpoints; unit and integration tests; .NET CI with coverage badge
 - [ ] Dockerfiles and Docker Compose (Postgres, Redis, API, worker) with a CI smoke test
 
 ## In flight
 
-- Next step: branch `feat/solution-skeleton` → .NET solution (`Pulse.Api`, `Pulse.Worker`, `Pulse.Core`, `Pulse.Data`), `/healthz` + `/readyz`, unit and Testcontainers integration tests, `ci.yml` with coverage badge, CodeQL `csharp`, Dependabot `nuget`.
+- Next step: branch `feat/docker-compose` → multi-stage Dockerfiles (distroless, non-root, read-only), `deploy/docker-compose.yml` + root `compose.yaml`, CI smoke test (`docker compose up --wait`, probe `/readyz`), Dependabot `docker`/`docker-compose`.
 
 ## Done
+
+- [#2](https://github.com/Heek1/pulse/pull/2) .NET solution: `Pulse.Api`, `Pulse.Worker`, `Pulse.Core`, `Pulse.Data`, `Pulse.Hosting`; `/healthz` + `/readyz`; 43 unit and Testcontainers integration tests (95 % line coverage); CI with coverage gate and badge; CodeQL C#.
 
 - [#1](https://github.com/Heek1/pulse/pull/1) CI security baseline: CodeQL, gitleaks, dependency review, actionlint, Dependabot.
 - Bootstrap commit on `main` (the repository was empty, so no PR was possible): licence, docs, templates.

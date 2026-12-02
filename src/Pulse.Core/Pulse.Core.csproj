@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Domain model and the interfaces the rest of Pulse depends on.
+    No infrastructure dependencies; held to the strictest analyzer set.
+  -->
+  <PropertyGroup>
+    <AnalysisMode>All</AnalysisMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pulse.UnitTests" />
+  </ItemGroup>
+</Project>
