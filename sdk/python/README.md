@@ -5,19 +5,52 @@ applications. Zero runtime dependencies, Python 3.11+.
 
 ```python
 import pulse
+from openai import OpenAI
 
 pulse.init(api_key="pk_...")  # or set PULSE_API_KEY
+client = pulse.wrap(OpenAI())  # every model call becomes a span
 
 
 @pulse.trace(name="answer_ticket", user_ref="user-42", tags=["support"])
 def answer(ticket: str) -> str:
     with pulse.span("search", kind="retrieval") as span:
         span.set_attribute("documents", 5)
-    with pulse.span("chat.completions", kind="llm") as span:
-        span.set_model("openai", "gpt-4.1")
-        span.set_usage(input_tokens=812, output_tokens=164)
-        return "It ships tomorrow."
+    response = client.chat.completions.create(model="gpt-4.1-mini", messages=[{"role": "user", "content": ticket}])
+    return response.choices[0].message.content
 ```
+
+## Model clients
+
+`pulse.wrap(client)` returns an object that behaves exactly like `client` and
+records each model call as an `llm` span: provider, model, token counts, latency,
+finish reason, and (with content capture on) the prompt and the answer.
+
+| Client | Recorded methods |
+|---|---|
+| OpenAI, `AsyncOpenAI`, Azure OpenAI | `chat.completions.create`, `responses.create`, `embeddings.create` |
+| Anthropic, `AsyncAnthropic` | `messages.create` |
+| Google Gen AI (`google.genai.Client`) | `models.generate_content[_stream]`, `aio.models.generate_content[_stream]` |
+| OpenAI-compatible SDKs (Groq, …) | as OpenAI; pass `provider="..."` to name the provider |
+
+- **Streams** pass every chunk through unchanged; the span is finished when
+  the stream ends, is closed, or is garbage-collected (marked
+  `pulse.stream.incomplete` if it was not read to the end), and records the
+  time to the first token. OpenAI streams report token counts only when you
+  pass `stream_options={"include_usage": True}`. Pulse never adds this for
+  you, because some compatible servers reject it.
+- **Outputs** use one shape for every provider, so models can be compared:
+  `{"role": "assistant", "content": "...", "tool_calls": [{"id", "name", "arguments"}]}`.
+- **Never in the way:** provider errors reach your code unchanged (and mark
+  the span failed); if Pulse cannot read a response, the call still returns it.
+  A client Pulse does not recognise is returned as is. `wrap` works before
+  `init`, and costs nothing while Pulse is not configured.
+- Prompt caching and reasoning token counts are recorded as attributes
+  (`pulse.usage.cache_read_tokens`, `pulse.usage.reasoning_tokens`, …). Cost is
+  computed from input and output tokens at list price.
+
+For any other call, a `with pulse.span("...", kind="llm") as span:` block with
+`span.set_model(...)` and `span.set_usage(...)` records the same fields. Design notes:
+[decision 0013](../../docs/decisions/0013-sdk-client-wrappers.md).
 
 ## Guarantees
 

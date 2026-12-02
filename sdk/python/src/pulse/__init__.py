@@ -4,10 +4,13 @@ Pulse: observability for LLM applications.
     import pulse
     pulse.init(api_key="pk_...")            # or set PULSE_API_KEY
 
+    client = pulse.wrap(OpenAI())           # also Anthropic and Google Gen AI clients
+
     @pulse.trace(name="answer_ticket", user_ref="user-42")
     def answer(ticket: str) -> str:
         with pulse.span("search", kind="retrieval"):
             ...
+        return client.chat.completions.create(...)
 
 Until ``init`` is called with an API key, every span is a no-op, so
 instrumented code runs unchanged in tests and local scripts. Nothing in this
@@ -19,10 +22,12 @@ from __future__ import annotations
 import atexit
 import logging
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, TypeVar
 
+from pulse import _wrap
 from pulse._config import Config, from_environment
 from pulse._exporter import BatchExporter, Transport
+from pulse._providers import SHAPES
 from pulse._span import Span, SpanKind, TraceInfo
 from pulse._tracer import SpanScope, Tracer, current_span
 from pulse._version import __version__
@@ -39,9 +44,12 @@ __all__ = [
     "shutdown",
     "span",
     "trace",
+    "wrap",
 ]
 
 logger = logging.getLogger("pulse")
+
+T = TypeVar("T")
 
 
 class Client:
@@ -115,6 +123,20 @@ def trace(
 def span(name: str | None = None, *, kind: SpanKind = "chain") -> SpanScope:
     """Records one step inside the current trace (or starts a trace if there is none)."""
     return SpanScope(lambda: _client.tracer, name, kind, None)
+
+
+def wrap(client: T, *, provider: str | None = None) -> T:
+    """
+    Records every model call made through ``client`` as an ``llm`` span: model, token
+    counts, latency, time to first token for streams, and (with content capture on)
+    the prompt and the answer. Supports OpenAI (chat completions, responses,
+    embeddings), Anthropic (messages) and Google Gen AI (generate_content), sync and
+    async, streamed or not, plus clients with the same API layout (pass ``provider``).
+
+    The returned object behaves like ``client``. A client Pulse does not recognise is
+    returned unchanged. ``wrap`` can be called before ``init``.
+    """
+    return _wrap.wrap(client, lambda: _client.tracer, SHAPES, provider)
 
 
 def flush(timeout: float | None = None) -> bool:
