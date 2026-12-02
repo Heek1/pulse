@@ -15,9 +15,7 @@ client = pulse.wrap(OpenAI())  # every model call becomes a span
 def answer(ticket: str) -> str:
     with pulse.span("search", kind="retrieval") as span:
         span.set_attribute("documents", 5)
-    response = client.chat.completions.create(
-        model="gpt-4.1-mini", messages=[{"role": "user", "content": ticket}]
-    )
+    response = client.chat.completions.create(model="gpt-4.1-mini", messages=[{"role": "user", "content": ticket}])
     return response.choices[0].message.content
 ```
 
