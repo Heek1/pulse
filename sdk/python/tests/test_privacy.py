@@ -171,8 +171,8 @@ def test_captured_content_errors_attributes_and_trace_fields_are_masked(transpor
     spans = {span["name"]: span for span in sent(transport)}
     wire = json.dumps(spans)
     assert "jane@example.com" not in wire
-    assert "4111" not in wire
-    assert "555" not in wire
+    assert "4111 1111" not in wire
+    assert "123-4567" not in wire  # random trace ids may contain any short digit run
 
     lookup = spans["lookup"]
     email = lookup["output"][0].removeprefix("sent to ")
