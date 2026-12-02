@@ -22,9 +22,12 @@
 
 ## In flight
 
-- Next step: branch `feat/data-model` → `Pulse.Core` domain types (span kinds, statuses, ids, money), EF Core + Npgsql in `Pulse.Data`, initial migration (organizations, users, memberships, projects, api_keys, model_prices, rollups_minute, partitioned traces/spans), partition maintenance `BackgroundService` in the worker, seed prices; Testcontainers tests for migrations and partition creation/drop.
+- PR [#7](https://github.com/Heek1/pulse/pull/7) (`feat/data-model`): waiting for CI, then squash-merge.
+- Next step after it merges: branch `feat/ingest-api` → `POST /v1/spans`: span batch contract (`Pulse.Core`: hex trace/span ids, kinds, statuses), API-key authentication (`pk_<prefix>_<secret>`, Argon2id via Konscious, prefix lookup cached 60 s, constant-time compare, `last_used_at` throttled), strict JSON (unknown fields rejected, per-field caps), ≤ 1 MB compressed and decompressed with streaming gzip limit, ≤ 500 spans, Redis token-bucket rate limit per key and per IP (`429` + `Retry-After`), `XADD pulse:spans` with stream-length backpressure, `202 {accepted}`; problem-details errors; integration tests incl. gzip bomb and cross-project rejection.
 
 ## Done
+
+- [#7](https://github.com/Heek1/pulse/pull/7) Data model: EF Core configuration tables, `traces`/`spans` partitioned by retention class × day, mergeable latency-histogram rollups, `migrate` command + Compose one-shot, hourly partition maintenance, 27 seed prices; Docker build now honours `.editorconfig` (decision 0008).
 
 - [#6](https://github.com/Heek1/pulse/pull/6) Threat model v1: assets, actors, trust boundaries, STRIDE for 9 components with mitigation status.
 
