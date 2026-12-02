@@ -22,7 +22,8 @@ internal sealed partial class SpanStreamConsumer(
     IOptions<WorkerOptions> options,
     ILogger<SpanStreamConsumer> logger) : BackgroundService
 {
-    private readonly string _consumer = $"{Environment.MachineName}-{Environment.ProcessId}-{Guid.NewGuid():N}"[..48];
+    // Unique per process. Not truncated: container hostnames are short and the PID is often 1.
+    private readonly string _consumer = $"{Environment.MachineName}-{Environment.ProcessId}-{Guid.NewGuid():N}";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
