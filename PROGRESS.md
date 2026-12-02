@@ -16,19 +16,20 @@
 - [x] `docs/THREAT-MODEL.md` v1 (STRIDE per component)
 - [x] Data model and EF Core migrations; daily partitions on `traces`/`spans` with a maintenance job; `model_prices` with seed prices
 - [x] API keys: `pk_<prefix>_<secret>` format, Argon2id (PHC), issue/revoke scoped to a project, authenticator with 60 s cache and shared verification, `last_used_at`
-- [ ] `POST /v1/spans`: API-key authentication handler, strict schema, limits (≤ 1 MB, ≤ 500 spans, gzip-bomb safe), rate limits (Redis token bucket, `429` + `Retry-After`, auth failures per IP), `XADD` to `pulse:spans`, backpressure
+- [x] `POST /v1/spans`: API-key authentication handler, strict schema, limits (≤ 1 MB, ≤ 500 spans, gzip-bomb safe), rate limits (Redis token bucket, `429` + `Retry-After`, auth failures per IP), `XADD` to `pulse:spans`, backpressure
 - [ ] Worker: consumer group, pricing, `COPY` via staging table, idempotency, trace upserts, minute rollups
 - [ ] Worker reliability: dead-letter stream after 3 failures, `XAUTOCLAIM` recovery; Testcontainers tests for crash recovery and duplicates
 - [ ] Tenant-isolation suite: cross-tenant reads and writes fail closed
 
 ## In flight
 
-- PR `feat/api-keys` (API key primitives): waiting for CI, then squash-merge.
-- Next step after it merges: branch `feat/ingest-api` → `POST /v1/spans`: span batch contract in `Pulse.Core` (hex trace/span ids, kinds, statuses, validator with per-field caps and input/output truncation at 32 KB), `ApiKey` authentication handler (`Authorization: Bearer pk_…`, `401` + `WWW-Authenticate`), strict JSON (unknown fields rejected), ≤ 1 MB compressed and decompressed with a streaming gzip limit, ≤ 500 spans, Redis token buckets per key, per IP and for auth failures per IP (`429` + `Retry-After`), Lua `XADD pulse:spans` with stream-length backpressure, `202 {accepted}`; problem-details errors; integration tests incl. gzip bomb and a `projectId` field being rejected.
+- PR `feat/ingest-api`: waiting for CI, then squash-merge.
+- Next step after it merges: branch `feat/worker-consumer` → `SpanStreamConsumer` `BackgroundService` in the worker: consumer group on `{prefix}spans` (`XREADGROUP` count 50, block 1 s); per trace assign storage day + retention once via Redis `SET NX` (decision 0008); price LLM spans from `model_prices` (cached, `valid_from` ≤ `started_at`, numeric rounding to 8 dp); binary `COPY` into a temp staging table → `INSERT … ON CONFLICT DO NOTHING RETURNING` → trace upsert and `rollups_minute` upsert computed only from inserted rows (log-bucketed latency histogram, `pulse_merge_histograms`); `XACK` after commit; `XTRIM MINID` to the oldest pending id; Testcontainers tests for pricing, idempotency (same entry twice), trace aggregates across batches, rollup histogram merge.
 
 ## Done
 
-- API keys PR: format, Argon2id hashing (PHC, OWASP parameters), issue/revoke scoped to a project, cached authenticator; 122 tests (decision 0009).
+- Ingest endpoint PR: `POST /v1/spans` with API-key authentication handler, per-key/per-IP/auth-failure token buckets in Redis, streaming 1 MiB limits (gzip-bomb safe), strict validation with JSON paths, truncation of large payloads, Lua append with backpressure, RFC 9457 errors with stable codes, `docs/api/ingest.md`; 174 tests (decision 0010).
+- [#8](https://github.com/Heek1/pulse/pull/8) API keys: format, Argon2id hashing (PHC, OWASP parameters), issue/revoke scoped to a project, cached authenticator (decision 0009).
 
 - [#7](https://github.com/Heek1/pulse/pull/7) Data model: EF Core configuration tables, `traces`/`spans` partitioned by retention class × day, mergeable latency-histogram rollups, `migrate` command + Compose one-shot, hourly partition maintenance, 27 seed prices; Docker build now honours `.editorconfig` (decision 0008).
 

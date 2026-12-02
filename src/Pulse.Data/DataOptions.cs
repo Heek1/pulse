@@ -18,4 +18,10 @@ public sealed class DataOptions
 
     /// <summary>StackExchange.Redis configuration string.</summary>
     public string RedisConnectionString { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Prefix of every Redis key Pulse uses (<c>Pulse:Redis:KeyPrefix</c>), so several
+    /// installations or test runs can share one Redis without colliding.
+    /// </summary>
+    public string RedisKeyPrefix { get; set; } = "pulse:";
 }

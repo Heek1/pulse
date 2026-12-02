@@ -60,7 +60,8 @@ docker compose up -d --build
 curl http://localhost:8080/readyz
 ```
 
-The two-line SDK snippet and the dashboard arrive in Milestones 2 and 3.
+The two-line SDK snippet and the dashboard arrive in Milestones 2 and 3. Until
+then, spans can be sent directly with the [ingest API](docs/api/ingest.md).
 
 ## Repository layout
 
