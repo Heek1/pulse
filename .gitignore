@@ -1,5 +1,6 @@
 # --- Private working notes (never commit) ---
 PROMPT.md
+PROGRESS.md
 
 # --- Secrets and local environment ---
 .env
