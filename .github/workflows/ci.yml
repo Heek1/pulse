@@ -115,6 +115,14 @@ jobs:
       - name: Build images and start the stack
         run: docker compose up --build --detach --wait --wait-timeout 240
 
+      - name: Migrations ran before the services started
+        run: |
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps --all --quiet migrate)")" = 0
+          psql() { docker compose exec -T postgres psql --username=pulse --dbname=pulse --tuples-only --no-align --command="$1"; }
+          test "$(psql "SELECT count(*) FROM __ef_migrations_history")" -ge 2
+          test "$(psql "SELECT count(*) FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent WHERE p.relname = 'spans'")" = 4
+          test "$(psql "SELECT count(*) FROM model_prices")" -gt 0
+
       - name: Both services are ready
         run: |
           for port in 8080 8081; do

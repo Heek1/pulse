@@ -10,7 +10,9 @@ ARG PROJECT
 WORKDIR /src
 
 # Restore from project and lock files only, so this layer survives source edits.
-COPY global.json Directory.Build.props Directory.Packages.props ./
+# .editorconfig carries the analyzer and generated-code rules: without it the
+# image would compile under different rules than CI.
+COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/Pulse.Core/Pulse.Core.csproj src/Pulse.Core/packages.lock.json src/Pulse.Core/
 COPY src/Pulse.Data/Pulse.Data.csproj src/Pulse.Data/packages.lock.json src/Pulse.Data/
 COPY src/Pulse.Hosting/Pulse.Hosting.csproj src/Pulse.Hosting/packages.lock.json src/Pulse.Hosting/

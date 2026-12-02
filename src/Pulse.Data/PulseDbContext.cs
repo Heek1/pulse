@@ -1,0 +1,91 @@
+using Microsoft.EntityFrameworkCore;
+using Pulse.Core.Retention;
+using Pulse.Data.Entities;
+
+namespace Pulse.Data;
+
+/// <summary>
+/// Configuration tables (tenancy, keys, prices). The high-volume telemetry
+/// tables — partitioned <c>traces</c> and <c>spans</c>, <c>rollups_minute</c> —
+/// are created by raw SQL in the migrations and written with binary <c>COPY</c>,
+/// not through EF Core.
+/// </summary>
+public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : DbContext(options)
+{
+    public DbSet<Organization> Organizations => Set<Organization>();
+
+    public DbSet<User> Users => Set<User>();
+
+    public DbSet<Membership> Memberships => Set<Membership>();
+
+    public DbSet<Project> Projects => Set<Project>();
+
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+
+    public DbSet<ModelPrice> ModelPrices => Set<ModelPrice>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+
+        modelBuilder.Entity<Organization>(entity =>
+        {
+            entity.Property(o => o.Name).HasMaxLength(100);
+            entity.Property(o => o.CreatedAt).HasDefaultValueSql("now()");
+        });
+
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.HasIndex(u => u.GitHubId).IsUnique();
+            entity.Property(u => u.GitHubId).HasColumnName("github_id");
+            entity.Property(u => u.Login).HasMaxLength(39);
+            entity.Property(u => u.Name).HasMaxLength(255);
+            entity.Property(u => u.Email).HasMaxLength(320);
+            entity.Property(u => u.AvatarUrl).HasMaxLength(2048);
+            entity.Property(u => u.CreatedAt).HasDefaultValueSql("now()");
+        });
+
+        modelBuilder.Entity<Membership>(entity =>
+        {
+            entity.HasKey(m => new { m.OrganizationId, m.UserId });
+            entity.HasIndex(m => m.UserId);
+            entity.Property(m => m.Role).HasConversion<short>();
+            entity.Property(m => m.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne<Organization>().WithMany().HasForeignKey(m => m.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>().WithMany().HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Project>(entity =>
+        {
+            entity.HasIndex(p => new { p.OrganizationId, p.Slug }).IsUnique();
+            entity.Property(p => p.Name).HasMaxLength(100);
+            entity.Property(p => p.Slug).HasMaxLength(64);
+            entity.Property(p => p.RetentionDays).HasDefaultValue(RetentionPolicy.DefaultDays);
+            entity.Property(p => p.CreatedAt).HasDefaultValueSql("now()");
+            entity.ToTable(table => table.HasCheckConstraint(
+                "ck_projects_retention_days",
+                $"retention_days IN ({string.Join(", ", RetentionPolicy.AllowedDays)})"));
+            entity.HasOne<Organization>().WithMany().HasForeignKey(p => p.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ApiKey>(entity =>
+        {
+            entity.HasIndex(k => k.Prefix).IsUnique();
+            entity.HasIndex(k => k.ProjectId);
+            entity.Property(k => k.Prefix).HasMaxLength(32);
+            entity.Property(k => k.SecretHash).HasMaxLength(256);
+            entity.Property(k => k.Name).HasMaxLength(100);
+            entity.Property(k => k.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasOne<Project>().WithMany().HasForeignKey(k => k.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ModelPrice>(entity =>
+        {
+            entity.HasKey(p => new { p.Provider, p.Model, p.ValidFrom });
+            entity.Property(p => p.Provider).HasMaxLength(64);
+            entity.Property(p => p.Model).HasMaxLength(128);
+            entity.Property(p => p.InputPerMTok).HasColumnName("input_per_mtok").HasPrecision(12, 6);
+            entity.Property(p => p.OutputPerMTok).HasColumnName("output_per_mtok").HasPrecision(12, 6);
+        });
+    }
+}

@@ -35,8 +35,27 @@ x-pulse-service: &pulse-service
       condition: service_healthy
     redis:
       condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
 
 services:
+  # One-shot: applies migrations, creates partitions, loads model prices, exits.
+  migrate:
+    <<: *pulse-service
+    image: pulse-worker:local
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        PROJECT: Pulse.Worker
+    command: ["migrate"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   postgres:
     image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     restart: unless-stopped

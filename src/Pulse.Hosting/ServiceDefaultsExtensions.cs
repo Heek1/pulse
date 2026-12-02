@@ -20,6 +20,20 @@ public static class ServiceDefaultsExtensions
         // Do not advertise the server implementation to clients.
         builder.WebHost.ConfigureKestrel(static options => options.AddServerHeader = false);
 
+        builder.AddPulseLogging();
+        builder.Services.AddHealthChecks();
+        return builder;
+    }
+
+    /// <summary>
+    /// Structured JSON console logs outside development; the default console
+    /// format in development. Used by web hosts and one-shot commands alike.
+    /// </summary>
+    public static TBuilder AddPulseLogging<TBuilder>(this TBuilder builder)
+        where TBuilder : IHostApplicationBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
         if (!builder.Environment.IsDevelopment())
         {
             // One JSON object per line, UTC timestamps: what container log collectors expect.
@@ -32,7 +46,6 @@ public static class ServiceDefaultsExtensions
             });
         }
 
-        builder.Services.AddHealthChecks();
         return builder;
     }
 }
