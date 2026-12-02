@@ -1,3 +1,4 @@
+using Pulse.Api.Ingest;
 using Pulse.Data;
 using Pulse.Hosting;
 
@@ -11,10 +12,16 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddPulseServiceDefaults();
 builder.Services.AddPulseData(clientName: "pulse-api");
+builder.Services.AddPulseIngest();
 
 var app = builder.Build();
 
+app.UseExceptionHandler();
+app.UseAuthentication();
+app.UseAuthorization();
+
 app.MapPulseHealthEndpoints();
+app.MapPulseIngest();
 
 await app.RunAsync();
 return 0;

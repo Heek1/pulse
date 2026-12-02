@@ -9,6 +9,7 @@ using Pulse.Core.Diagnostics;
 using Pulse.Data.ApiKeys;
 using Pulse.Data.Health;
 using Pulse.Data.Partitions;
+using Pulse.Data.Redis;
 using Pulse.Data.Seed;
 using StackExchange.Redis;
 
@@ -38,7 +39,11 @@ public static class DataServiceCollectionExtensions
             {
                 options.PostgresConnectionString = configuration.GetConnectionString(DataOptions.PostgresName) ?? string.Empty;
                 options.RedisConnectionString = configuration.GetConnectionString(DataOptions.RedisName) ?? string.Empty;
+                options.RedisKeyPrefix = configuration["Pulse:Redis:KeyPrefix"] ?? options.RedisKeyPrefix;
             })
+            .Validate(
+                static options => options.RedisKeyPrefix.Length is > 0 and <= 64 && !options.RedisKeyPrefix.Any(char.IsWhiteSpace),
+                "Pulse:Redis:KeyPrefix must be 1-64 characters without whitespace.")
             .Validate(
                 static options => !string.IsNullOrWhiteSpace(options.PostgresConnectionString),
                 "Connection string 'Postgres' is missing. Set ConnectionStrings__Postgres.")
@@ -70,6 +75,10 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<PartitionManager>();
         services.TryAddSingleton<ModelPriceSeeder>();
         services.TryAddScoped<DatabaseMigrator>();
+
+        services.TryAddSingleton(serviceProvider => new RedisKeys(serviceProvider.GetRequiredService<IOptions<DataOptions>>().Value.RedisKeyPrefix));
+        services.TryAddSingleton<RedisRateLimiter>();
+        services.TryAddSingleton<SpanStreamProducer>();
 
         services.TryAddSingleton<ApiKeyHasher>();
         services.TryAddSingleton<ApiKeyAuthenticator>();
