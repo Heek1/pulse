@@ -12,6 +12,8 @@ using Pulse.Data.Ingest;
 using Pulse.Data.Partitions;
 using Pulse.Data.Redis;
 using Pulse.Data.Seed;
+using Pulse.Data.Sessions;
+using Pulse.Data.Tenancy;
 using StackExchange.Redis;
 
 namespace Pulse.Data;
@@ -88,6 +90,9 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<ApiKeyHasher>();
         services.TryAddSingleton<ApiKeyAuthenticator>();
         services.TryAddScoped<ApiKeyIssuer>();
+
+        services.TryAddScoped<SessionStore>();
+        services.TryAddScoped<UserProvisioner>();
 
         services.AddHealthChecks()
             .AddCheck<PostgresHealthCheck>("postgres", HealthStatus.Unhealthy, [HealthTags.Ready], HealthCheckTimeout)

@@ -1,14 +1,17 @@
 using Pulse.Data.Partitions;
+using Pulse.Data.Sessions;
 
 namespace Pulse.Worker;
 
 /// <summary>
 /// Runs <see cref="PartitionManager"/> at start-up and then hourly: creates
-/// tomorrow's partitions long before midnight and drops expired ones. A failed
-/// run is retried after a minute rather than an hour.
+/// tomorrow's partitions long before midnight and drops expired ones. The same
+/// pass deletes expired dashboard sessions. A failed run is retried after a
+/// minute rather than an hour.
 /// </summary>
 internal sealed partial class PartitionMaintenanceService(
     PartitionManager partitions,
+    IServiceScopeFactory scopes,
     TimeProvider time,
     ILogger<PartitionMaintenanceService> logger) : BackgroundService
 {
@@ -30,6 +33,8 @@ internal sealed partial class PartitionMaintenanceService(
         try
         {
             await partitions.MaintainAsync(cancellationToken);
+            await using var scope = scopes.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SessionStore>().DeleteExpiredAsync(cancellationToken);
             return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

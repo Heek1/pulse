@@ -134,12 +134,13 @@ flowchart LR
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
-| **S** | Session theft | GitHub OAuth; `Secure`, `HttpOnly`, `SameSite=Lax` cookies; session rotated at sign-in | 🗓 M3 |
-| **T** | CSRF on state-changing endpoints | Antiforgery tokens on every non-GET dashboard endpoint, plus `SameSite` | 🗓 M3 |
+| **S** | Session theft or fixation | GitHub OAuth (code + PKCE, no scopes); random 256-bit session token in a `__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax` cookie; only its SHA-256 is stored; new token at every sign-in, the presented one deleted; 7-day idle and 30-day absolute expiry; sign-out deletes the session (decision 0015, `DashboardAuthTests`) | ✅ M3 |
+| **S** | Login CSRF or a forged OAuth callback signs a victim into the attacker's account | `state` bound to a correlation cookie (a callback from another browser fails), PKCE, redirect URI built from configured `Pulse:Auth:PublicUrl` only, local-path-only return URLs | ✅ M3 |
+| **T** | CSRF on state-changing endpoints | Antiforgery token in `X-CSRF-Token` on every non-GET dashboard endpoint, Fetch Metadata (`Sec-Fetch-Site` must be `same-origin`), `SameSite=Lax` | ✅ M3 |
 | **T/I** | XSS via trace content (prompts are attacker-controlled text) | Trace content rendered as text only (React escaping, no `dangerouslySetInnerHTML`); strict CSP with nonces; `frame-ancestors 'none'` | 🗓 M3 |
 | **I** | API keys or provider keys shown again or sent to the browser | Ingest keys shown once at creation; provider keys never leave the server | 🗓 M3, M6 |
 | **E** | Member performs owner-only actions | Role checks (`owner`/`member`) on every administrative endpoint, tested | 🗓 M3 |
-| **I** | Clickjacking, MIME sniffing, referrer leaks | HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `frame-ancestors 'none'` | 🗓 M3 |
+| **I** | Clickjacking, MIME sniffing, referrer leaks, cached personal data | API: `no-store`, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'; frame-ancestors 'none'`, `no-referrer`, HSTS on https. Dashboard pages: nonce CSP, `Permissions-Policy` | ✅ API (M3), 🗓 dashboard pages (M3) |
 | **D** | Live view floods the browser | Server-side rate cap per connection; client renders at a capped rate | 🗓 M5 |
 
 ### 4.7 Ask Pulse (natural-language queries)

@@ -21,7 +21,7 @@ x-pulse-service: &pulse-service
   cap_drop: [ALL]
   security_opt:
     - no-new-privileges:true
-  environment:
+  environment: &pulse-environment
     ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=pulse;Username=pulse;Password=${POSTGRES_PASSWORD:-pulse-dev-password}
     ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:-pulse-dev-password}
   healthcheck:
@@ -101,6 +101,13 @@ services:
       dockerfile: Dockerfile
       args:
         PROJECT: Pulse.Api
+    environment:
+      <<: *pulse-environment
+      # Dashboard sign-in (docs/api/dashboard.md). Without a GitHub OAuth App the
+      # API still ingests; only GitHub sign-in is off.
+      Pulse__Auth__PublicUrl: ${PULSE_PUBLIC_URL:-http://localhost:3000}
+      Pulse__Auth__GitHub__ClientId: ${PULSE_GITHUB_CLIENT_ID:-}
+      Pulse__Auth__GitHub__ClientSecret: ${PULSE_GITHUB_CLIENT_SECRET:-}
     ports:
       - "127.0.0.1:${PULSE_API_PORT:-8080}:8080"
 

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Pulse.Core.Retention;
 using Pulse.Data.Entities;
@@ -5,13 +6,18 @@ using Pulse.Data.Entities;
 namespace Pulse.Data;
 
 /// <summary>
-/// Configuration tables (tenancy, keys, prices). The high-volume telemetry
+/// Configuration tables (tenancy, keys, prices, sessions). The high-volume telemetry
 /// tables — partitioned <c>traces</c> and <c>spans</c>, <c>rollups_minute</c> —
 /// are created by raw SQL in the migrations and written with binary <c>COPY</c>,
 /// not through EF Core.
 /// </summary>
-public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : DbContext(options)
+public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
+    public DbSet<Session> Sessions => Set<Session>();
+
+    /// <summary>ASP.NET Core data-protection key ring, shared by every API instance (decision 0015).</summary>
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
     public DbSet<Organization> Organizations => Set<Organization>();
 
     public DbSet<User> Users => Set<User>();
@@ -77,6 +83,15 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.Property(k => k.Name).HasMaxLength(100);
             entity.Property(k => k.CreatedAt).HasDefaultValueSql("now()");
             entity.HasOne<Project>().WithMany().HasForeignKey(k => k.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Session>(entity =>
+        {
+            entity.HasKey(s => s.TokenHash);
+            entity.HasIndex(s => s.UserId);
+            entity.HasIndex(s => s.ExpiresAt);
+            entity.Property(s => s.TokenHash).HasMaxLength(32);
+            entity.HasOne<User>().WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ModelPrice>(entity =>
