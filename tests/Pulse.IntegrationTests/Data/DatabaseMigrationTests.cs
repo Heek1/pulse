@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -93,7 +94,9 @@ public sealed class DatabaseMigrationTests(InfrastructureFixture infrastructure)
 
         (await ScalarAsync<long>("SELECT count(*) FROM pg_inherits")).ShouldBe(partitions);
         (await ScalarAsync<long>("SELECT count(*) FROM model_prices")).ShouldBe(ModelPriceSeeder.Load().Count);
-        (await ScalarAsync<long>("SELECT count(*) FROM __ef_migrations_history")).ShouldBe(2);
+        await using var scope = _services.CreateAsyncScope();
+        var migrations = scope.ServiceProvider.GetRequiredService<PulseDbContext>().Database.GetMigrations().Count();
+        (await ScalarAsync<long>("SELECT count(*) FROM __ef_migrations_history")).ShouldBe(migrations);
     }
 
     [Fact]
