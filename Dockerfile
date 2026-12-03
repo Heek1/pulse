@@ -27,7 +27,7 @@ COPY src/ src/
 RUN dotnet publish "src/$PROJECT/$PROJECT.csproj" --configuration Release --no-restore --output /app \
  && mv "/app/$PROJECT" /app/pulse
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled@sha256:bcdfe6b8e923ad3d05f01dfa805ab97c99d742823ce030856002a6db38122712 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled@sha256:9ff147edbb811d8943cef69d05ede5b54f1420e90e3485e2a09150b7ebc0a832 AS runtime
 WORKDIR /app
 COPY --from=build --chown=root:root --chmod=0555 /app ./
 
