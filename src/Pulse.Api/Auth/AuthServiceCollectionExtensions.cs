@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
+using Pulse.Api.Management;
 using Pulse.Data;
 
 namespace Pulse.Api.Auth;
@@ -44,9 +45,12 @@ internal static class AuthServiceCollectionExtensions
         return services;
     }
 
-    public static IEndpointRouteBuilder MapPulseDashboardAuth(this IEndpointRouteBuilder endpoints)
+    /// <summary>Maps sign-in and the management API, every route CSRF-protected.</summary>
+    public static IEndpointRouteBuilder MapPulseDashboard(this IEndpointRouteBuilder endpoints)
     {
-        AuthEndpoints.Map(endpoints.MapGroup(string.Empty).AddEndpointFilter<CsrfProtection>());
+        var dashboard = endpoints.MapGroup(string.Empty).AddEndpointFilter<CsrfProtection>();
+        AuthEndpoints.Map(dashboard);
+        ManagementEndpoints.Map(dashboard);
         return endpoints;
     }
 }

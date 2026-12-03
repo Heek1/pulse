@@ -5,6 +5,8 @@ using AuthEndpoints = api::Pulse.Api.Auth.AuthEndpoints;
 using DashboardAuthOptions = api::Pulse.Api.Auth.DashboardAuthOptions;
 using DashboardAuthOptionsValidator = api::Pulse.Api.Auth.DashboardAuthOptionsValidator;
 using GitHubSignIn = api::Pulse.Api.Auth.GitHubSignIn;
+using Input = api::Pulse.Api.Management.Input;
+using MembershipRole = Pulse.Core.Tenancy.MembershipRole;
 
 namespace Pulse.IntegrationTests.Api;
 
@@ -149,5 +151,39 @@ public sealed class AuthRulesTests
         {
             actual.ShouldNotBeNull().ShouldContain(expected);
         }
+    }
+
+    [Theory]
+    [InlineData("Checkout Service v2!", "checkout-service-v2")]
+    [InlineData("  --Hello__World--  ", "hello-world")]
+    [InlineData("Ünïcode Ápp", "n-code-pp")]
+    [InlineData("!!!", "project")]
+    public void ProjectSlugs_ComeFromNames(string name, string slug) => Input.SlugFrom(name).ShouldBe(slug);
+
+    [Fact]
+    public void ProjectSlugs_AreCutTo64Characters() => Input.SlugFrom(new string('a', 100)).ShouldBe(new string('a', 64));
+
+    [Theory]
+    [InlineData("Acme", true)]
+    [InlineData("  Acme  ", true)]
+    [InlineData("", false)]
+    [InlineData("tab	here", false)]
+    [InlineData("evil‮txt.exe", false)]
+    [InlineData("zero​width", false)]
+    public void Names_RejectControlAndInvisibleCharacters(string name, bool valid) => Input.TryName(name, out _).ShouldBe(valid);
+
+    [Theory]
+    [InlineData("owner", true)]
+    [InlineData("member", true)]
+    [InlineData("Owner", false)]
+    [InlineData("admin", false)]
+    [InlineData(null, false)]
+    public void Roles_AreOwnerOrMember(string? role, bool valid) => Input.TryRole(role, out _).ShouldBe(valid);
+
+    [Fact]
+    public void RoleNames_AreLowercase()
+    {
+        Input.RoleName(MembershipRole.Owner).ShouldBe("owner");
+        Input.RoleName(MembershipRole.Member).ShouldBe("member");
     }
 }

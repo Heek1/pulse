@@ -1,0 +1,97 @@
+using System.Globalization;
+using System.Text;
+using Pulse.Core.Tenancy;
+
+namespace Pulse.Api.Management;
+
+internal sealed record OrganizationView(Guid Id, string Name, string Role, DateTimeOffset CreatedAt);
+
+internal sealed record MemberView(Guid UserId, string Login, string? Name, string? AvatarUrl, string Role, DateTimeOffset JoinedAt);
+
+internal sealed record ProjectView(Guid Id, Guid OrganizationId, string Name, string Slug, short RetentionDays, DateTimeOffset CreatedAt);
+
+internal sealed record ApiKeyView(Guid Id, string Name, string Prefix, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt);
+
+/// <summary>The only response that ever contains a full key.</summary>
+internal sealed record CreatedApiKey(Guid Id, string Name, string Prefix, string Key)
+{
+    public override string ToString() => $"CreatedApiKey {{ Id = {Id}, Prefix = {Prefix} }}";
+}
+
+internal sealed record NameRequest(string? Name);
+
+internal sealed record CreateProjectRequest(string? Name, string? Slug, int? RetentionDays);
+
+internal sealed record UpdateProjectRequest(string? Name, int? RetentionDays);
+
+internal sealed record AddMemberRequest(string? Login, string? Role);
+
+internal sealed record RoleRequest(string? Role);
+
+/// <summary>Input rules shared by the management endpoints.</summary>
+internal static class Input
+{
+    public const int MaxNameLength = 100;
+    public const int MaxSlugLength = 64;
+    private const int MaxLoginLength = 39;
+
+    /// <summary>
+    /// A display name: trimmed, 1–100 characters, without control or invisible
+    /// formatting characters (such as bidirectional overrides that disguise text).
+    /// </summary>
+    public static bool TryName(string? value, out string name)
+    {
+        name = value?.Trim() ?? string.Empty;
+        return name.Length is > 0 and <= MaxNameLength
+            && !name.Any(c => char.IsControl(c) || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Format);
+    }
+
+    /// <summary>A URL-safe slug from a display name ("My App!" → "my-app"); "project" when nothing is left.</summary>
+    public static string SlugFrom(string name)
+    {
+        var slug = new StringBuilder(MaxSlugLength);
+        foreach (var c in name.ToLowerInvariant())
+        {
+            if (slug.Length == MaxSlugLength)
+            {
+                break;
+            }
+
+            if (c is (>= 'a' and <= 'z') or (>= '0' and <= '9'))
+            {
+                slug.Append(c);
+            }
+            else if (slug.Length > 0 && slug[^1] != '-')
+            {
+                slug.Append('-');
+            }
+        }
+
+        var result = slug.ToString().Trim('-');
+        return result.Length == 0 ? "project" : result;
+    }
+
+    public static bool TryLogin(string? value, out string login)
+    {
+        login = value?.Trim() ?? string.Empty;
+        return login.Length is > 0 and <= MaxLoginLength && login.All(c => char.IsAsciiLetterOrDigit(c) || c == '-' || c == '_');
+    }
+
+    public static bool TryRole(string? value, out MembershipRole role)
+    {
+        switch (value)
+        {
+            case "owner":
+                role = MembershipRole.Owner;
+                return true;
+            case "member":
+                role = MembershipRole.Member;
+                return true;
+            default:
+                role = default;
+                return false;
+        }
+    }
+
+    public static string RoleName(MembershipRole role) => role == MembershipRole.Owner ? "owner" : "member";
+}
