@@ -60,6 +60,8 @@ public sealed class DashboardAuthTests(InfrastructureFixture infrastructure) : I
         query["redirect_uri"].ToString().ShouldBe($"{LocalDashboard}/auth/github/callback");
         query["code_challenge_method"].ToString().ShouldBe("S256");
         query["scope"].ToString().ShouldBeEmpty(); // the public profile needs no scope
+        browser.LastSetCookies.ShouldNotBeEmpty(); // OAuth correlation and PKCE cookies
+        browser.LastSetCookies.ShouldAllBe(c => c.Contains("; secure", StringComparison.OrdinalIgnoreCase)); // even over local http
 
         using var callback = await CallbackAsync(browser, query["state"].ToString());
         callback.StatusCode.ShouldBe(HttpStatusCode.Redirect);
@@ -68,6 +70,7 @@ public sealed class DashboardAuthTests(InfrastructureFixture infrastructure) : I
         cookie.ShouldContain("httponly");
         cookie.ShouldContain("samesite=lax");
         cookie.ShouldContain("path=/");
+        cookie.ShouldContain("; secure"); // Chrome, Edge and Firefox accept Secure cookies on http://localhost
 
         var exchange = _github.TokenRequests.ShouldHaveSingleItem();
         exchange["redirect_uri"].ShouldBe($"{LocalDashboard}/auth/github/callback");
@@ -201,6 +204,38 @@ public sealed class DashboardAuthTests(InfrastructureFixture infrastructure) : I
         _ = await CsrfTokenAsync(mallory);
         using var refused = await SignOutAsync(mallory, alicesToken);
         await ShouldBeProblemAsync(refused, HttpStatusCode.Forbidden, "csrf_rejected");
+    }
+
+    [Fact]
+    public async Task ACsrfToken_DiesWithItsSession()
+    {
+        await using var app = await CreateAppAsync();
+        var browser = Browser(app);
+        using (var anonymous = await browser.GetAsync("/auth/csrf", Ct))
+        {
+            await ShouldBeProblemAsync(anonymous, HttpStatusCode.Unauthorized, "not_signed_in");
+        }
+
+        using (await SignInAsync(browser))
+        {
+        }
+
+        var first = await CsrfTokenAsync(browser);
+        (await CsrfTokenAsync(browser)).ShouldBe(first); // stable for the session
+
+        using (await SignInAsync(browser))
+        {
+        }
+
+        var second = await CsrfTokenAsync(browser);
+        second.ShouldNotBe(first);
+        using (var stale = await SignOutAsync(browser, first))
+        {
+            await ShouldBeProblemAsync(stale, HttpStatusCode.Forbidden, "csrf_rejected");
+        }
+
+        using var signedOut = await SignOutAsync(browser, second);
+        signedOut.StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }
 
     [Fact]

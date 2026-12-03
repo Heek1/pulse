@@ -12,7 +12,7 @@ internal static class AuthServiceCollectionExtensions
 
     /// <summary>
     /// Adds the session scheme (the default for every request), GitHub OAuth when
-    /// configured, antiforgery and a data-protection key ring in PostgreSQL. Reads
+    /// configured, and a data-protection key ring in PostgreSQL. Reads
     /// <paramref name="configuration"/> once because the OAuth scheme can only be
     /// registered at start-up.
     /// </summary>
@@ -29,24 +29,12 @@ internal static class AuthServiceCollectionExtensions
         var authentication = services.AddAuthentication(SessionAuthenticationHandler.SchemeName)
             .AddScheme<SessionAuthenticationOptions, SessionAuthenticationHandler>(SessionAuthenticationHandler.SchemeName, options =>
             {
-                options.SecureCookie = settings.SecureCookies;
-                options.CookieName = settings.SecureCookies ? "__Host-pulse-session" : "pulse-session";
+                options.CookieName = settings.HostPrefixedCookies ? "__Host-pulse-session" : "pulse-session";
             });
         if (settings.GitHubEnabled)
         {
             authentication.AddOAuth(GitHubSignIn.SchemeName, "GitHub", options => GitHubSignIn.Configure(options, settings));
         }
-
-        services.AddAntiforgery(options =>
-        {
-            options.HeaderName = CsrfProtection.HeaderName;
-            options.Cookie.Name = settings.SecureCookies ? "__Host-pulse-csrf" : "pulse-csrf";
-            options.Cookie.SecurePolicy = settings.SecureCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.None;
-            options.Cookie.SameSite = SameSiteMode.Strict;
-            options.Cookie.HttpOnly = true;
-            options.Cookie.Path = "/";
-            options.SuppressXFrameOptionsHeader = true; // the security headers already deny framing
-        });
 
         services.AddAuthorizationBuilder()
             .AddPolicy(DashboardPolicy, policy => policy

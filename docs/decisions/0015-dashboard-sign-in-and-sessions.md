@@ -41,16 +41,21 @@ use a real GitHub OAuth app (registering one needs an account and a secret).
   browser presented, if any. A session planted before sign-in (fixation) never
   becomes an authenticated one.
 - **Cookies.** `__Host-pulse-session`: `Secure`, `HttpOnly`, `SameSite=Lax`,
-  `Path=/`, no `Domain`. Only for a loopback `http` dashboard the name drops
-  the `__Host-` prefix and the `Secure` flag (browsers refuse them otherwise).
+  `Path=/`, no `Domain`. Every cookie is `Secure`, even on a local `http`
+  dashboard: Chrome, Edge and Firefox treat `http://localhost` as a secure
+  context for cookies. Only there the names drop the `__Host-` prefix, which
+  Chrome refuses on `http`. Safari refuses `Secure` cookies on
+  `http://localhost`, so a local dashboard needs another browser or https.
 - **CSRF**, three independent layers on every `POST`/`PUT`/`PATCH`/`DELETE`
-  that a cookie authenticates: `SameSite=Lax`; an ASP.NET Core antiforgery token
-  in the `X-CSRF-Token` header (from `GET /auth/csrf`, bound to the user); and
-  Fetch Metadata — a request whose `Sec-Fetch-Site` is anything other than
+  that a cookie authenticates: `SameSite=Lax`; a token in the `X-CSRF-Token`
+  header (from `GET /auth/csrf`) that is an HMAC of the secret session token, so
+  it belongs to one session, changes at every sign-in and needs no cookie of its
+  own (ASP.NET Core's antiforgery cookie cannot be `Secure` when the API is
+  reached over the dashboard's internal http hop); and Fetch Metadata — a request whose `Sec-Fetch-Site` is anything other than
   `same-origin` or `none` is refused. Ingest uses bearer keys, not cookies, and
   is not affected.
-- **Data-protection keys** (they protect the OAuth state and antiforgery
-  tokens) are stored in PostgreSQL so every API instance shares them and a
+- **Data-protection keys** (they protect the OAuth state and correlation
+  cookie) are stored in PostgreSQL so every API instance shares them and a
   restart does not break sign-ins in progress.
 - **First sign-in** creates the user, a personal organisation named after the
   login with the user as owner, and a project called `default`, so the next

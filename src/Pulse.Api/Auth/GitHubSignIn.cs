@@ -45,9 +45,9 @@ internal static partial class GitHubSignIn
         options.SaveTokens = false;
         options.Scope.Clear(); // the public profile needs no scope
 
-        // The callback is a top-level GET from GitHub, so Lax is enough; None would need Secure even on localhost.
+        // The callback is a top-level GET from GitHub, so Lax is enough.
         options.CorrelationCookie.SameSite = SameSiteMode.Lax;
-        options.CorrelationCookie.SecurePolicy = settings.SecureCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.None;
+        options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.Always;
 
         options.Events = new OAuthEvents
         {

@@ -49,16 +49,19 @@ GET /v1/me
 - A session ends 7 days after it was last used or 30 days after sign-in,
   whichever comes first, and immediately on sign-out.
 - Every sign-in issues a new token and deletes the one the browser sent.
-- On a local `http://localhost` dashboard the cookies are named `pulse-session`
-  and `pulse-csrf`, without `Secure` (browsers refuse `__Host-` cookies there).
+- On a local `http://localhost` dashboard the session cookie is named
+  `pulse-session` (Chrome refuses `__Host-` cookies over http) and is still
+  `Secure`. Chrome, Edge and Firefox accept that on `localhost`; Safari does
+  not, so use one of them or serve the dashboard over https.
 
 ## CSRF
 
 Every `POST`, `PUT`, `PATCH` and `DELETE` must:
 
-1. carry `X-CSRF-Token` with a token from `GET /auth/csrf` (bound to the
-   browser's antiforgery cookie and to the signed-in user — fetch a new one
-   after signing in), and
+1. carry `X-CSRF-Token` with the token from `GET /auth/csrf`. It is derived
+   from the session, so it works only with that session and changes at every
+   sign-in; fetch it again after signing in. `GET /auth/csrf` itself needs a
+   session (`401` otherwise), and
 2. come from the dashboard itself: requests whose `Sec-Fetch-Site` is
    `same-site` or `cross-site` are refused, even with a valid token.
 

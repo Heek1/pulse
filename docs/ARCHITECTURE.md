@@ -177,7 +177,7 @@ Same visual language as heek1.github.io: dark background, green accent, dot-matr
 | **Alerts** | Rules such as "cost per hour > $5" or "error rate > 3 % for 10 min", and their history. |
 | **Settings** | Projects, API keys (shown once), retention, members. |
 
-Sign-in with GitHub (OAuth with PKCE, no scopes) and server-side sessions in PostgreSQL behind a `__Host-` cookie; the browser reaches the API through the dashboard's origin, and every state-changing request needs an antiforgery token and same-origin Fetch Metadata ([decision 0015](decisions/0015-dashboard-sign-in-and-sessions.md), [dashboard API](api/dashboard.md)).
+Sign-in with GitHub (OAuth with PKCE, no scopes) and server-side sessions in PostgreSQL behind a `__Host-` cookie; the browser reaches the API through the dashboard's origin, and every state-changing request needs a session-bound CSRF token and same-origin Fetch Metadata ([decision 0015](decisions/0015-dashboard-sign-in-and-sessions.md), [dashboard API](api/dashboard.md)).
 
 ---
 

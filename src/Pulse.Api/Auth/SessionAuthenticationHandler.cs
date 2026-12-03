@@ -10,8 +10,6 @@ namespace Pulse.Api.Auth;
 internal sealed class SessionAuthenticationOptions : AuthenticationSchemeOptions
 {
     public string CookieName { get; set; } = "__Host-pulse-session";
-
-    public bool SecureCookie { get; set; } = true;
 }
 
 /// <summary>Claims of a signed-in dashboard user.</summary>
@@ -88,10 +86,10 @@ internal sealed class SessionAuthenticationHandler(
     protected override Task HandleForbiddenAsync(AuthenticationProperties properties) =>
         DashboardProblems.WriteAsync(Context, DashboardProblems.Forbidden());
 
-    private CookieOptions CookieOptions(DateTimeOffset? expires) => new()
+    private static CookieOptions CookieOptions(DateTimeOffset? expires) => new()
     {
         HttpOnly = true,
-        Secure = Options.SecureCookie,
+        Secure = true,
         SameSite = SameSiteMode.Lax,
         Path = "/",
         IsEssential = true,

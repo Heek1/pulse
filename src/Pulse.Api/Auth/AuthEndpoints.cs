@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
@@ -25,8 +24,10 @@ internal static class AuthEndpoints
                 ? Results.Challenge(new AuthenticationProperties { RedirectUri = LocalReturnUrl(returnUrl) }, [GitHubSignIn.SchemeName])
                 : DashboardProblems.Result(DashboardProblems.GitHubDisabled()));
 
-        dashboard.MapGet("/auth/csrf", (HttpContext http, IAntiforgery antiforgery) =>
-            TypedResults.Ok(new CsrfToken(antiforgery.GetAndStoreTokens(http).RequestToken!)));
+        // The session that authenticated this request is the one whose cookie was sent.
+        dashboard.MapGet("/auth/csrf", (HttpContext http, IOptionsMonitor<SessionAuthenticationOptions> sessions) =>
+                TypedResults.Ok(new CsrfToken(CsrfProtection.TokenFor(CsrfProtection.SessionToken(http, sessions)!))))
+            .RequireAuthorization(AuthServiceCollectionExtensions.DashboardPolicy);
 
         dashboard.MapPost("/auth/sign-out", async (HttpContext http) =>
         {

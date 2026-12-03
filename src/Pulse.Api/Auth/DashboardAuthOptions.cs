@@ -24,8 +24,11 @@ internal sealed class DashboardAuthOptions
     /// <summary>A dashboard on this machine over plain http: development and end-to-end tests only.</summary>
     public bool IsLocal => PublicUrl is { IsAbsoluteUri: true, Scheme: "http", IsLoopback: true };
 
-    /// <summary>Cookies are <c>Secure</c> with a <c>__Host-</c> name everywhere except a local http dashboard.</summary>
-    public bool SecureCookies => !IsLocal;
+    /// <summary>
+    /// Cookies are always <c>Secure</c>. Their names carry the <c>__Host-</c> prefix
+    /// everywhere except a local http dashboard, where Chrome refuses prefixed cookies.
+    /// </summary>
+    public bool HostPrefixedCookies => !IsLocal;
 
     public bool IsAllowed(string login) =>
         AllowedLogins.Length == 0 || AllowedLogins.Contains(login, StringComparer.OrdinalIgnoreCase);
