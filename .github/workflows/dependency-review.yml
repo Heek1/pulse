@@ -28,4 +28,6 @@ jobs:
             PostgreSQL, Unlicense, CC0-1.0, Python-2.0, PSF-2.0, BlueOak-1.0.0, Zlib
           # pathspec (MPL-2.0) is only a transitive dependency of the mypy type checker
           # used in CI; pulse-sdk itself has no runtime dependencies and never ships it.
-          allow-dependencies-licenses: pkg:pypi/pathspec
+          # caniuse-lite (CC-BY-4.0) is browser-support data that Next.js reads while
+          # building the dashboard; it is not code and is not in the built server.
+          allow-dependencies-licenses: pkg:pypi/pathspec, pkg:npm/caniuse-lite

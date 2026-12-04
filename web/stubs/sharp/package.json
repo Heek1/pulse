@@ -1,0 +1,8 @@
+{
+  "name": "sharp",
+  "version": "0.0.0-pulse",
+  "private": true,
+  "description": "Stands in for sharp, which Next.js installs for image optimisation. The Pulse dashboard does not optimise images, and sharp's libvips binaries are LGPL-3.0, outside the project's licence policy (docs/decisions/0018).",
+  "license": "MIT",
+  "main": "index.js"
+}

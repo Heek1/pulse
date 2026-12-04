@@ -14,6 +14,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # Install from the lock file only, without running package scripts, so this
 # layer survives source edits and no dependency runs code at install time.
 COPY package.json package-lock.json ./
+COPY stubs ./stubs
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
 COPY . .

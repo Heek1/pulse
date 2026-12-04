@@ -57,6 +57,14 @@ without rewriting its pages. It must also look like Vlad's portfolio
   file, `next build` with standalone output, then a distroless Node.js image as
   a non-root user with a read-only root filesystem; base images are pinned by
   digest. Compose runs it as `web` on port 3000.
+- **No image optimisation.** Next.js installs `sharp` for resizing images, and
+  sharp ships libvips binaries under LGPL-3.0, outside the licence policy. The
+  dashboard has no photos to resize (its marks are SVG and canvas), so
+  `images.unoptimized` is on and an npm override points `sharp` at a small
+  local stand-in (`web/stubs/sharp`) that throws if anything ever loads it.
+  `caniuse-lite` (CC-BY-4.0) stays: it is browser-support data read by the
+  build tools, not code, and it is not part of the built server; the
+  dependency review allows it by name.
 - **Trying it without GitHub.** `deploy/docker-compose.fake-github.yml` adds a
   dependency-free fake GitHub (`web/e2e/fake-github`) for the end-to-end tests
   and for local trials, using the configurable endpoints of decision 0015. It
@@ -70,6 +78,8 @@ without rewriting its pages. It must also look like Vlad's portfolio
   logging of bodies, and the API remains the only place that checks sessions.
 - The static demo needs its own build configuration (no proxy, no per-request
   rendering) and a `PulseApi` over bundled data; pages stay unchanged.
+- Adding a raster image later means serving it at its final size, or revisiting
+  the image decision with a permissively licensed optimiser.
 - CI gains a dashboard job (type-check, lint without warnings, unit tests,
   production build), CodeQL for JavaScript and TypeScript, and Dependabot for
   npm and the dashboard's base images.
