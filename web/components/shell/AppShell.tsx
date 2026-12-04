@@ -1,0 +1,97 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, usePathname } from "next/navigation";
+import { useEffect, type ReactNode } from "react";
+import { Logo } from "@/components/brand/Logo";
+import { findProject, useMe } from "@/components/providers/MeProvider";
+import { ProjectSwitcher } from "./ProjectSwitcher";
+import { UserMenu } from "./UserMenu";
+import styles from "./Shell.module.css";
+
+/** Where the root page sends the user: the project they looked at last. */
+export const LAST_PROJECT_KEY = "pulse:last-project";
+
+function ProjectNav({ projectId }: { projectId: string }) {
+  const pathname = usePathname();
+  const items = [
+    { href: `/projects/${projectId}/traces`, label: "Traces" },
+    { href: `/projects/${projectId}/settings`, label: "Settings" },
+  ];
+
+  return (
+    <nav className={styles.nav} aria-label="Project">
+      <ul className={styles.pills}>
+        {items.map((item) => {
+          const current = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          return (
+            <li key={item.href}>
+              <Link className={styles.pill} href={item.href} aria-current={current ? "page" : undefined}>
+                {item.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+/** The frame of every signed-in page: brand, project switcher, project pages and the user. */
+export function AppShell({ children }: { children: ReactNode }) {
+  const params = useParams<{ projectId?: string; organizationId?: string }>();
+  const { me } = useMe();
+  const current = findProject(me, params.projectId);
+  const currentProjectId = current?.project.id;
+
+  useEffect(() => {
+    if (currentProjectId) {
+      try {
+        localStorage.setItem(LAST_PROJECT_KEY, currentProjectId);
+      } catch {
+        // Storage can be unavailable (private windows); the root page then picks the first project.
+      }
+    }
+  }, [currentProjectId]);
+
+  return (
+    <div className={styles.shell}>
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <header className={styles.bar}>
+        <div className={styles.barInner}>
+          <Link href="/" className={styles.brand} aria-label="Pulse home">
+            <Logo compact />
+          </Link>
+          <ProjectSwitcher me={me} current={current} organizationId={params.organizationId} />
+          {current && <ProjectNav projectId={current.project.id} />}
+          <UserMenu user={me.user} />
+        </div>
+      </header>
+      <main id="main" className={styles.main} tabIndex={-1}>
+        {children}
+      </main>
+    </div>
+  );
+}
+
+/** The shell's shape while the user loads. */
+export function ShellSkeleton() {
+  return (
+    <div className={styles.shell} aria-busy="true">
+      <header className={styles.bar}>
+        <div className={styles.barInner}>
+          <span className={styles.brand}>
+            <Logo />
+          </span>
+        </div>
+      </header>
+      <main className={styles.main}>
+        <p className="visually-hidden" role="status">
+          Loading
+        </p>
+      </main>
+    </div>
+  );
+}

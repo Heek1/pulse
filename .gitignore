@@ -28,6 +28,7 @@ BenchmarkDotNet.Artifacts/
 # --- Node / Next.js ---
 node_modules/
 .next/
+next-env.d.ts
 out/
 .turbo/
 *.tsbuildinfo

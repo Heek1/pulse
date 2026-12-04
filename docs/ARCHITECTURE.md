@@ -179,6 +179,8 @@ Same visual language as heek1.github.io: dark background, green accent, dot-matr
 
 Sign-in with GitHub (OAuth with PKCE, no scopes) and server-side sessions in PostgreSQL behind a `__Host-` cookie; the browser reaches the API through the dashboard's origin, and every state-changing request needs a session-bound CSRF token and same-origin Fetch Metadata ([decision 0015](decisions/0015-dashboard-sign-in-and-sessions.md), [dashboard API](api/dashboard.md)).
 
+The dashboard's server forwards `/auth/*` and `/v1/*` to the API at run time, sends every page with a per-request nonce Content-Security-Policy, and keeps pages behind a `PulseApi` interface so the static demo can swap in bundled data ([decision 0018](decisions/0018-dashboard-foundation.md)).
+
 ---
 
 ## 8. Security and multi-tenancy

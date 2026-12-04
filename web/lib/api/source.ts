@@ -1,0 +1,48 @@
+import type {
+  ApiKey,
+  CreatedApiKey,
+  Me,
+  Member,
+  MetricsQuery,
+  ModelMetrics,
+  Organization,
+  Project,
+  Providers,
+  Role,
+  SpanContent,
+  TraceDetail,
+  TraceList,
+  TraceQuery,
+} from "./types";
+
+/**
+ * Everything the dashboard reads and changes. The running dashboard uses the
+ * HTTP implementation (client.ts); the static demo build (Milestone 4) swaps in
+ * one that answers from bundled data, so pages never call fetch themselves.
+ */
+export interface PulseApi {
+  me(signal?: AbortSignal): Promise<Me>;
+  providers(signal?: AbortSignal): Promise<Providers>;
+  signOut(): Promise<void>;
+
+  createOrganization(name: string): Promise<Organization>;
+  renameOrganization(organizationId: string, name: string): Promise<Organization>;
+  members(organizationId: string, signal?: AbortSignal): Promise<Member[]>;
+  addMember(organizationId: string, login: string, role: Role): Promise<Member>;
+  changeRole(organizationId: string, userId: string, role: Role): Promise<Member>;
+  removeMember(organizationId: string, userId: string): Promise<void>;
+
+  projects(organizationId: string, signal?: AbortSignal): Promise<Project[]>;
+  createProject(organizationId: string, input: { name: string; slug?: string; retentionDays?: number }): Promise<Project>;
+  project(projectId: string, signal?: AbortSignal): Promise<Project>;
+  updateProject(projectId: string, input: { name?: string; retentionDays?: number }): Promise<Project>;
+
+  keys(projectId: string, signal?: AbortSignal): Promise<ApiKey[]>;
+  createKey(projectId: string, name: string): Promise<CreatedApiKey>;
+  revokeKey(projectId: string, keyId: string): Promise<void>;
+
+  traces(projectId: string, query: TraceQuery, signal?: AbortSignal): Promise<TraceList>;
+  trace(projectId: string, traceId: string, at?: string, signal?: AbortSignal): Promise<TraceDetail>;
+  spanContent(projectId: string, traceId: string, spanId: string, at?: string, signal?: AbortSignal): Promise<SpanContent>;
+  modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
+}

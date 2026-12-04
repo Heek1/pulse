@@ -70,8 +70,16 @@ The worker stores the span — with its cost — within a second. Use a current
 timestamp: spans older than seven days are rejected.
 
 From Python, the [SDK](sdk/python) does this for you (`pip install ./sdk/python`
-until it is published); the dashboard arrives in Milestone 3. Any other client
-can use the [ingest API](docs/api/ingest.md) directly.
+until it is published). Any other client can use the
+[ingest API](docs/api/ingest.md) directly.
+
+The dashboard runs at <http://localhost:3000>. Signing in needs a GitHub OAuth
+App (see [`.env.example`](.env.example)); to try it without one, start the stack
+with a fake GitHub that only your machine can reach:
+
+```bash
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build
+```
 
 ## Repository layout
 

@@ -1,0 +1,83 @@
+.projects {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.project + .project {
+  border-top: 1px solid var(--line);
+}
+
+.projectName {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projectSlug,
+.projectMeta {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.projectSettings {
+  font-size: var(--text-xs);
+}
+
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.personNames {
+  display: grid;
+  line-height: 1.3;
+}
+
+.personName {
+  font-weight: 600;
+}
+
+.personLogin {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.roleSelect {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--ground);
+  font-size: var(--text-xs);
+}
+
+.actionCell {
+  text-align: right !important;
+  width: 1%;
+}
+
+@media (max-width: 720px) {
+  .project {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+  }
+
+  .projectMeta {
+    grid-column: 1;
+  }
+}

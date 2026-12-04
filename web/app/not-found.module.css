@@ -1,0 +1,15 @@
+.page {
+  display: grid;
+  align-content: start;
+  gap: var(--space-6);
+  max-width: calc(var(--page-width) + 2 * var(--gutter));
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: var(--space-5) var(--gutter);
+}
+
+.home {
+  justify-self: start;
+  color: var(--text);
+  text-decoration: none;
+}

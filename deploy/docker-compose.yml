@@ -1,8 +1,14 @@
-# Pulse local stack: PostgreSQL, Redis, the API and the worker.
+# Pulse local stack: PostgreSQL, Redis, the API, the worker and the dashboard.
 #
 #   docker compose up -d --build        (from the repository root)
+#   open http://localhost:3000          # dashboard
 #   curl http://localhost:8080/readyz   # API
 #   curl http://localhost:8081/readyz   # worker
+#
+# Sign in with GitHub needs a GitHub OAuth App (see `.env.example`). To try the
+# dashboard without one, add the fake GitHub (never on a reachable server):
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build
 #
 # Every port is bound to 127.0.0.1; host ports can be changed in `.env` if one
 # is already taken on your machine. The default credentials are development
@@ -121,6 +127,27 @@ services:
         PROJECT: Pulse.Worker
     ports:
       - "127.0.0.1:${PULSE_WORKER_PORT:-8081}:8080"
+
+  # The dashboard. It forwards /auth/* and /v1/* to the API, so the browser
+  # talks to one origin; PULSE_PUBLIC_URL must be the address you open it at.
+  web:
+    image: pulse-web:local
+    build:
+      context: ../web
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PULSE_API_URL: http://api:8080
+    ports:
+      - "127.0.0.1:${PULSE_WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   postgres-data:

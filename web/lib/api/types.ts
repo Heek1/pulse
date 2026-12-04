@@ -1,0 +1,192 @@
+/**
+ * Shapes of the dashboard API (docs/api/dashboard.md). Ids are strings; times
+ * are RFC 3339 strings; money is a JSON number of US dollars.
+ */
+
+export type Role = "owner" | "member";
+export type RetentionDays = 1 | 7 | 30 | 90;
+export const RETENTION_DAYS: readonly RetentionDays[] = [1, 7, 30, 90];
+
+export interface MeUser {
+  id: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+}
+
+export interface MeProject {
+  id: string;
+  name: string;
+  slug: string;
+  retentionDays: number;
+}
+
+export interface MeOrganization {
+  id: string;
+  name: string;
+  role: Role;
+  projects: MeProject[];
+}
+
+export interface Me {
+  user: MeUser;
+  organizations: MeOrganization[];
+}
+
+export interface Providers {
+  github: boolean;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  role: Role;
+  createdAt: string;
+}
+
+export interface Member {
+  userId: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+  role: Role;
+  joinedAt: string;
+}
+
+export interface Project {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  retentionDays: number;
+  createdAt: string;
+}
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+/** The only response that ever holds a full key. */
+export interface CreatedApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  key: string;
+}
+
+export type SpanStatus = "ok" | "error";
+export type SpanKind = "llm" | "tool" | "retrieval" | "chain" | "agent";
+
+export interface Trace {
+  traceId: string;
+  name: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  status: SpanStatus;
+  userRef: string | null;
+  sessionRef: string | null;
+  tags: string[];
+  spanCount: number;
+  errorCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  models: string[];
+}
+
+export interface TraceList {
+  items: Trace[];
+  nextCursor: string | null;
+}
+
+export interface TraceQuery {
+  from?: string;
+  to?: string;
+  status?: SpanStatus;
+  provider?: string;
+  model?: string;
+  tags?: string[];
+  user?: string;
+  session?: string;
+  name?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface Span {
+  spanId: string;
+  parentSpanId: string | null;
+  depth: number;
+  kind: SpanKind;
+  name: string;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  status: SpanStatus;
+  errorMessage: string | null;
+  provider: string | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+}
+
+export interface TraceDetail {
+  trace: Trace;
+  metadata: unknown;
+  spans: Span[];
+  truncated: boolean;
+}
+
+export interface SpanContent {
+  spanId: string;
+  input: unknown;
+  output: unknown;
+  attributes: unknown;
+}
+
+export type MetricsInterval = "1m" | "5m" | "15m" | "1h" | "6h" | "1d";
+
+export interface CallStats {
+  calls: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  avgMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
+export interface MetricsPoint {
+  at: string;
+  stats: CallStats;
+}
+
+export interface ModelSeries {
+  provider: string;
+  model: string;
+  totals: CallStats;
+  series: MetricsPoint[];
+}
+
+export interface ModelMetrics {
+  from: string;
+  to: string;
+  interval: MetricsInterval;
+  totals: CallStats;
+  series: MetricsPoint[];
+  models: ModelSeries[];
+}
+
+export interface MetricsQuery {
+  from?: string;
+  to?: string;
+  interval?: MetricsInterval;
+}

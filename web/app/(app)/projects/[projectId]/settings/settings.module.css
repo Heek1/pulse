@@ -1,0 +1,77 @@
+.keyName {
+  font-weight: 600;
+}
+
+.prefix {
+  color: var(--text-muted);
+}
+
+.revoked td {
+  color: var(--text-muted);
+}
+
+.revoked .keyName {
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+
+.actionCell {
+  text-align: right !important;
+  width: 1%;
+}
+
+.footnote {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.created {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.secret {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  border: 1px solid rgb(48 209 88 / 0.45);
+  border-radius: var(--radius);
+  background: var(--pulse-dim);
+}
+
+.secretValue {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 0.875rem;
+  user-select: all;
+}
+
+.facts {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.facts dt {
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.idRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}

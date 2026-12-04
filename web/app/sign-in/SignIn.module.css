@@ -1,0 +1,82 @@
+.page {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  min-height: 100dvh;
+}
+
+.top {
+  padding: var(--space-5) var(--gutter);
+}
+
+/* The one loud element: a heartbeat across the whole width, like a monitor. */
+.monitor {
+  padding: var(--space-5) 0 var(--space-4);
+  border-block: 1px solid var(--line);
+  background: linear-gradient(180deg, #0f0f10, #131314);
+}
+
+.narrow {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .wide {
+    display: none;
+  }
+
+  .narrow {
+    display: block;
+  }
+}
+
+.content {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: calc(560px + 2 * var(--gutter));
+  padding: var(--space-7) var(--gutter) var(--space-8);
+}
+
+.title {
+  font-size: clamp(var(--text-2xl), 5vw, var(--text-3xl));
+  letter-spacing: -0.03em;
+}
+
+.lead {
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.github {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-5);
+  border-radius: 12px;
+  background: var(--pulse);
+  color: var(--pulse-ink);
+  font-size: var(--text-md);
+  font-weight: 650;
+  text-decoration: none;
+  transition: background-color 120ms var(--ease-out);
+}
+
+.github:hover {
+  background: #4cdc70;
+  color: var(--pulse-ink);
+}
+
+.githubMark {
+  width: 20px;
+  height: 20px;
+}
+
+.foot {
+  margin-top: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}

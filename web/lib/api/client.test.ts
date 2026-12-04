@@ -1,0 +1,164 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, createHttpApi, errorMessage, queryString } from "./client";
+
+type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
+
+/** A fake fetch that records calls and answers from a handler. */
+function fakeFetch(handler: (call: Call) => Response) {
+  const calls: Call[] = [];
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call: Call = {
+      url: String(input),
+      method: init?.method ?? "GET",
+      headers: (init?.headers ?? {}) as Record<string, string>,
+      body: init?.body as string | undefined,
+    };
+    calls.push(call);
+    return handler(call);
+  });
+  return { fetch: fetch as unknown as typeof globalThis.fetch, calls };
+}
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const problem = (status: number, code: string, detail: string, errors?: Record<string, string[]>) =>
+  new Response(JSON.stringify({ status, code, title: "Title", detail, errors }), {
+    status,
+    headers: { "content-type": "application/problem+json" },
+  });
+
+describe("queryString", () => {
+  it("skips empty values and repeats arrays", () => {
+    expect(queryString({ status: "error", name: "", limit: 50, tag: ["a", "b", ""], user: undefined })).toBe(
+      "?status=error&limit=50&tag=a&tag=b",
+    );
+  });
+
+  it("is empty without values", () => {
+    expect(queryString({ at: undefined })).toBe("");
+  });
+
+  it("escapes values", () => {
+    expect(queryString({ name: "a&b=c %" })).toBe("?name=a%26b%3Dc+%25");
+  });
+});
+
+describe("createHttpApi", () => {
+  it("reads without a CSRF token", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, { user: {}, organizations: [] }));
+
+    await createHttpApi({ fetch }).me();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("/v1/me");
+    expect(calls[0]!.headers["X-CSRF-Token"]).toBeUndefined();
+  });
+
+  it("fetches the CSRF token once and sends it with every change", async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.url === "/auth/csrf" ? json(200, { token: "t1" }) : json(201, { id: "k", key: "pk_x" }),
+    );
+    const api = createHttpApi({ fetch });
+
+    await api.createKey("p1", "production");
+    await api.createOrganization("Acme");
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /auth/csrf",
+      "POST /v1/projects/p1/keys",
+      "POST /v1/organizations",
+    ]);
+    expect(calls[1]!.headers["X-CSRF-Token"]).toBe("t1");
+    expect(calls[2]!.headers["X-CSRF-Token"]).toBe("t1");
+    expect(JSON.parse(calls[1]!.body!)).toEqual({ name: "production" });
+  });
+
+  it("fetches a new token once when the old one is rejected", async () => {
+    let tokens = 0;
+    let posts = 0;
+    const { fetch, calls } = fakeFetch((call) => {
+      if (call.url === "/auth/csrf") {
+        tokens++;
+        return json(200, { token: `t${tokens}` });
+      }
+
+      posts++;
+      return posts === 1 ? problem(403, "csrf_rejected", "Rejected") : new Response(null, { status: 204 });
+    });
+
+    await createHttpApi({ fetch }).revokeKey("p1", "k1");
+
+    expect(calls.map((c) => c.headers["X-CSRF-Token"] ?? "-")).toEqual(["-", "t1", "-", "t2"]);
+  });
+
+  it("gives up after one retry", async () => {
+    const { fetch } = fakeFetch((call) =>
+      call.url === "/auth/csrf" ? json(200, { token: "t" }) : problem(403, "csrf_rejected", "Rejected"),
+    );
+
+    await expect(createHttpApi({ fetch }).signOut()).rejects.toMatchObject({ code: "csrf_rejected" });
+  });
+
+  it("reports an ended session", async () => {
+    const onUnauthorized = vi.fn();
+    const { fetch } = fakeFetch(() => problem(401, "not_signed_in", "Sign in again."));
+
+    await expect(createHttpApi({ fetch, onUnauthorized }).me()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+  });
+
+  it("turns problem documents into errors that name the field", async () => {
+    const { fetch } = fakeFetch((call) =>
+      call.url === "/auth/csrf"
+        ? json(200, { token: "t" })
+        : problem(400, "validation_failed", "One or more fields are invalid.", { slug: ["Use lowercase letters."] }),
+    );
+
+    const error = await createHttpApi({ fetch })
+      .createProject("o1", { name: "Web", slug: "Web" })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("validation_failed");
+    expect((error as ApiError).field("slug")).toBe("Use lowercase letters.");
+    expect((error as ApiError).message).toBe("Use lowercase letters.");
+  });
+
+  it("reports responses without a problem document by status", async () => {
+    const { fetch } = fakeFetch(() => new Response("Bad gateway", { status: 502 }));
+
+    const error = (await createHttpApi({ fetch }).me().catch((e: unknown) => e)) as ApiError;
+
+    expect(error.code).toBe("http_502");
+    expect(error.message).toBe("The request failed (502).");
+  });
+
+  it("escapes ids and repeats tags", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, { items: [], nextCursor: null }));
+
+    await createHttpApi({ fetch }).traces("p/1", { status: "error", tags: ["a b", "c"], cursor: "x" });
+
+    expect(calls[0]!.url).toBe("/v1/projects/p%2F1/traces?status=error&cursor=x&tag=a+b&tag=c");
+  });
+
+  it("passes the trace start to narrow the lookup", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const api = createHttpApi({ fetch });
+
+    await api.trace("p1", "t1", "2026-12-02T12:00:00Z");
+    await api.spanContent("p1", "t1", "s1");
+
+    expect(calls.map((c) => c.url)).toEqual([
+      "/v1/projects/p1/traces/t1?at=2026-12-02T12%3A00%3A00Z",
+      "/v1/projects/p1/traces/t1/spans/s1",
+    ]);
+  });
+});
+
+describe("errorMessage", () => {
+  it("uses the API's message or a plain fallback", () => {
+    expect(errorMessage(new ApiError(409, "slug_taken", "Choose another slug."))).toBe("Choose another slug.");
+    expect(errorMessage(new TypeError("Failed to fetch"))).toMatch(/could not be reached/);
+  });
+});
