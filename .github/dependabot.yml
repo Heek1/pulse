@@ -71,6 +71,41 @@ updates:
       - dependency-name: "dotnet/*"
         update-types: ["version-update:semver-major"]
 
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      next-and-react:
+        patterns: ["next", "eslint-config-next", "react", "react-dom", "@types/react", "@types/react-dom"]
+      web-dev-tools:
+        patterns: ["*"]
+    ignore:
+      # @types/node follows the Node.js major the dashboard runs on (web/Dockerfile).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # The dashboard follows the Node.js LTS line; majors are deliberate.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "distroless/nodejs*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: docker-compose
     directory: /deploy
     schedule:

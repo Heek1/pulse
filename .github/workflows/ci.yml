@@ -100,6 +100,45 @@ jobs:
           path: ${{ runner.temp }}/test-results/
           retention-days: 14
 
+  web:
+    name: Dashboard build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js (the LTS line of web/Dockerfile)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install (locked, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Lint (no warnings allowed)
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
   compose:
     name: Docker Compose smoke test
     runs-on: ubuntu-24.04
@@ -153,7 +192,7 @@ jobs:
 
       - name: Containers are hardened
         run: |
-          for service in api worker; do
+          for service in api worker web; do
             id=$(docker compose ps --quiet "$service")
             user=$(docker inspect --format '{{.Config.User}}' "$id")
             read_only=$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$id")
@@ -167,6 +206,19 @@ jobs:
             echo "::error::The API advertises a Server header"
             exit 1
           fi
+
+      - name: The dashboard serves pages with a nonce CSP and forwards the API
+        run: |
+          headers=$(curl -fsS -D - -o /tmp/sign-in.html http://127.0.0.1:3000/sign-in)
+          echo "$headers"
+          grep -qi "^content-security-policy: default-src 'self'; script-src 'self' 'nonce-" <<<"$headers"
+          grep -qi '^x-frame-options: DENY' <<<"$headers"
+          grep -q 'Sign in to Pulse' /tmp/sign-in.html
+          # Without a session, pages send the browser to sign in.
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:3000/projects/x/traces)" =             "http://127.0.0.1:3000/sign-in?returnUrl=%2Fprojects%2Fx%2Ftraces"
+          # /auth and /v1 reach the API at run time (PULSE_API_URL).
+          test "$(curl -fsS http://127.0.0.1:3000/auth/providers | jq -r .github)" = false
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/v1/me)" = 401
 
       - name: A database outage fails readiness but not liveness
         run: |

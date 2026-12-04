@@ -1,0 +1,17 @@
+.ecg {
+  width: 100%;
+  height: auto;
+  color: var(--pulse);
+}
+
+.grid {
+  fill: var(--dot);
+}
+
+.lit {
+  fill: currentColor;
+}
+
+.muted {
+  color: var(--text-muted);
+}

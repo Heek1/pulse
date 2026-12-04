@@ -1,0 +1,43 @@
+# Adds a fake GitHub to the local stack, so the dashboard can be signed in to
+# without a GitHub OAuth App: for end-to-end tests and for trying Pulse out.
+# Anyone who can reach it can sign in as any of its users, so never use it on
+# a server that others can reach.
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build
+#   open http://localhost:3000 and choose "Sign in with GitHub"
+
+services:
+  fake-github:
+    image: node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    command: ["node", "/srv/server.mjs"]
+    volumes:
+      - ../web/e2e/fake-github:/srv:ro
+    environment:
+      PORT: "9000"
+      FAKE_GITHUB_DASHBOARD_URL: ${PULSE_PUBLIC_URL:-http://localhost:3000}
+    ports:
+      # The browser opens the authorize page here.
+      - "127.0.0.1:${FAKE_GITHUB_PORT:-9000}:9000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    environment:
+      Pulse__Auth__GitHub__ClientId: fake-client-id
+      Pulse__Auth__GitHub__ClientSecret: fake-client-secret
+      # The browser goes to the published port; the API calls the service directly.
+      Pulse__Auth__GitHub__AuthorizationEndpoint: http://localhost:${FAKE_GITHUB_PORT:-9000}/login/oauth/authorize
+      Pulse__Auth__GitHub__TokenEndpoint: http://fake-github:9000/login/oauth/access_token
+      Pulse__Auth__GitHub__UserInformationEndpoint: http://fake-github:9000/user
+    depends_on:
+      fake-github:
+        condition: service_healthy

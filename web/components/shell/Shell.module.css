@@ -1,0 +1,348 @@
+.shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--line);
+  background: rgb(18 18 18 / 0.88);
+  backdrop-filter: saturate(140%) blur(12px);
+}
+
+.barInner {
+  display: grid;
+  grid-template-columns: auto minmax(0, auto) 1fr auto;
+  grid-template-areas: "brand switcher nav user";
+  align-items: center;
+  gap: var(--space-4);
+  max-width: calc(var(--page-width) + 2 * var(--gutter));
+  min-height: var(--bar-height);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+.brand {
+  grid-area: brand;
+  display: inline-flex;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.brand:hover {
+  color: var(--text);
+}
+
+.main {
+  flex: 1;
+  width: 100%;
+  max-width: calc(var(--page-width) + 2 * var(--gutter));
+  margin: 0 auto;
+  padding: var(--space-6) var(--gutter) var(--space-8);
+}
+
+.main:focus {
+  outline: none;
+}
+
+/* Project pages, as a pill group like the portfolio's navigation. */
+.nav {
+  grid-area: nav;
+  justify-self: center;
+  min-width: 0;
+}
+
+.pills {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color 120ms var(--ease-out),
+    color 120ms var(--ease-out);
+}
+
+.pill:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.pill[aria-current="page"] {
+  background: var(--pulse);
+  color: var(--pulse-ink);
+}
+
+/* Project switcher. */
+.switcher {
+  grid-area: switcher;
+  position: relative;
+  min-width: 0;
+}
+
+.switcherButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.switcherButton:hover,
+.switcherButton[aria-expanded="true"] {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.switcherOrg,
+.switcherProject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.switcherOrg {
+  color: var(--text-muted);
+}
+
+.switcherProject {
+  font-weight: 600;
+}
+
+.switcherSlash {
+  color: var(--line-strong);
+}
+
+.chevron {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* Panels opened from the bar. */
+.panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: min(320px, calc(100vw - 2 * var(--gutter)));
+  max-height: min(70dvh, 560px);
+  overflow-y: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panelEnd {
+  left: auto;
+  right: 0;
+}
+
+.panelGroup + .panelGroup {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.panelHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-1);
+}
+
+.panelTitle {
+  overflow: hidden;
+  font-family: var(--font-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panelSmallLink {
+  flex: none;
+  font-size: var(--text-xs);
+}
+
+.panelList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panelLink {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.panelLink:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.panelLink[aria-current="page"] {
+  background: var(--pulse-dim);
+}
+
+.panelLink[aria-current="page"]::before {
+  content: "";
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin-right: -4px;
+  border-radius: 50%;
+  background: var(--pulse);
+  order: -1;
+}
+
+.panelSlug {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.panelEmpty {
+  padding: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.panelFooter {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+/* The user. */
+.user {
+  grid-area: user;
+  position: relative;
+  justify-self: end;
+}
+
+.userButton {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.userButton:hover,
+.userButton[aria-expanded="true"] {
+  border-color: var(--mint);
+}
+
+.avatar,
+.avatarInitial {
+  border-radius: 50%;
+  background: var(--surface-raised);
+}
+
+.avatarInitial {
+  display: inline-grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: var(--text-xs);
+}
+
+.userCard {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+}
+
+.userNames {
+  display: grid;
+  min-width: 0;
+}
+
+.userName {
+  font-weight: 600;
+}
+
+.userLogin {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.user .panelFooter {
+  padding-left: var(--space-2);
+  padding-bottom: var(--space-1);
+}
+
+@media (max-width: 720px) {
+  .barInner {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand switcher user"
+      "nav nav nav";
+    row-gap: 0;
+    padding-bottom: var(--space-2);
+  }
+
+  .nav {
+    justify-self: stretch;
+    overflow-x: auto;
+  }
+
+  .pills {
+    width: max-content;
+  }
+
+  .switcherOrg {
+    display: none;
+  }
+
+  .switcherSlash {
+    display: none;
+  }
+
+  .main {
+    padding-top: var(--space-5);
+  }
+}
