@@ -32,6 +32,23 @@ public enum SpanStatus
 /// <summary>Wire names of the enums (lowercase, as in the JSON contract).</summary>
 public static class SpanWireNames
 {
+    public static string Format(SpanKind kind) => kind switch
+    {
+        SpanKind.Llm => "llm",
+        SpanKind.Tool => "tool",
+        SpanKind.Retrieval => "retrieval",
+        SpanKind.Chain => "chain",
+        SpanKind.Agent => "agent",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
+
+    public static string Format(SpanStatus status) => status switch
+    {
+        SpanStatus.Ok => "ok",
+        SpanStatus.Error => "error",
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
+    };
+
     public static bool TryParseKind(string? value, out SpanKind kind)
     {
         (var ok, kind) = value switch

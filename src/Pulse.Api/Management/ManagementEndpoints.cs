@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pulse.Api.Auth;
+using Pulse.Api.Query;
 using Pulse.Core.Tenancy;
 using Pulse.Data;
 using Pulse.Data.Entities;
@@ -9,7 +10,8 @@ using Pulse.Data.Entities;
 namespace Pulse.Api.Management;
 
 /// <summary>
-/// Organisations, members, projects and API keys for signed-in users
+/// Organisations, members, projects, API keys and (through
+/// <see cref="QueryEndpoints"/>) traces and metrics for signed-in users
 /// (docs/api/dashboard.md). Members read; owners change things. Anything outside
 /// the user's organisations is reported as not found.
 /// </summary>
@@ -25,6 +27,7 @@ internal static class ManagementEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes));
         OrganizationEndpoints.Map(v1);
         ProjectEndpoints.Map(v1);
+        QueryEndpoints.Map(v1);
     }
 }
 
@@ -38,6 +41,19 @@ internal static class TenantAccess
         return await db.Memberships.AsNoTracking()
             .Where(m => m.OrganizationId == organizationId && m.UserId == userId)
             .Select(m => (MembershipRole?)m.Role)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    /// <summary>The user's role in the organisation that owns the project, or <c>null</c>.</summary>
+    public static async Task<MembershipRole?> ProjectRoleAsync(
+        PulseDbContext db, ClaimsPrincipal principal, Guid projectId, CancellationToken cancellationToken)
+    {
+        var userId = DashboardClaims.SignedInUserId(principal);
+        return await (
+                from project in db.Projects.AsNoTracking()
+                join membership in db.Memberships.AsNoTracking() on project.OrganizationId equals membership.OrganizationId
+                where project.Id == projectId && membership.UserId == userId
+                select (MembershipRole?)membership.Role)
             .SingleOrDefaultAsync(cancellationToken);
     }
 
