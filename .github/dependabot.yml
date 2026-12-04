@@ -40,6 +40,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Npgsql*"
         update-types: ["version-update:semver-major"]
+      # The EF Core tools must match the EF Core runtime major (.config/dotnet-tools.json).
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: pip
     directory: /sdk/python
