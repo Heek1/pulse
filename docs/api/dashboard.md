@@ -1,9 +1,9 @@
 # Dashboard API
 
 The dashboard's own API: sign-in, the signed-in user, organisations, members,
-projects and keys (and, as Milestone 3 lands, traces). Browsers reach it through the dashboard's
-origin; it is authenticated by a session cookie, never by an API key. Design
-notes: [decision 0015](../decisions/0015-dashboard-sign-in-and-sessions.md).
+projects, keys, traces and model metrics. Browsers reach it through the
+dashboard's origin; it is authenticated by a session cookie, never by an API
+key. Design notes: [decision 0015](../decisions/0015-dashboard-sign-in-and-sessions.md).
 
 ## Sign-in
 
@@ -75,6 +75,111 @@ lowercase letters, digits or dashes; `retentionDays` is 1, 7, 30 or 90. Limits:
 organisation, 20 active keys per project, request bodies up to 16 KiB (`413`
 above that). An organisation always keeps at least one owner.
 
+## Traces and metrics
+
+Every member of the project's organisation reads; anyone else gets
+`404 not_found` ([decision 0017](../decisions/0017-query-api-for-traces-and-metrics.md)).
+Times are RFC 3339 (`2026-12-02T12:00:00Z`; encode `+` as `%2B` in a URL);
+trace ids are 32 and span ids 16 lowercase hex characters, as in the
+[ingest API](ingest.md). Empty parameters count as absent.
+
+| Route | What it returns |
+|---|---|
+| `GET /v1/projects/{id}/traces` | Traces that started in a window, newest first, a page at a time |
+| `GET /v1/projects/{id}/traces/{traceId}?at=` | One trace and its spans in waterfall order, without their content |
+| `GET /v1/projects/{id}/traces/{traceId}/spans/{spanId}?at=` | One span's `input`, `output` and `attributes` |
+| `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
+
+### Listing traces
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | Window on the trace start, `[from, to)`. Default: the 24 hours before `to`, which defaults to now. At most 92 days. |
+| `status` | `ok` or `error` (a trace is `error` if any span failed) |
+| `provider`, `model` | Traces with a span from this provider (any case) or of this exact model |
+| `tag` | Repeat for traces carrying all of these tags (up to 10) |
+| `user`, `session` | The trace's `userRef` or `sessionRef`, exactly |
+| `name` | Case-insensitive part of the trace name; `%` and `_` are plain characters |
+| `limit` | 1–100, default 50 |
+| `cursor` | `nextCursor` of the previous page, with the same other parameters |
+
+```json
+GET /v1/projects/0193…/traces?status=error&limit=1
+{
+  "items": [{
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "name": "answer_ticket",
+    "startedAt": "2026-12-02T11:59:50Z", "endedAt": "2026-12-02T11:59:53Z", "durationMs": 3000,
+    "status": "error", "userRef": "user-42", "sessionRef": null, "tags": ["support"],
+    "spanCount": 3, "errorCount": 1, "inputTokens": 1600, "outputTokens": 700,
+    "costUsd": 0.0088, "models": ["gpt-4.1-2025-04-14"]
+  }],
+  "nextCursor": "AAZhpWFJ-YBL-S81d7NNpqPOkp0ODkc2"
+}
+```
+
+`nextCursor` is `null` on the last page. Pages are ordered by `startedAt`,
+then `traceId`, so they never repeat or skip a trace; a trace that is still
+receiving spans can move if an earlier span arrives.
+
+### One trace
+
+Pass the trace's `startedAt` as `at` (lists return it): the lookup then reads
+only the days around it. Without `at` it searches the longest retention.
+
+```json
+GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T11:59:50Z
+{
+  "trace": { "traceId": "4bf9…4736", "name": "answer_ticket", "status": "error", "…": "as in the list" },
+  "metadata": { "plan": "pro" },
+  "spans": [
+    { "spanId": "0000000000000001", "parentSpanId": null, "depth": 0, "kind": "agent", "name": "answer_ticket",
+      "startedAt": "…", "endedAt": "…", "durationMs": 3000, "status": "ok", "errorMessage": null,
+      "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null },
+    { "spanId": "0000000000000002", "parentSpanId": "0000000000000001", "depth": 1, "kind": "llm", "…": "…" }
+  ],
+  "truncated": false
+}
+```
+
+Spans come depth-first, children by start time, with their `depth` below the
+root. A span whose parent never arrived is shown as a root. At most 2 000 spans
+are returned (`truncated: true` beyond that). Content is fetched per span:
+
+```json
+GET /v1/projects/0193…/traces/4bf9…4736/spans/0000000000000002?at=2026-12-02T11:59:50Z
+{ "spanId": "0000000000000002", "input": {"messages": […]}, "output": {"content": "…"}, "attributes": {"temperature": 0.2} }
+```
+
+Trace content is whatever the instrumented application sent (after Privacy
+Shield in the SDK): display it as text, never as HTML.
+
+### Model metrics
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | As for traces; the window applies to the minute each call started |
+| `interval` | `1m`, `5m`, `15m`, `1h`, `6h` or `1d`; default: the finest with at most 200 points; at most 500 points |
+
+```json
+GET /v1/projects/0193…/metrics/models?from=2026-12-02T11:00:00Z&to=2026-12-02T12:00:00Z&interval=15m
+{
+  "from": "2026-12-02T11:00:00Z", "to": "2026-12-02T12:00:00Z", "interval": "15m",
+  "totals": { "calls": 14, "errors": 1, "inputTokens": 14000, "outputTokens": 5000, "costUsd": 0.124,
+              "avgMs": 964.29, "p50Ms": 663.98, "p95Ms": 1878.02 },
+  "series": [ { "at": "2026-12-02T11:00:00Z", "stats": { "calls": 5, "…": "…" } } ],
+  "models": [
+    { "provider": "anthropic", "model": "claude-opus-5-5", "totals": { "…": "…" }, "series": [ … ] },
+    { "provider": "openai", "model": "gpt-4.1", "totals": { "…": "…" }, "series": [ … ] }
+  ]
+}
+```
+
+Only model calls (`llm` spans with a provider and model) are counted. Buckets
+are aligned to UTC and only buckets with calls are listed. `models` holds the
+100 costliest models; only the 8 costliest have a `series` (the others an empty
+one). `p50Ms` and `p95Ms` come from latency histograms and are within about 9 %
+of the exact value; `avgMs` is exact; they are `null` without calls.
+
 ## Sessions and cookies
 
 - `__Host-pulse-session`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`. It
@@ -134,8 +239,9 @@ another site.
 
 ### not_found
 
-`404`: the organisation, project, key or member does not exist, or the user is
-not a member of the organisation it belongs to.
+`404`: the organisation, project, key, member, trace or span does not exist, or
+the user is not a member of the organisation it belongs to. Malformed trace and
+span ids are reported the same way.
 
 ### validation_failed
 

@@ -124,10 +124,10 @@ flowchart LR
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
-| **I** | Cross-tenant reads | Every query takes `project_id` derived from key or membership; repository methods require it; an adversarial integration suite tries cross-tenant reads/writes and must fail closed | ✅ write path (M1, `TenantIsolationTests`), 🗓 read path (M3) |
-| **T** | SQL injection | EF Core / Npgsql parameters only; Ask Pulse compiles to a typed filter, never SQL | 🗓 M1, M5 |
+| **I** | Cross-tenant reads | Every query takes `project_id` derived from key or membership; repository methods require it; an adversarial integration suite tries cross-tenant reads/writes and must fail closed | ✅ write path (M1, `TenantIsolationTests`), read path (M3, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) |
+| **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); Ask Pulse compiles to the same typed filter, never SQL | ✅ M1, M3; 🗓 Ask Pulse (M5) |
 | **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); export and delete endpoints | ✅ partitions (M1), 🗓 export/delete (M6) |
-| **D** | Unbounded queries | Time-bounded queries (partition pruning), cursor pagination, statement timeouts | 🗓 M1/M3 |
+| **D** | Unbounded queries | Every telemetry query is time-bounded (at most 92 days) with storage-day slack for partition pruning, keyset pages of at most 100 traces, at most 2 000 spans per trace response, span content one span at a time, metrics from per-minute rollups (at most 500 points per series), 15-second command timeouts (decision 0017) | ✅ M3 |
 | **R** | Admin changes cannot be attributed | Hash-chained audit log of keys, members, budgets, settings, replay | 🗓 M5 |
 
 ### 4.6 Query API, SignalR and dashboard
@@ -140,7 +140,7 @@ flowchart LR
 | **T/I** | XSS via trace content (prompts are attacker-controlled text) | Trace content rendered as text only (React escaping, no `dangerouslySetInnerHTML`); strict CSP with nonces; `frame-ancestors 'none'` | 🗓 M3 |
 | **I** | API keys or provider keys shown again or sent to the browser | Ingest keys shown once in the creation response, lists show the prefix only (`ManagementApiTests`); provider keys never leave the server | ✅ ingest keys (M3), 🗓 provider keys (M6) |
 | **E** | Member performs owner-only actions | Role checks (`owner`/`member`) on every administrative endpoint; the last owner cannot be removed or demoted, under a row lock (decision 0016, `ManagementApiTests`) | ✅ M3 |
-| **E/I** | Ids in URLs reach another tenant's organisation, project, key or member | Every request resolves the user's membership from the URL's organisation or project; non-members get `404` like unknown ids; keys and members are looked up inside that scope only (decision 0016, `ManagementApiTests.Outsiders_GetNotFoundForEverything`) | ✅ management API (M3), 🗓 query API (M3) |
+| **E/I** | Ids in URLs reach another tenant's organisation, project, key or member | Every request resolves the user's membership from the URL's organisation or project; non-members get `404` like unknown ids; keys and members are looked up inside that scope only (decision 0016, `ManagementApiTests.Outsiders_GetNotFoundForEverything`); trace and span ids are looked up only inside the project that passed the check, and a forged cursor only moves a position (decision 0017, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) | ✅ M3 |
 | **I** | Clickjacking, MIME sniffing, referrer leaks, cached personal data | API: `no-store`, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'; frame-ancestors 'none'`, `no-referrer`, HSTS on https. Dashboard pages: nonce CSP, `Permissions-Policy` | ✅ API (M3), 🗓 dashboard pages (M3) |
 | **D** | Live view floods the browser | Server-side rate cap per connection; client renders at a capped rate | 🗓 M5 |
 

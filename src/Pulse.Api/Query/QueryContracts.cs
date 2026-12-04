@@ -1,0 +1,430 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Extensions.Primitives;
+using Pulse.Api.Auth;
+using Pulse.Core.Ingest;
+using Pulse.Core.Query;
+using Pulse.Data.Query;
+
+namespace Pulse.Api.Query;
+
+/// <summary>A trace in a list or at the top of a trace view.</summary>
+internal sealed record TraceView(
+    string TraceId,
+    string? Name,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? EndedAt,
+    double? DurationMs,
+    string Status,
+    string? UserRef,
+    string? SessionRef,
+    IReadOnlyList<string> Tags,
+    int SpanCount,
+    int ErrorCount,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd,
+    IReadOnlyList<string> Models)
+{
+    public static TraceView From(TraceSummary trace) => new(
+        TraceIds.FormatTraceId(trace.TraceId),
+        trace.Name,
+        trace.StartedAt,
+        trace.EndedAt,
+        trace.EndedAt is { } ended ? (ended - trace.StartedAt).TotalMilliseconds : null,
+        SpanWireNames.Format(trace.Status),
+        trace.UserRef,
+        trace.SessionRef,
+        trace.Tags,
+        trace.SpanCount,
+        trace.ErrorCount,
+        trace.InputTokens,
+        trace.OutputTokens,
+        trace.CostUsd,
+        trace.Models);
+}
+
+internal sealed record TraceListView(IReadOnlyList<TraceView> Items, string? NextCursor);
+
+/// <summary>A span in waterfall order, without its content.</summary>
+internal sealed record SpanView(
+    string SpanId,
+    string? ParentSpanId,
+    int Depth,
+    string Kind,
+    string Name,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    double DurationMs,
+    string Status,
+    string? ErrorMessage,
+    string? Provider,
+    string? Model,
+    int? InputTokens,
+    int? OutputTokens,
+    decimal? CostUsd)
+{
+    public static SpanView From(Placed<SpanSummary> placed)
+    {
+        var span = placed.Span;
+        return new SpanView(
+            TraceIds.FormatSpanId(span.SpanId),
+            span.ParentSpanId is { } parent ? TraceIds.FormatSpanId(parent) : null,
+            placed.Depth,
+            SpanWireNames.Format(span.Kind),
+            span.Name,
+            span.StartedAt,
+            span.EndedAt,
+            span.DurationMs,
+            SpanWireNames.Format(span.Status),
+            span.ErrorMessage,
+            span.Provider,
+            span.Model,
+            span.InputTokens,
+            span.OutputTokens,
+            span.CostUsd);
+    }
+}
+
+internal sealed record TraceDetailView(TraceView Trace, JsonElement? Metadata, IReadOnlyList<SpanView> Spans, bool Truncated);
+
+internal sealed record SpanContentView(string SpanId, JsonElement? Input, JsonElement? Output, JsonElement? Attributes);
+
+/// <summary>Model-call measures of a window or of one bucket.</summary>
+internal sealed record StatsView(
+    long Calls, long Errors, long InputTokens, long OutputTokens, decimal CostUsd, double? AvgMs, double? P50Ms, double? P95Ms)
+{
+    public static StatsView From(CallStats stats) => new(
+        stats.Calls,
+        stats.Errors,
+        stats.InputTokens,
+        stats.OutputTokens,
+        stats.CostUsd,
+        Milliseconds(stats.AvgMs),
+        Milliseconds(stats.P50Ms),
+        Milliseconds(stats.P95Ms));
+
+    private static double? Milliseconds(double? value) => value is { } ms ? Math.Round(ms, 2) : null;
+}
+
+internal sealed record PointView(DateTimeOffset At, StatsView Stats);
+
+internal sealed record ModelView(string Provider, string Model, StatsView Totals, IReadOnlyList<PointView> Series);
+
+internal sealed record ModelMetricsView(
+    DateTimeOffset From, DateTimeOffset To, string Interval, StatsView Totals, IReadOnlyList<PointView> Series, IReadOnlyList<ModelView> Models)
+{
+    public static ModelMetricsView Create(ModelMetricsReport report) => new(
+        report.Window.From,
+        report.Window.To,
+        report.Interval.Name,
+        StatsView.From(report.Totals),
+        [.. report.Series.Select(Point)],
+        [.. report.Models.Select(m => new ModelView(m.Provider, m.Model, StatsView.From(m.Totals), [.. m.Series.Select(Point)]))]);
+
+    private static PointView Point(MetricsPoint point) => new(point.At, StatsView.From(point.Stats));
+}
+
+/// <summary>A parsed trace-list request.</summary>
+internal sealed record TraceListRequest(TraceFilter Filter, TraceCursor? After, int Limit);
+
+/// <summary>
+/// Query-string parameters of the query API. Each parser returns <c>null</c> when
+/// the input is valid, or the <c>400 validation_failed</c> response that names
+/// the offending parameter. Empty values count as absent.
+/// </summary>
+internal static class QueryInput
+{
+    public const int DefaultPageSize = 50;
+    public const int MaxTextLength = 256;
+    public const int MaxProviderLength = 64;
+    public const int MaxModelLength = 128;
+    public const int MaxTagLength = 64;
+
+    private static readonly DateTimeOffset Earliest = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Latest = new(9000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    public static IResult? TraceList(IQueryCollection query, DateTimeOffset now, out TraceListRequest request)
+    {
+        request = null!;
+        if (Window(query, now, out var window) is { } windowError)
+        {
+            return windowError;
+        }
+
+        if (Status(query, out var status) is { } statusError)
+        {
+            return statusError;
+        }
+
+        if (Text(query, "provider", MaxProviderLength, out var provider) is { } providerError)
+        {
+            return providerError;
+        }
+
+        if (Text(query, "model", MaxModelLength, out var model) is { } modelError)
+        {
+            return modelError;
+        }
+
+        if (Text(query, "user", MaxTextLength, out var userRef) is { } userError)
+        {
+            return userError;
+        }
+
+        if (Text(query, "session", MaxTextLength, out var sessionRef) is { } sessionError)
+        {
+            return sessionError;
+        }
+
+        if (Text(query, "name", MaxTextLength, out var name) is { } nameError)
+        {
+            return nameError;
+        }
+
+        if (Tags(query, out var tags) is { } tagError)
+        {
+            return tagError;
+        }
+
+        if (Limit(query, out var limit) is { } limitError)
+        {
+            return limitError;
+        }
+
+        if (Cursor(query, out var after) is { } cursorError)
+        {
+            return cursorError;
+        }
+
+        request = new TraceListRequest(
+            new TraceFilter
+            {
+                Window = window,
+                Status = status,
+                Provider = provider?.ToLowerInvariant(),
+                Model = model,
+                Tags = tags,
+                UserRef = userRef,
+                SessionRef = sessionRef,
+                NameContains = name,
+            },
+            after,
+            limit);
+        return null;
+    }
+
+    /// <summary>
+    /// Storage days to look for one trace in: around <c>at</c> (the trace's start,
+    /// as lists return it) when given, otherwise the longest retention.
+    /// </summary>
+    public static IResult? TraceDays(IQueryCollection query, DateTimeOffset now, out StorageDays days)
+    {
+        days = default;
+        if (Time(query, "at", out var at) is { } error)
+        {
+            return error;
+        }
+
+        days = at is { } start ? StorageDays.Around(start, start) : StorageDays.Around(now - TimeWindow.MaxLength, now);
+        return null;
+    }
+
+    public static IResult? Metrics(IQueryCollection query, DateTimeOffset now, out TimeWindow window, out MetricsInterval interval)
+    {
+        interval = null!;
+        if (Window(query, now, out window) is { } windowError)
+        {
+            return windowError;
+        }
+
+        if (Single(query, "interval", out var name) is { } intervalError)
+        {
+            return intervalError;
+        }
+
+        if (name is null)
+        {
+            interval = MetricsInterval.For(window);
+            return null;
+        }
+
+        if (!MetricsInterval.TryParse(name, out interval))
+        {
+            return Invalid("interval", "Use " + string.Join(", ", MetricsInterval.All.Select(i => i.Name)) + ".");
+        }
+
+        return interval.Points(window) > MetricsInterval.MaxPoints
+            ? Invalid("interval", $"At most {MetricsInterval.MaxPoints} points per series; choose a longer interval.")
+            : null;
+    }
+
+    private static IResult? Window(IQueryCollection query, DateTimeOffset now, out TimeWindow window)
+    {
+        window = default;
+        if (Time(query, "from", out var from) is { } fromError)
+        {
+            return fromError;
+        }
+
+        if (Time(query, "to", out var to) is { } toError)
+        {
+            return toError;
+        }
+
+        var end = to ?? now;
+        var start = from ?? end - TimeWindow.DefaultLength;
+        if (end <= start)
+        {
+            return Invalid("to", "Must be later than from (which defaults to 24 hours before to).");
+        }
+
+        if (end - start > TimeWindow.MaxLength)
+        {
+            return Invalid("from", $"The window may be at most {TimeWindow.MaxLength.TotalDays:0} days long.");
+        }
+
+        window = new TimeWindow(start, end);
+        return null;
+    }
+
+    private static IResult? Status(IQueryCollection query, out SpanStatus? status)
+    {
+        status = null;
+        if (Single(query, "status", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!SpanWireNames.TryParseStatus(text, out var parsed))
+        {
+            return Invalid("status", "Use ok or error.");
+        }
+
+        status = parsed;
+        return null;
+    }
+
+    private static IResult? Limit(IQueryCollection query, out int limit)
+    {
+        limit = DefaultPageSize;
+        if (Single(query, "limit", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is not null
+            && (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out limit)
+                || limit is < 1 or > TraceReader.MaxPageSize))
+        {
+            return Invalid("limit", $"A whole number from 1 to {TraceReader.MaxPageSize}.");
+        }
+
+        return null;
+    }
+
+    private static IResult? Cursor(IQueryCollection query, out TraceCursor? after)
+    {
+        after = null;
+        if (Single(query, "cursor", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!TraceCursor.TryDecode(text, out var cursor))
+        {
+            return Invalid("cursor", "Use the nextCursor of a previous page.");
+        }
+
+        after = cursor;
+        return null;
+    }
+
+    private static IResult? Time(IQueryCollection query, string name, out DateTimeOffset? value)
+    {
+        value = null;
+        if (Single(query, name, out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+            || parsed < Earliest
+            || parsed > Latest)
+        {
+            return Invalid(name, "An RFC 3339 timestamp such as 2026-12-02T12:00:00Z.");
+        }
+
+        value = parsed.ToUniversalTime();
+        return null;
+    }
+
+    private static IResult? Text(IQueryCollection query, string name, int maxLength, out string? value)
+    {
+        if (Single(query, name, out value) is { } error)
+        {
+            return error;
+        }
+
+        if (value is not null && (value.Length > maxLength || value.Any(char.IsControl)))
+        {
+            value = null;
+            return Invalid(name, $"At most {maxLength} characters, without control characters.");
+        }
+
+        return null;
+    }
+
+    private static IResult? Tags(IQueryCollection query, out IReadOnlyList<string> tags)
+    {
+        tags = [];
+        var values = query["tag"].Where(v => !string.IsNullOrEmpty(v)).Select(v => v!).Distinct(StringComparer.Ordinal).ToList();
+        if (values.Count > TraceFilter.MaxTags)
+        {
+            return Invalid("tag", $"At most {TraceFilter.MaxTags} tags.");
+        }
+
+        if (values.Any(t => t.Length > MaxTagLength || t.Any(char.IsControl)))
+        {
+            return Invalid("tag", $"Tags have at most {MaxTagLength} characters, without control characters.");
+        }
+
+        tags = values;
+        return null;
+    }
+
+    private static IResult? Single(IQueryCollection query, string name, out string? value)
+    {
+        value = null;
+        if (!query.TryGetValue(name, out StringValues values))
+        {
+            return null;
+        }
+
+        if (values.Count > 1)
+        {
+            return Invalid(name, "Give at most one value.");
+        }
+
+        value = string.IsNullOrEmpty(values[0]) ? null : values[0];
+        return null;
+    }
+
+    private static IResult Invalid(string field, string message) =>
+        DashboardProblems.Result(DashboardProblems.ValidationFailed(field, message));
+}
