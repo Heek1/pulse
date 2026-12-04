@@ -93,6 +93,7 @@ public static class DataServiceCollectionExtensions
 
         services.TryAddScoped<SessionStore>();
         services.TryAddScoped<UserProvisioner>();
+        services.TryAddScoped<MembershipEditor>();
 
         services.AddHealthChecks()
             .AddCheck<PostgresHealthCheck>("postgres", HealthStatus.Unhealthy, [HealthTags.Ready], HealthCheckTimeout)

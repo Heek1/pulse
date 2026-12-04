@@ -47,6 +47,54 @@ internal static class DashboardProblems
         "Request refused.",
         "Changes must come from the dashboard itself, with the X-CSRF-Token header from GET /auth/csrf.");
 
+    /// <summary>Also for things that exist but belong to someone else, so ids reveal nothing.</summary>
+    public static ProblemDetails NotFound() => Create(
+        StatusCodes.Status404NotFound,
+        "not_found",
+        "Not found.",
+        "It does not exist, or you are not a member of the organisation it belongs to.");
+
+    public static ProblemDetails ValidationFailed(string field, string message)
+    {
+        var problem = Create(
+            StatusCodes.Status400BadRequest,
+            "validation_failed",
+            "Invalid request.",
+            $"{field}: {message}");
+        problem.Extensions["errors"] = new Dictionary<string, string[]> { [field] = [message] };
+        return problem;
+    }
+
+    public static ProblemDetails SlugTaken(string slug) => Create(
+        StatusCodes.Status409Conflict,
+        "slug_taken",
+        "Slug already used.",
+        $"Another project in this organisation already uses the slug '{slug}'.");
+
+    public static ProblemDetails UserNotFound() => Create(
+        StatusCodes.Status404NotFound,
+        "user_not_found",
+        "No such Pulse user.",
+        "No one with this GitHub login has signed in to this Pulse instance. Ask them to sign in once, then add them.");
+
+    public static ProblemDetails AlreadyMember() => Create(
+        StatusCodes.Status409Conflict,
+        "already_member",
+        "Already a member.",
+        "This user is already a member of the organisation.");
+
+    public static ProblemDetails LastOwner() => Create(
+        StatusCodes.Status409Conflict,
+        "last_owner",
+        "An owner is required.",
+        "This is the organisation's only owner. Make someone else an owner first.");
+
+    public static ProblemDetails LimitReached(string what, int limit) => Create(
+        StatusCodes.Status409Conflict,
+        "limit_reached",
+        "Limit reached.",
+        $"At most {limit} {what}.");
+
     public static ProblemDetails GitHubDisabled() => Create(
         StatusCodes.Status404NotFound,
         "github_sign_in_disabled",

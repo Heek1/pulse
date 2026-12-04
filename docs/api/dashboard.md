@@ -1,7 +1,7 @@
 # Dashboard API
 
-The dashboard's own API: sign-in, the signed-in user, and (as Milestone 3
-lands) projects, keys and traces. Browsers reach it through the dashboard's
+The dashboard's own API: sign-in, the signed-in user, organisations, members,
+projects and keys (and, as Milestone 3 lands, traces). Browsers reach it through the dashboard's
 origin; it is authenticated by a session cookie, never by an API key. Design
 notes: [decision 0015](../decisions/0015-dashboard-sign-in-and-sessions.md).
 
@@ -41,6 +41,39 @@ GET /v1/me
   }]
 }
 ```
+
+## Organisations, projects and keys
+
+Members of an organisation read; owners change things ([decision 0016](../decisions/0016-organisations-roles-and-management-api.md)).
+Anything outside the user's organisations answers `404 not_found`, exactly
+like an id that does not exist.
+
+| Route | Who | What it does |
+|---|---|---|
+| `POST /v1/organizations` `{"name"}` | anyone signed in | Creates an organisation; the creator owns it (`201`) |
+| `PATCH /v1/organizations/{id}` `{"name"}` | owner | Renames it |
+| `GET /v1/organizations/{id}/members` | member | Members, owners first |
+| `POST /v1/organizations/{id}/members` `{"login", "role"?}` | owner | Adds someone who has signed in to Pulse once; `role` is `member` (default) or `owner` |
+| `PATCH /v1/organizations/{id}/members/{userId}` `{"role"}` | owner | Changes a role |
+| `DELETE /v1/organizations/{id}/members/{userId}` | owner, or the member themself | Removes a member, or leaves (`204`) |
+| `GET /v1/organizations/{id}/projects` | member | Projects |
+| `POST /v1/organizations/{id}/projects` `{"name", "slug"?, "retentionDays"?}` | owner | Creates a project (`201`); the slug comes from the name unless given |
+| `GET /v1/projects/{id}` | member | One project |
+| `PATCH /v1/projects/{id}` `{"name"?, "retentionDays"?}` | owner | Renames it or changes retention (new traces only); the slug never changes |
+| `GET /v1/projects/{id}/keys` | member | The 100 newest keys: id, name, prefix, `createdAt`, `lastUsedAt`, `revokedAt` |
+| `POST /v1/projects/{id}/keys` `{"name"}` | owner | Creates a key (`201`); the response holds the full `key` — **the only time it is shown** |
+| `DELETE /v1/projects/{id}/keys/{keyId}` | owner | Revokes it (`204`, idempotent); ingest refuses it within 60 seconds |
+
+```json
+POST /v1/projects/0193…/keys   {"name": "production"}
+201 {"id": "0193…", "name": "production", "prefix": "q7hm2xb4ka", "key": "pk_q7hm2xb4ka_…"}
+```
+
+Rules: names are 1–100 characters without control characters; slugs are 1–64
+lowercase letters, digits or dashes; `retentionDays` is 1, 7, 30 or 90. Limits:
+20 organisations per user, 100 members per organisation, 50 projects per
+organisation, 20 active keys per project, request bodies up to 16 KiB (`413`
+above that). An organisation always keeps at least one owner.
 
 ## Sessions and cookies
 
@@ -98,6 +131,40 @@ with a stable `code`.
 
 `403`: a state-changing request without a valid `X-CSRF-Token`, or sent from
 another site.
+
+### not_found
+
+`404`: the organisation, project, key or member does not exist, or the user is
+not a member of the organisation it belongs to.
+
+### validation_failed
+
+`400`: a field is missing or invalid. `errors` names the field:
+`{"errors": {"slug": ["…"]}}`.
+
+### slug_taken
+
+`409`: another project in the organisation already uses this slug. Choose
+another `slug`.
+
+### user_not_found
+
+`404`: no one with this GitHub login has signed in to this Pulse instance (or
+the login now matches two accounts because one was renamed). Ask them to sign
+in once, then add them again.
+
+### already_member
+
+`409`: the user is already a member of the organisation.
+
+### last_owner
+
+`409`: the change would leave the organisation without an owner. Make someone
+else an owner first.
+
+### limit_reached
+
+`409`: one of the limits above is reached; for keys, revoke one first.
 
 ### github_sign_in_disabled
 

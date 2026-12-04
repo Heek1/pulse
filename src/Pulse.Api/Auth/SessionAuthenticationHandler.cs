@@ -19,6 +19,10 @@ internal static class DashboardClaims
 
     public static Guid? UserId(ClaimsPrincipal user) =>
         Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
+    /// <summary>The user id of an endpoint that requires the dashboard policy.</summary>
+    public static Guid SignedInUserId(ClaimsPrincipal user) =>
+        UserId(user) ?? throw new InvalidOperationException("The endpoint must require a signed-in dashboard user.");
 }
 
 /// <summary>

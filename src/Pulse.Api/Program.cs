@@ -26,7 +26,7 @@ app.UseAuthorization();
 
 app.MapPulseHealthEndpoints();
 app.MapPulseIngest();
-app.MapPulseDashboardAuth();
+app.MapPulseDashboard();
 
 await app.RunAsync();
 return 0;
