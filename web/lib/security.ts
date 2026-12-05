@@ -1,6 +1,6 @@
 /**
  * Security rules of the dashboard's server: which requests go to the API, which
- * pages need a session, and the headers every page carries. proxy.ts applies
+ * pages need a session, and the headers every page carries. proxy.app.ts applies
  * them; they live here so that they can be unit-tested.
  */
 

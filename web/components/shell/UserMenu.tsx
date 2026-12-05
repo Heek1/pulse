@@ -3,8 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { useApi } from "@/components/providers/ApiProvider";
-import { Button } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import type { MeUser } from "@/lib/api/types";
+import { DEMO, REPOSITORY_URL } from "@/lib/demo/mode";
 import { useDisclosure } from "./useDisclosure";
 import styles from "./Shell.module.css";
 
@@ -63,9 +64,16 @@ export function UserMenu({ user }: { user: MeUser }) {
           </div>
         </div>
         <div className={styles.panelFooter}>
-          <Button variant="secondary" size="sm" onClick={signOut} busy={signingOut}>
-            Sign out
-          </Button>
+          {DEMO ? (
+            // The static demo has no account to sign out of.
+            <ButtonLink variant="secondary" size="sm" href={REPOSITORY_URL}>
+              Run Pulse yourself
+            </ButtonLink>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={signOut} busy={signingOut}>
+              Sign out
+            </Button>
+          )}
         </div>
       </div>
     </div>

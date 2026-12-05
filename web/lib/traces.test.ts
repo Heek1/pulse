@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Span, Trace } from "@/lib/api/types";
 import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
 import {
@@ -8,6 +8,7 @@ import {
   hasNarrowingFilters,
   mergeTraces,
   traceHref,
+  traceIdHref,
   traceQuery,
   tracesHref,
   windowFor,
@@ -119,6 +120,34 @@ describe("trace filters", () => {
     );
     expect(tracesHref("p1", { tags: ["a&b"] })).toBe("/projects/p1/traces?tag=a%26b");
     expect(tracesHref("p1")).toBe("/projects/p1/traces");
+    expect(traceIdHref("p1", "abc")).toBe("/projects/p1/traces/abc");
+  });
+});
+
+describe("links in the static demo", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("open traces by query, since the demo cannot build a page per trace id", async () => {
+    vi.stubEnv("NEXT_PUBLIC_DEMO", "1");
+    vi.resetModules();
+    const links = await import("@/lib/traceFilters");
+
+    expect(links.traceHref("demo", { traceId: "abc", startedAt: "2026-12-04T10:00:00Z" })).toBe(
+      "/projects/demo/traces/view?id=abc&at=2026-12-04T10%3A00%3A00Z",
+    );
+    expect(links.traceIdHref("demo", "abc")).toBe("/projects/demo/traces/view?id=abc");
+  });
+
+  it("add the base path to links Next.js does not route itself", async () => {
+    vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/pulse");
+    vi.resetModules();
+    const { withBasePath } = await import("@/lib/demo/mode");
+
+    expect(withBasePath("/projects/demo/traces")).toBe("/pulse/projects/demo/traces");
+    expect(withBasePath("https://github.com/Heek1/pulse")).toBe("https://github.com/Heek1/pulse");
   });
 });
 

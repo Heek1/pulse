@@ -6,6 +6,7 @@ import { useRef, type MouseEvent } from "react";
 import { Table } from "@/components/ui/Page";
 import type { Trace } from "@/lib/api/types";
 import { formatAgo, formatCost, formatCount, formatDateTime, formatDuration } from "@/lib/format";
+import { withBasePath } from "@/lib/demo/mode";
 import { traceHref } from "@/lib/traceFilters";
 import { useHotkeys } from "@/lib/useHotkeys";
 import { ModelList, TraceStatus } from "./Labels";
@@ -58,7 +59,7 @@ export function TraceTable({ projectId, traces, now, added, stale }: TraceTableP
     }
 
     if (event.metaKey || event.ctrlKey) {
-      window.open(href, "_blank", "noopener");
+      window.open(withBasePath(href), "_blank", "noopener");
     } else {
       router.push(href);
     }

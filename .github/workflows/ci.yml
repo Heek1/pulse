@@ -139,6 +139,9 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Static demo build (docs/decisions/0021)
+        run: npm run build:demo
+
   compose:
     name: Docker Compose smoke test
     runs-on: ubuntu-24.04
