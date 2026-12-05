@@ -7,6 +7,8 @@ import { LiveMonitor } from "@/components/landing/LiveMonitor";
 import { LiveTrace } from "@/components/landing/LiveTrace";
 import { ButtonLink } from "@/components/ui/Button";
 import { CodeBlock } from "@/components/ui/Copy";
+import { parseQuestion } from "@/lib/ask/parse";
+import { askToParams } from "@/lib/ask/query";
 import { REPOSITORY_URL } from "@/lib/demo/mode";
 
 export const metadata: Metadata = {
@@ -14,6 +16,10 @@ export const metadata: Metadata = {
 };
 
 const DEMO_HREF = "/projects/demo/traces";
+
+/** A question for Ask Pulse, read at build time into the query the Ask page runs. */
+const QUESTION = "slowest Gemini calls from yesterday that failed";
+const ASK_HREF = `/projects/demo/ask?${askToParams(parseQuestion(QUESTION).query, QUESTION).toString()}`;
 
 const INSTRUMENT = `import pulse
 from openai import OpenAI
@@ -61,8 +67,8 @@ const NEXT = [
     text: "A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out.",
   },
   {
-    title: "Ask Pulse",
-    text: "Search traces in plain words. The question becomes a validated filter, never SQL, and trace content is never sent to a model.",
+    title: "Alerts",
+    text: "Error rate, latency and spend checked against your limits, sent as signed webhooks that cannot reach your internal network.",
   },
   {
     title: "Audit chain",
@@ -126,6 +132,11 @@ export default function LandingPage() {
               </p>
               <p>
                 The SDK records model calls for you; any other step is one <code>with pulse.span(...)</code> block.
+              </p>
+              <p>
+                To find a request, ask in plain words, such as{" "}
+                <Link href={ASK_HREF}>&ldquo;{QUESTION}&rdquo;</Link>. The question is read by rules in your browser and
+                never sent to a model.
               </p>
             </div>
           </div>

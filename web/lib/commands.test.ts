@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "./api/types";
-import { buildCommands, matchScore, searchCommands, traceIdFrom } from "./commands";
+import { askCommand, buildCommands, matchScore, searchCommands, traceIdFrom } from "./commands";
 
 const me = {
   user: { id: "u1", login: "octocat", name: "The Octocat", avatarUrl: null },
@@ -20,10 +20,29 @@ const me = {
 
 const current = { organization: me.organizations[0]!, project: me.organizations[0]!.projects[0]! };
 
+describe("askCommand", () => {
+  it("previews what a question was read as and links to its answer", () => {
+    const command = askCommand("p/1", " slowest Gemini calls from yesterday that failed ");
+    expect(command).toMatchObject({
+      group: "Traces",
+      label: "Ask Pulse: slowest Gemini calls from yesterday that failed",
+      chips: ["Failed", "Provider: google", "Slowest first", "Yesterday"],
+      href: "/projects/p%2F1/ask?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest",
+    });
+  });
+
+  it("stays out of the way when nothing is understood or a trace id is pasted", () => {
+    expect(askCommand("p1", "settings")).toBeNull();
+    expect(askCommand("p1", "")).toBeNull();
+    expect(askCommand("p1", "4bf92f3577b34da6a3ce929d0e0e4736")).toBeNull();
+  });
+});
+
 describe("buildCommands", () => {
   it("lists the current project's pages and trace views first, then every project", () => {
     const commands = buildCommands(me, current, "/projects/p-shop/models");
-    expect(commands.slice(0, 4).map((c) => c.label)).toEqual(["Traces", "Models", "Model swap simulator", "Settings"]);
+    expect(commands.slice(0, 5).map((c) => c.label)).toEqual(["Traces", "Models", "Model swap simulator", "Ask Pulse", "Settings"]);
+    expect(commands.find((c) => c.id === "page:ask")?.href).toBe("/projects/p-shop/ask");
     expect(commands.find((c) => c.label === "Models")?.current).toBe(true);
     expect(commands.find((c) => c.id === "page:models/swap")?.href).toBe("/projects/p-shop/models/swap");
     expect(commands.find((c) => c.id === "traces:failed-1h")?.href).toBe("/projects/p-shop/traces?range=1h&status=error");

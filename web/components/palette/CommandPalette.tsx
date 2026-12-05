@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -14,10 +15,11 @@ import {
 import { useApi } from "@/components/providers/ApiProvider";
 import type { ProjectContext } from "@/components/providers/MeProvider";
 import type { Me } from "@/lib/api/types";
-import { buildCommands, GROUPS, searchCommands, traceIdFrom, type Command } from "@/lib/commands";
+import { askCommand, buildCommands, GROUPS, searchCommands, traceIdFrom, type Command } from "@/lib/commands";
 import { withBasePath } from "@/lib/demo/mode";
 import { plural, shortId } from "@/lib/format";
 import { traceIdHref } from "@/lib/traceFilters";
+import { useQuery } from "@/lib/useQuery";
 import styles from "./CommandPalette.module.css";
 
 const noChanges = () => () => {};
@@ -39,7 +41,9 @@ interface CommandPaletteProps {
 
 /**
  * ⌘K (Ctrl K elsewhere): jump to a page of this project, a quick trace view,
- * another project or organisation, or a trace by its id, from the keyboard.
+ * another project or organisation, or a trace by its id, from the keyboard;
+ * or ask a question about the project's traces, shown as the filters it was
+ * read as before it runs (docs/decisions/0023).
  */
 export function CommandPalette({ me, current }: CommandPaletteProps) {
   const api = useApi();
@@ -53,9 +57,16 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
   const [active, setActive] = useState(0);
   const listId = useId();
 
+  // The price list names the models a question can mention; it is read while the palette is open.
+  const loadPrices = useCallback((signal: AbortSignal) => api.prices(signal), [api]);
+  const prices = useQuery(open && current ? "palette-prices" : null, loadPrices);
+
   const commands = useMemo(() => buildCommands(me, current, pathname), [me, current, pathname]);
   const results = useMemo(() => {
-    const found = searchCommands(commands, query);
+    const matches = searchCommands(commands, query);
+    const ask = current ? askCommand(current.project.id, query, prices.data?.models) : null;
+    // A question of several words is most likely meant as one; a single word is more likely a page.
+    const found = ask === null ? matches : query.trim().split(/\s+/).length > 1 ? [ask, ...matches] : [...matches, ask];
     const traceId = current ? traceIdFrom(query) : null;
     if (!current || traceId === null) {
       return found;
@@ -69,7 +80,7 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
       href: traceIdHref(current.project.id, traceId),
     };
     return [jump, ...found];
-  }, [commands, current, query]);
+  }, [commands, current, query, prices.data]);
 
   const searching = query.trim().length > 0;
   const activeIndex = Math.min(active, results.length - 1);
@@ -239,12 +250,12 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
                 className={styles.input}
                 type="text"
                 role="combobox"
-                aria-label="Search pages, projects and actions"
+                aria-label="Search pages and projects, or ask about traces"
                 aria-expanded={results.length > 0}
                 aria-controls={listId}
                 aria-autocomplete="list"
                 aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
-                placeholder={current ? "Go to a page or project, or paste a trace id" : "Go to a project or organisation"}
+                placeholder={current ? "Go to a page, ask about traces, or paste a trace id" : "Go to a project or organisation"}
                 autoComplete="off"
                 spellCheck={false}
                 autoFocus
@@ -288,10 +299,23 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
                       onClick={(event) => run(command, event.metaKey || event.ctrlKey)}
                     >
                       {command.current && <span className={styles.currentDot} aria-hidden="true" />}
-                      <span className={styles.label}>
-                        {command.label}
-                        {command.current && <span className="visually-hidden">, open now</span>}
-                      </span>
+                      {command.chips ? (
+                        <span className={styles.question}>
+                          <span className={styles.label}>{command.label}</span>
+                          <span className={styles.previews}>
+                            {command.chips.map((chip) => (
+                              <span key={chip} className={styles.preview}>
+                                {chip}
+                              </span>
+                            ))}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className={styles.label}>
+                          {command.label}
+                          {command.current && <span className="visually-hidden">, open now</span>}
+                        </span>
+                      )}
                       {command.hint && <span className={styles.hint}>{command.hint}</span>}
                       <kbd className={styles.enter} aria-hidden="true">
                         ↵

@@ -48,6 +48,11 @@ duration or cost threshold, and no totals.
   model-backed parser can come later on the server: it would receive only the
   question and the list of fields and allowed values, never trace content,
   and its JSON would pass the same validation.
+- **Asked from two places.** The Ask page has a question box, the chips
+  with selects for the answer, order and window, and the answer: a trace
+  list, or totals with a "List these traces" button. The ⌘K command bar
+  reads a question as it is typed and shows its chips under it; Enter opens
+  the Ask page with that query.
 
 ## Consequences
 

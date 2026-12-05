@@ -69,6 +69,8 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* A page that grows past the window does not shift sideways when the scrollbar appears. */
+  scrollbar-gutter: stable;
 }
 
 body {

@@ -164,6 +164,67 @@ describe("listing traces", () => {
   });
 });
 
+describe("sorted lists and totals", () => {
+  const hour = { from: iso(NOW - HOUR_MS), to: iso(NOW) };
+
+  it("lists the slowest and the costliest traces of the window first", async () => {
+    for (const [sort, key] of [
+      ["slowest", (t: Trace) => t.durationMs!],
+      ["costliest", (t: Trace) => t.costUsd],
+    ] as const) {
+      const top = await api.traces(P, { ...hour, sort, limit: 10 });
+      const all = await allPages({ ...hour, limit: 100 });
+
+      expect(top.nextCursor).toBeNull();
+      expect(top.items.map(key)).toEqual(all.map(key).sort((a, b) => b - a).slice(0, 10));
+    }
+  });
+
+  it("filters by duration and cost", async () => {
+    const all = await allPages({ ...hour, limit: 100 });
+    const slow = await allPages({ ...hour, minDurationMs: 3_000, limit: 100 });
+    const pricey = await allPages({ ...hour, minCostUsd: 0.01, limit: 100 });
+
+    expect(slow.map((t) => t.traceId)).toEqual(all.filter((t) => t.durationMs! >= 3_000).map((t) => t.traceId));
+    expect(pricey.map((t) => t.traceId)).toEqual(all.filter((t) => t.costUsd >= 0.01).map((t) => t.traceId));
+    expect(slow.length).toBeGreaterThan(0);
+    expect(slow.length).toBeLessThan(all.length);
+  });
+
+  it("totals what the list holds", async () => {
+    const all = await allPages({ ...hour, limit: 100 });
+    const totals = await api.traceTotals(P, hour);
+    const durations = all.map((t) => t.durationMs!).sort((a, b) => a - b);
+    const middle = (durations.length - 1) / 2;
+
+    expect(totals).toMatchObject({
+      from: hour.from,
+      to: hour.to,
+      traces: all.length,
+      errorTraces: all.filter((t) => t.status === "error").length,
+      inputTokens: all.reduce((sum, t) => sum + t.inputTokens, 0),
+      outputTokens: all.reduce((sum, t) => sum + t.outputTokens, 0),
+    });
+    expect(totals.costUsd).toBeCloseTo(all.reduce((sum, t) => sum + t.costUsd, 0), 6);
+    expect(totals.p50Ms).toBeCloseTo((durations[Math.floor(middle)]! + durations[Math.ceil(middle)]!) / 2, 1);
+    expect(totals.p95Ms).toBeGreaterThanOrEqual(totals.p50Ms!);
+
+    const failed = await api.traceTotals(P, { ...hour, status: "error" });
+    expect(failed.traces).toBe(totals.errorTraces);
+    const nobody = await api.traceTotals(P, { ...hour, user: "nobody" });
+    expect(nobody).toMatchObject({ traces: 0, costUsd: 0, p50Ms: null, p95Ms: null });
+  });
+
+  it("refuses what the API refuses", async () => {
+    const page = await api.traces(P, { limit: 1 });
+    expect((await failure(api.traces(P, { sort: "cheapest" as "newest" }))).fields).toHaveProperty("sort");
+    expect((await failure(api.traces(P, { sort: "slowest", cursor: page.nextCursor! }))).fields).toHaveProperty("cursor");
+    expect((await failure(api.traces(P, { minDurationMs: -1 }))).fields).toHaveProperty("minDurationMs");
+    expect((await failure(api.traceTotals(P, { minCostUsd: Number.NaN }))).fields).toHaveProperty("minCostUsd");
+    expect((await failure(api.traceTotals("other", {}))).status).toBe(404);
+  });
+});
+
 describe("one trace", () => {
   it("has its spans depth-first, children by start time, and matches the list", async () => {
     const listed = (await api.traces(P, { name: "answer_ticket", limit: 5 })).items;

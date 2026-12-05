@@ -26,8 +26,9 @@ import type {
   SpanContent,
   Trace,
   TraceDetail,
+  TraceFilterQuery,
   TraceList,
-  TraceQuery,
+  TraceTotals,
 } from "../api/types";
 import {
   costUsd,
@@ -224,7 +225,9 @@ function parseCursor(cursor: string): { startMs: number; traceId: string } {
 
 const nonEmpty = (value: string | undefined) => (value === undefined || value === "" ? undefined : value);
 
-function matcher(query: TraceQuery): (plan: TracePlan, trace: Trace) => boolean {
+const MAX_COST_USD = 1_000_000;
+
+function matcher(query: TraceFilterQuery): (plan: TracePlan, trace: Trace) => boolean {
   const status = nonEmpty(query.status);
   if (status !== undefined && status !== "ok" && status !== "error") {
     invalid("status", "Use ok or error.");
@@ -240,6 +243,16 @@ function matcher(query: TraceQuery): (plan: TracePlan, trace: Trace) => boolean 
   const user = nonEmpty(query.user);
   const session = nonEmpty(query.session);
   const name = nonEmpty(query.name)?.toLowerCase();
+  const minDuration = query.minDurationMs;
+  if (minDuration !== undefined && (!Number.isInteger(minDuration) || minDuration < 0 || minDuration > MAX_WINDOW_MS)) {
+    invalid("minDurationMs", `A whole number of milliseconds from 0 to ${MAX_WINDOW_MS}.`);
+  }
+
+  const minCost = query.minCostUsd;
+  if (minCost !== undefined && (!Number.isFinite(minCost) || minCost < 0 || minCost > MAX_COST_USD)) {
+    invalid("minCostUsd", "US dollars from 0 to 1000000, such as 0.05.");
+  }
+
   return (plan, trace) =>
     (status === undefined || trace.status === status) &&
     (provider === undefined || plan.steps.some((step) => step.provider === provider)) &&
@@ -247,7 +260,47 @@ function matcher(query: TraceQuery): (plan: TracePlan, trace: Trace) => boolean 
     tags.every((tag) => trace.tags.includes(tag)) &&
     (user === undefined || trace.userRef === user) &&
     (session === undefined || trace.sessionRef === session) &&
-    (name === undefined || plan.name.toLowerCase().includes(name));
+    (name === undefined || plan.name.toLowerCase().includes(name)) &&
+    (minDuration === undefined || (trace.durationMs ?? -1) >= minDuration) &&
+    (minCost === undefined || trace.costUsd >= minCost);
+}
+
+/** Every trace that started in `[from, to)` and exists at `now`, newest minute first. */
+async function eachTrace(
+  from: number,
+  to: number,
+  now: number,
+  tick: () => Promise<void>,
+  visit: (plan: TracePlan, trace: Trace) => void,
+): Promise<void> {
+  const start = Math.max(from, now - RETENTION_MS);
+  const end = Math.min(to, now);
+  for (let minute = Math.floor((end - 1) / MINUTE_MS); minute * MINUTE_MS + MINUTE_MS > start; minute--) {
+    await tick();
+    for (const plan of tracesInMinute(minute)) {
+      if (plan.startMs >= start && plan.startMs < end && visible(plan, now)) {
+        visit(plan, summary(plan));
+      }
+    }
+  }
+}
+
+/** Longest or costliest first, then by trace id, as the API orders them. */
+function sortedBy(sort: "slowest" | "costliest"): (a: Trace, b: Trace) => number {
+  const key = sort === "slowest" ? (t: Trace) => t.durationMs ?? -1 : (t: Trace) => t.costUsd;
+  return (a, b) => key(b) - key(a) || (a.traceId < b.traceId ? 1 : a.traceId > b.traceId ? -1 : 0);
+}
+
+/** The exact percentile of sorted values, as PostgreSQL's percentile_cont gives it. */
+function percentileOf(sorted: readonly number[], q: number): number | null {
+  if (sorted.length === 0) {
+    return null;
+  }
+
+  const position = q * (sorted.length - 1);
+  const low = Math.floor(position);
+  const high = Math.ceil(position);
+  return round(sorted[low]! + (sorted[high]! - sorted[low]!) * (position - low), 2);
 }
 
 /** The spans depth-first, children by start time. */
@@ -641,9 +694,33 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         invalid("limit", "Use a whole number from 1 to 100.");
       }
 
+      const sort = nonEmpty(query.sort) ?? "newest";
+      if (sort !== "newest" && sort !== "slowest" && sort !== "costliest") {
+        invalid("sort", "Use newest, slowest or costliest.");
+      }
+
+      if (sort !== "newest" && query.cursor) {
+        invalid("cursor", "Only the newest-first order has further pages; a sorted list is the top of its window.");
+      }
+
       const after = query.cursor ? parseCursor(query.cursor) : null;
       const matches = matcher(query);
       const tick = slicer(signal);
+      if (sort !== "newest") {
+        // The top of the whole window, kept short while scanning.
+        const order = sortedBy(sort);
+        let top: Trace[] = [];
+        await eachTrace(window.from, window.to, now, tick, (plan, trace) => {
+          if (matches(plan, trace)) {
+            top.push(trace);
+            if (top.length > 4 * limit) {
+              top = top.sort(order).slice(0, limit);
+            }
+          }
+        });
+        return { items: top.sort(order).slice(0, limit), nextCursor: null };
+      }
+
       const from = Math.max(window.from, now - RETENTION_MS);
       const to = Math.min(window.to, now);
       const items: Trace[] = [];
@@ -673,6 +750,39 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
 
       const page = items.slice(0, limit);
       return { items: page, nextCursor: items.length > limit ? cursorOf(page[page.length - 1]!) : null };
+    },
+
+    async traceTotals(projectId, query, signal): Promise<TraceTotals> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const matches = matcher(query);
+      const totals = { traces: 0, errorTraces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      const durations: number[] = [];
+      await eachTrace(window.from, window.to, now, slicer(signal), (plan, trace) => {
+        if (!matches(plan, trace)) {
+          return;
+        }
+
+        totals.traces += 1;
+        totals.errorTraces += trace.status === "error" ? 1 : 0;
+        totals.inputTokens += trace.inputTokens;
+        totals.outputTokens += trace.outputTokens;
+        totals.costUsd += trace.costUsd;
+        if (trace.durationMs !== null) {
+          durations.push(trace.durationMs);
+        }
+      });
+
+      durations.sort((a, b) => a - b);
+      return {
+        from: iso(window.from),
+        to: iso(window.to),
+        ...totals,
+        costUsd: round(totals.costUsd, 8),
+        p50Ms: percentileOf(durations, 0.5),
+        p95Ms: percentileOf(durations, 0.95),
+      };
     },
 
     async trace(projectId, traceId, _at, signal): Promise<TraceDetail> {

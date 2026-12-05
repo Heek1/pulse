@@ -4,7 +4,8 @@ import { signIn } from "./sign-in";
 
 /**
  * The first five minutes of Pulse: sign in with GitHub, create an API key,
- * send a trace with it and find that trace in the dashboard, then open it.
+ * send a trace with it and find that trace in the dashboard, then open it,
+ * price it on another model and ask about it in plain words.
  */
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -104,5 +105,20 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     // 1,000 tokens in and 500 out cost $0.006 on gpt-4.1 and $0.0012 on gpt-4.1-mini.
     await expect(page.getByText(/^Saves \$[\d.]+ over the last 30 days: 80% less than recorded\.$/)).toBeVisible();
     await expect(page.getByRole("region", { name: "Cost by model" }).getByText("gpt-4.1", { exact: true })).toBeVisible();
+  });
+
+  await test.step("Ask Pulse answers a question in plain words", async () => {
+    await project.getByRole("link", { name: "Ask" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Ask Pulse" })).toBeVisible();
+    await page.getByLabel("Question about this project's traces").fill(`how much did traces named ${name} cost in the last hour`);
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    // The question is shown as the filters it was read as, then answered with them.
+    await expect(page.getByRole("list", { name: "Filters" }).getByText(`Name contains “${name}”`)).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Answer" })).toHaveValue("total");
+    const answer = page.getByRole("region", { name: "Answer" });
+    await expect(answer.getByRole("status")).toHaveText("$0.006 across 1 trace in the last hour.");
+    await answer.getByRole("button", { name: "List these traces" }).click();
+    await expect(answer.getByRole("status")).toHaveText("1 trace in the last hour, newest first.");
+    await expect(answer.getByRole("link", { name, exact: true })).toBeVisible();
   });
 });

@@ -105,7 +105,11 @@ export interface TraceList {
   nextCursor: string | null;
 }
 
-export interface TraceQuery {
+/** The order of a trace list: only `newest` has further pages. */
+export type TraceSort = "newest" | "slowest" | "costliest";
+
+/** Which traces to read; the same filters total them. */
+export interface TraceFilterQuery {
   from?: string;
   to?: string;
   status?: SpanStatus;
@@ -115,8 +119,27 @@ export interface TraceQuery {
   user?: string;
   session?: string;
   name?: string;
+  minDurationMs?: number;
+  minCostUsd?: number;
+}
+
+export interface TraceQuery extends TraceFilterQuery {
+  sort?: TraceSort;
   limit?: number;
   cursor?: string;
+}
+
+/** Totals over the traces a filter matches; percentiles are of trace durations. */
+export interface TraceTotals {
+  from: string;
+  to: string;
+  traces: number;
+  errorTraces: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
 }
 
 export interface Span {
