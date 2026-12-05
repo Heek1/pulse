@@ -12,24 +12,26 @@ browser ([`web/lib/demo/simulator.ts`](../../web/lib/demo/simulator.ts),
 
 From the repository root, with Docker:
 
-1. Run `make up`, then sign in at <http://localhost:3000>.
-2. Open your project's **Settings**, create an API key and copy it.
+1. Run `make up`, then sign in at <http://localhost:3000>. Without a GitHub
+   OAuth App in `.env`, run `make up FAKE_GITHUB=1` to sign in with a fake
+   GitHub that only your machine can reach.
+2. Open the project's **Settings**, create an API key and copy it.
 3. Send traffic to that project:
 
    ```bash
    PULSE_API_KEY=pk_... make demo
    ```
 
-`make demo` starts Pulse if it is not running, sends the requests that finished
-in the last 24 hours, and then keeps sending new ones as they finish, until you
-press Ctrl+C. Pass options with `SIMULATOR_ARGS`, for example
-`SIMULATOR_ARGS="--hours 6 --no-live"`.
+`make demo` starts Pulse if it is not running (a running Pulse is left as it
+is). It sends the requests that finished in the last 24 hours, then keeps
+sending new ones as they finish, until you press Ctrl+C. Pass options with
+`SIMULATOR_ARGS`, for example `SIMULATOR_ARGS="--hours 6 --no-live"`.
 
 Without `make` (on Windows, for example), run the same container yourself:
 
 ```bash
 docker compose up --build --detach --wait
-PULSE_API_KEY=pk_... docker compose --profile demo run --rm simulator
+PULSE_API_KEY=pk_... docker compose --profile demo run --rm --no-deps simulator
 ```
 
 ## With Node.js

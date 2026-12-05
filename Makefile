@@ -1,7 +1,10 @@
 # Shortcuts for running Pulse on your machine. Everything runs in Docker
 # (compose.yaml); see the quick start in README.md.
 
-COMPOSE ?= docker compose
+# FAKE_GITHUB=1 adds a fake GitHub to sign in to, so the dashboard works without
+# a GitHub OAuth App (deploy/docker-compose.fake-github.yml). Anyone who can
+# reach it can sign in as anyone, so use it only on your own machine.
+COMPOSE ?= docker compose $(if $(FAKE_GITHUB),-f compose.yaml -f deploy/docker-compose.fake-github.yml)
 # Options for the simulator, for example SIMULATOR_ARGS="--hours 6 --no-live".
 SIMULATOR_ARGS ?=
 
@@ -18,15 +21,17 @@ up: ## Build and start Pulse (dashboard at http://localhost:3000, API at :8080)
 	$(COMPOSE) up --build --detach --wait --wait-timeout 300
 
 down: ## Stop Pulse; the data stays in its Docker volumes
-	$(COMPOSE) down
+	$(COMPOSE) down --remove-orphans
 
-demo: ## Start Pulse and send it a simulated support assistant's traffic (needs PULSE_API_KEY)
+# demo starts Pulse only when it is not running, so a stack started with
+# FAKE_GITHUB=1 (or your own compose files) is left as it is.
+demo: ## Send a simulated support assistant's traffic to your Pulse (needs PULSE_API_KEY)
 	@if [ -z "$$PULSE_API_KEY" ]; then \
 	  echo "make demo sends traffic to one of your projects, so it needs that project's API key:"; \
-	  echo "  1. make up, then sign in at http://localhost:3000"; \
-	  echo "  2. open your project's Settings and create a key"; \
+	  echo "  1. make up FAKE_GITHUB=1 (or set up GitHub sign-in in .env), then sign in at http://localhost:3000"; \
+	  echo "  2. open the project's Settings and create a key"; \
 	  echo "  3. PULSE_API_KEY=pk_... make demo"; \
 	  exit 2; \
 	fi
-	$(COMPOSE) up --build --detach --wait --wait-timeout 300
-	$(COMPOSE) --profile demo run --rm simulator $(SIMULATOR_ARGS)
+	@$(COMPOSE) ps --services --status running | grep -qx api || $(COMPOSE) up --build --detach --wait --wait-timeout 300
+	$(COMPOSE) --profile demo run --rm --no-deps simulator $(SIMULATOR_ARGS)

@@ -157,6 +157,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: make up FAKE_GITHUB=1 adds the fake GitHub to the stack
+        run: |
+          make --dry-run up FAKE_GITHUB=1 | grep -F -- '-f compose.yaml -f deploy/docker-compose.fake-github.yml'
+          docker compose -f compose.yaml -f deploy/docker-compose.fake-github.yml config --services | grep -qx fake-github
+
       - name: Build images and start the stack
         run: docker compose up --build --detach --wait --wait-timeout 240
 
