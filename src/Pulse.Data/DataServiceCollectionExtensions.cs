@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using Pulse.Core.Diagnostics;
 using Pulse.Data.ApiKeys;
+using Pulse.Data.Audit;
 using Pulse.Data.Health;
 using Pulse.Data.Ingest;
 using Pulse.Data.Partitions;
@@ -98,6 +99,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddScoped<SessionStore>();
         services.TryAddScoped<UserProvisioner>();
         services.TryAddScoped<MembershipEditor>();
+        services.TryAddScoped<AuditLog>();
 
         services.AddHealthChecks()
             .AddCheck<PostgresHealthCheck>("postgres", HealthStatus.Unhealthy, [HealthTags.Ready], HealthCheckTimeout)

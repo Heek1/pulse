@@ -1,5 +1,4 @@
 extern alias api;
-
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -9,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pulse.Core.Ingest;
 using Pulse.Data;
 using Pulse.Data.ApiKeys;
+using Pulse.Data.Audit;
 using Pulse.Data.Entities;
 using Pulse.Data.Redis;
 using Pulse.IntegrationTests.Infrastructure;
@@ -250,7 +250,7 @@ public sealed class IngestEndpointTests(InfrastructureFixture infrastructure) : 
         db.AddRange(organization, project);
         await db.SaveChangesAsync(Ct);
 
-        var issued = await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project.Id, "test", Ct);
+        var issued = await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project.Id, "test", AuditActor.CommandLine, Ct);
         return (project.Id, issued.Key);
     }
 

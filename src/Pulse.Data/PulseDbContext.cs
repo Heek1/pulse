@@ -30,6 +30,11 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
 
     public DbSet<ModelPrice> ModelPrices => Set<ModelPrice>();
 
+    /// <summary>Hash-chained audit log, one chain per organisation (decision 0024).</summary>
+    public DbSet<AuditRecord> AuditEntries => Set<AuditRecord>();
+
+    public DbSet<AuditHead> AuditHeads => Set<AuditHead>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -83,6 +88,35 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.Property(k => k.Name).HasMaxLength(100);
             entity.Property(k => k.CreatedAt).HasDefaultValueSql("now()");
             entity.HasOne<Project>().WithMany().HasForeignKey(k => k.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AuditRecord>(entity =>
+        {
+            entity.ToTable("audit_entries", table =>
+            {
+                table.HasCheckConstraint("ck_audit_entries_seq", "seq >= 1");
+                table.HasCheckConstraint("ck_audit_entries_hashes", "hash ~ '^[0-9a-f]{64}$' AND previous_hash ~ '^[0-9a-f]{64}$'");
+            });
+            entity.HasKey(e => new { e.OrganizationId, e.Seq });
+            entity.Property(e => e.Seq).ValueGeneratedNever();
+            entity.Property(e => e.ActorLogin).HasMaxLength(39);
+            entity.Property(e => e.Action).HasMaxLength(64);
+            entity.Property(e => e.Subject).HasMaxLength(64);
+            entity.Property(e => e.Details).HasMaxLength(4096);
+            entity.Property(e => e.PreviousHash).HasMaxLength(64);
+            entity.Property(e => e.Hash).HasMaxLength(64);
+
+            // The log outlives what it describes: no foreign keys to users or projects, and an
+            // organisation with a log cannot be deleted by accident.
+            entity.HasOne<Organization>().WithMany().HasForeignKey(e => e.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AuditHead>(entity =>
+        {
+            entity.ToTable("audit_heads", table => table.HasCheckConstraint("ck_audit_heads", "seq >= 0 AND hash ~ '^[0-9a-f]{64}$'"));
+            entity.HasKey(h => h.OrganizationId);
+            entity.Property(h => h.Hash).HasMaxLength(64);
+            entity.HasOne<Organization>().WithMany().HasForeignKey(h => h.OrganizationId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Session>(entity =>

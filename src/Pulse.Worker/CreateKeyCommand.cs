@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Console;
 using Pulse.Data;
 using Pulse.Data.ApiKeys;
+using Pulse.Data.Audit;
 using Pulse.Data.Tenancy;
 using Pulse.Hosting;
 
@@ -47,7 +48,8 @@ internal static partial class CreateKeyCommand
         {
             await using var scope = host.Services.CreateAsyncScope();
             var projectId = await scope.ServiceProvider.GetRequiredService<ProjectProvisioner>().EnsureProjectAsync(project, CancellationToken.None);
-            var issued = await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(projectId, keyName, CancellationToken.None);
+            var issued = await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>()
+                .IssueAsync(projectId, keyName, AuditActor.CommandLine, CancellationToken.None);
             await Console.Error.WriteLineAsync($"Created key {issued.Prefix} for project '{project}'. It will not be shown again.");
             await Console.Out.WriteLineAsync(issued.Key);
             return 0;

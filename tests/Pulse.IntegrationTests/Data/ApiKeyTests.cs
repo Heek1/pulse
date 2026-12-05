@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Pulse.Core.ApiKeys;
 using Pulse.Data.ApiKeys;
+using Pulse.Data.Audit;
 using Pulse.IntegrationTests.Infrastructure;
 
 namespace Pulse.IntegrationTests.Data;
@@ -115,12 +116,12 @@ public sealed class ApiKeyTests(InfrastructureFixture infrastructure) : IAsyncLi
     private async Task<IssuedApiKey> IssueAsync(Guid project)
     {
         await using var scope = _host.Services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project, "production", Ct);
+        return await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project, "production", AuditActor.CommandLine, Ct);
     }
 
     private async Task<bool> RevokeAsync(Guid project, Guid key)
     {
         await using var scope = _host.Services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().RevokeAsync(project, key, Ct);
+        return await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().RevokeAsync(project, key, AuditActor.CommandLine, Ct);
     }
 }

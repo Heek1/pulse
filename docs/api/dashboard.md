@@ -75,6 +75,57 @@ lowercase letters, digits or dashes; `retentionDays` is 1, 7, 30 or 90. Limits:
 organisation, 20 active keys per project, request bodies up to 16 KiB (`413`
 above that). An organisation always keeps at least one owner.
 
+## Audit log
+
+Every change above is recorded in the organisation's audit log, in the same
+transaction as the change: organisation created or renamed, member added, role
+changed, member removed (or left), project created or updated, key created or
+revoked, from the dashboard or the `create-key` command. A change that does
+nothing (the same name again, a key already revoked) records nothing. Entries
+form a hash chain: each holds the SHA-256 of the one before, so editing,
+removing or reordering an entry shows up
+([decision 0024](../decisions/0024-tamper-evident-audit-log.md)).
+
+| Route | Who | What it returns |
+|---|---|---|
+| `GET /v1/organizations/{id}/audit?before=&limit=` | member | Entries newest first: `limit` 1–100 (default 50); `before` is the `nextBefore` of the previous page |
+| `GET /v1/organizations/{id}/audit/verify` | member | Recomputes the whole chain and reports whether it is intact |
+
+```json
+GET /v1/organizations/0193…/audit?limit=1
+200 {
+  "items": [{
+    "seq": 6, "at": "2026-12-06T10:15:30.123456+00:00",
+    "actor": { "id": "0193…", "login": "octocat" },
+    "action": "key.created", "projectId": "0193…", "subject": "0193…",
+    "details": { "name": "production", "prefix": "q7hm2xb4ka" },
+    "hash": "654a3a67…"
+  }],
+  "nextBefore": 6
+}
+```
+
+`actor` is `null` for the command line; its `login` is the one the user had
+when they acted. `subject` is the key or user the action was about. `details`
+are strings: names, slugs, roles, key prefixes and retention, never a key.
+
+```json
+GET /v1/organizations/0193…/audit/verify
+200 {"intact": false, "entries": 2, "head": {"seq": 6, "hash": "654a3a67…"},
+     "broken": {"seq": 3, "reason": "changed", "entry": {"seq": 3, …}}, "checkedAt": "…"}
+```
+
+`entries` counts the entries found intact before the first broken link, and
+`head` is the recorded end of the chain: keep a copy of its `hash` somewhere
+else to detect a rewrite of the whole chain. `reason` is one of:
+
+| `reason` | Meaning |
+|---|---|
+| `changed` | The entry's content no longer matches its hash |
+| `unlinked` | The entry does not point to the entry before it: that one was rewritten, or entries were reordered |
+| `missing` | An entry is gone: a gap in the sequence, or the newest entries (`entry` is `null`) |
+| `head` | The recorded head does not match the last entry |
+
 ## Traces and metrics
 
 Every member of the project's organisation reads; anyone else gets

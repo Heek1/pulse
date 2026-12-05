@@ -85,3 +85,48 @@ public sealed class ApiKey
 
     public DateTimeOffset? RevokedAt { get; set; }
 }
+
+/// <summary>
+/// One entry of an organisation's hash-chained audit log (docs/decisions/0024).
+/// Rows are append-only: a trigger refuses updates and deletes.
+/// </summary>
+public sealed class AuditRecord
+{
+    public Guid OrganizationId { get; set; }
+
+    /// <summary>Position in the organisation's chain, from 1, without gaps.</summary>
+    public long Seq { get; set; }
+
+    public DateTimeOffset OccurredAt { get; set; }
+
+    /// <summary>The user who acted, or <c>null</c> for the command line.</summary>
+    public Guid? ActorId { get; set; }
+
+    /// <summary>The actor's login when they acted.</summary>
+    public string? ActorLogin { get; set; }
+
+    public required string Action { get; set; }
+
+    public Guid? ProjectId { get; set; }
+
+    /// <summary>What the action was about within the project or organisation: a key or user id.</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>A JSON object of strings, exactly as hashed.</summary>
+    public required string Details { get; set; }
+
+    public required string PreviousHash { get; set; }
+
+    public required string Hash { get; set; }
+}
+
+/// <summary>The latest entry of an organisation's audit chain, locked by each append.</summary>
+public sealed class AuditHead
+{
+    public Guid OrganizationId { get; set; }
+
+    /// <summary>0 before the first entry.</summary>
+    public long Seq { get; set; }
+
+    public required string Hash { get; set; }
+}

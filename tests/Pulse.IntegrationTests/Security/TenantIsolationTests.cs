@@ -1,6 +1,5 @@
 extern alias api;
 extern alias worker;
-
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -11,6 +10,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using Pulse.Data;
 using Pulse.Data.ApiKeys;
+using Pulse.Data.Audit;
 using Pulse.Data.Ingest;
 using Pulse.Data.Redis;
 using Pulse.Data.Tenancy;
@@ -82,8 +82,8 @@ public sealed class TenantIsolationTests(InfrastructureFixture infrastructure) :
         await using (var scope = app.Services.CreateAsyncScope())
         {
             var issuer = scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>();
-            (await issuer.RevokeAsync(b.Project, a.KeyId, Ct)).ShouldBeFalse(); // another project cannot revoke it
-            (await issuer.RevokeAsync(a.Project, a.KeyId, Ct)).ShouldBeTrue();
+            (await issuer.RevokeAsync(b.Project, a.KeyId, AuditActor.CommandLine, Ct)).ShouldBeFalse(); // another project cannot revoke it
+            (await issuer.RevokeAsync(a.Project, a.KeyId, AuditActor.CommandLine, Ct)).ShouldBeTrue();
         }
 
         (await PostAsync(app, a.Key, Batch(spans: 1))).ShouldBe(HttpStatusCode.Unauthorized);
@@ -122,9 +122,9 @@ public sealed class TenantIsolationTests(InfrastructureFixture infrastructure) :
     {
         await using var scope = app.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<DatabaseMigrator>().MigrateAsync(Ct);
-        var project = await new ProjectProvisioner(scope.ServiceProvider.GetRequiredService<PulseDbContext>(), TimeProvider.System)
-            .EnsureProjectAsync(slug, Ct);
-        var issued = await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project, "test", Ct);
+        var db = scope.ServiceProvider.GetRequiredService<PulseDbContext>();
+        var project = await new ProjectProvisioner(db, TimeProvider.System, new AuditLog(db, TimeProvider.System)).EnsureProjectAsync(slug, Ct);
+        var issued = await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project, "test", AuditActor.CommandLine, Ct);
         return new Tenant(project, issued.Id, issued.Key);
     }
 

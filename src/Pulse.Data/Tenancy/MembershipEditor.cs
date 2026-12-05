@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Pulse.Core.Audit;
 using Pulse.Core.Tenancy;
+using Pulse.Data.Audit;
 using Pulse.Data.Entities;
 
 namespace Pulse.Data.Tenancy;
@@ -17,14 +19,16 @@ public enum MembershipChange
 /// <summary>
 /// Adds, re-roles and removes organisation members. Every change locks the
 /// organisation row first, so two owners demoting each other at the same moment
-/// cannot leave an organisation without an owner.
+/// cannot leave an organisation without an owner, and is recorded in the
+/// organisation's audit log in the same transaction.
 /// </summary>
-public sealed class MembershipEditor(PulseDbContext db, TimeProvider time)
+public sealed class MembershipEditor(PulseDbContext db, TimeProvider time, AuditLog audit)
 {
     /// <summary>Members per organisation.</summary>
     public const int MaxMembers = 100;
 
-    public Task<MembershipChange> AddAsync(Guid organizationId, Guid userId, MembershipRole role, CancellationToken cancellationToken) =>
+    public Task<MembershipChange> AddAsync(
+        Guid organizationId, Guid userId, MembershipRole role, AuditActor actor, CancellationToken cancellationToken) =>
         InLockAsync(organizationId, async () =>
         {
             var members = await db.Memberships.Where(m => m.OrganizationId == organizationId).Select(m => m.UserId).ToListAsync(cancellationToken);
@@ -46,10 +50,12 @@ public sealed class MembershipEditor(PulseDbContext db, TimeProvider time)
                 CreatedAt = time.GetUtcNow(),
             });
             await db.SaveChangesAsync(cancellationToken);
+            await RecordAsync(organizationId, userId, AuditActions.MemberAdded, actor, role, cancellationToken);
             return MembershipChange.Done;
         }, cancellationToken);
 
-    public Task<MembershipChange> ChangeRoleAsync(Guid organizationId, Guid userId, MembershipRole role, CancellationToken cancellationToken) =>
+    public Task<MembershipChange> ChangeRoleAsync(
+        Guid organizationId, Guid userId, MembershipRole role, AuditActor actor, CancellationToken cancellationToken) =>
         InLockAsync(organizationId, async () =>
         {
             var membership = await FindAsync(organizationId, userId, cancellationToken);
@@ -70,10 +76,11 @@ public sealed class MembershipEditor(PulseDbContext db, TimeProvider time)
 
             membership.Role = role;
             await db.SaveChangesAsync(cancellationToken);
+            await RecordAsync(organizationId, userId, AuditActions.MemberRoleChanged, actor, role, cancellationToken);
             return MembershipChange.Done;
         }, cancellationToken);
 
-    public Task<MembershipChange> RemoveAsync(Guid organizationId, Guid userId, CancellationToken cancellationToken) =>
+    public Task<MembershipChange> RemoveAsync(Guid organizationId, Guid userId, AuditActor actor, CancellationToken cancellationToken) =>
         InLockAsync(organizationId, async () =>
         {
             var membership = await FindAsync(organizationId, userId, cancellationToken);
@@ -89,8 +96,23 @@ public sealed class MembershipEditor(PulseDbContext db, TimeProvider time)
 
             db.Memberships.Remove(membership);
             await db.SaveChangesAsync(cancellationToken);
+            await RecordAsync(organizationId, userId, AuditActions.MemberRemoved, actor, role: null, cancellationToken);
             return MembershipChange.Done;
         }, cancellationToken);
+
+    /// <summary>The member is recorded by id and by the login they had at the time.</summary>
+    private async Task RecordAsync(
+        Guid organizationId, Guid userId, string action, AuditActor actor, MembershipRole? role, CancellationToken cancellationToken)
+    {
+        var login = await db.Users.Where(u => u.Id == userId).Select(u => u.Login).SingleAsync(cancellationToken);
+        var details = new Dictionary<string, string> { ["login"] = login };
+        if (role is { } value)
+        {
+            details["role"] = value == MembershipRole.Owner ? "owner" : "member";
+        }
+
+        await audit.AppendAsync(organizationId, actor, new AuditEvent(action, Subject: userId.ToString(), Details: details), cancellationToken);
+    }
 
     private Task<Membership?> FindAsync(Guid organizationId, Guid userId, CancellationToken cancellationToken) =>
         db.Memberships.SingleOrDefaultAsync(m => m.OrganizationId == organizationId && m.UserId == userId, cancellationToken);

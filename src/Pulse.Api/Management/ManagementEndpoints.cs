@@ -26,6 +26,7 @@ internal static class ManagementEndpoints
             .RequireAuthorization(AuthServiceCollectionExtensions.DashboardPolicy)
             .WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes));
         OrganizationEndpoints.Map(v1);
+        AuditEndpoints.Map(v1);
         ProjectEndpoints.Map(v1);
         QueryEndpoints.Map(v1);
     }

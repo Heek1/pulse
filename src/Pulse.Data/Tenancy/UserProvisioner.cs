@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Pulse.Core.Retention;
 using Pulse.Core.Tenancy;
+using Pulse.Data.Audit;
 using Pulse.Data.Entities;
 
 namespace Pulse.Data.Tenancy;
@@ -12,9 +13,10 @@ public sealed record GitHubProfile(long Id, string Login, string? Name, string? 
 /// <summary>
 /// Maps a GitHub sign-in to a Pulse user (decision 0015). The GitHub id is the
 /// identity; login, name, e-mail and avatar are refreshed at every sign-in. A
-/// new user gets a personal organisation, as its owner, with one project.
+/// new user gets a personal organisation, as its owner, with one project; both
+/// are the first entries of the organisation's audit log.
 /// </summary>
-public sealed class UserProvisioner(PulseDbContext db, TimeProvider time)
+public sealed class UserProvisioner(PulseDbContext db, TimeProvider time, AuditLog audit)
 {
     public const string FirstProjectName = "Default";
 
@@ -38,11 +40,9 @@ public sealed class UserProvisioner(PulseDbContext db, TimeProvider time)
                 return user.Id;
             }
 
-            user = Provision(profile);
             try
             {
-                await db.SaveChangesAsync(cancellationToken);
-                return user.Id;
+                return await audit.InTransactionAsync(() => ProvisionAsync(profile, cancellationToken), cancellationToken);
             }
             catch (DbUpdateException exception) when (
                 attempt == 1 && exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
@@ -53,7 +53,7 @@ public sealed class UserProvisioner(PulseDbContext db, TimeProvider time)
         }
     }
 
-    private User Provision(GitHubProfile profile)
+    private async Task<Guid> ProvisionAsync(GitHubProfile profile, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         var user = new User
@@ -77,7 +77,7 @@ public sealed class UserProvisioner(PulseDbContext db, TimeProvider time)
             Role = MembershipRole.Owner,
             CreatedAt = now,
         });
-        db.Projects.Add(new Project
+        var project = new Project
         {
             Id = Guid.CreateVersion7(),
             OrganizationId = organization.Id,
@@ -85,7 +85,13 @@ public sealed class UserProvisioner(PulseDbContext db, TimeProvider time)
             Slug = FirstProjectSlug,
             RetentionDays = RetentionPolicy.DefaultDays,
             CreatedAt = now,
-        });
-        return user;
+        };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var actor = AuditActor.User(user.Id);
+        await audit.AppendAsync(organization.Id, actor, AuditEvents.OrganizationCreated(organization), cancellationToken);
+        await audit.AppendAsync(organization.Id, actor, AuditEvents.ProjectCreated(project), cancellationToken);
+        return user.Id;
     }
 }

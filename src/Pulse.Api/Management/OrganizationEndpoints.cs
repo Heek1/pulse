@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Pulse.Api.Auth;
 using Pulse.Core.Tenancy;
 using Pulse.Data;
+using Pulse.Data.Audit;
 using Pulse.Data.Entities;
 using Pulse.Data.Tenancy;
 
@@ -25,7 +26,7 @@ internal static partial class OrganizationEndpoints
     }
 
     private static async Task<IResult> CreateAsync(
-        NameRequest? body, ClaimsPrincipal principal, PulseDbContext db, TimeProvider time, CancellationToken cancellationToken)
+        NameRequest? body, ClaimsPrincipal principal, PulseDbContext db, AuditLog audit, TimeProvider time, CancellationToken cancellationToken)
     {
         if (!Input.TryName(body?.Name, out var name))
         {
@@ -42,7 +43,11 @@ internal static partial class OrganizationEndpoints
         var organization = new Organization { Id = Guid.CreateVersion7(), Name = name, CreatedAt = now };
         db.Organizations.Add(organization);
         db.Memberships.Add(new Membership { OrganizationId = organization.Id, UserId = userId, Role = MembershipRole.Owner, CreatedAt = now });
-        await db.SaveChangesAsync(cancellationToken);
+        await audit.InTransactionAsync(async () =>
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return await audit.AppendAsync(organization.Id, AuditActor.User(userId), AuditEvents.OrganizationCreated(organization), cancellationToken);
+        }, cancellationToken);
 
         return TypedResults.Created(
             (string?)null,
@@ -50,7 +55,7 @@ internal static partial class OrganizationEndpoints
     }
 
     private static async Task<IResult> RenameAsync(
-        Guid organizationId, NameRequest? body, ClaimsPrincipal principal, PulseDbContext db, CancellationToken cancellationToken)
+        Guid organizationId, NameRequest? body, ClaimsPrincipal principal, PulseDbContext db, AuditLog audit, CancellationToken cancellationToken)
     {
         var role = await TenantAccess.RoleAsync(db, principal, organizationId, cancellationToken);
         if (TenantAccess.Deny(role, ownerOnly: true) is { } denied)
@@ -64,8 +69,18 @@ internal static partial class OrganizationEndpoints
         }
 
         var organization = await db.Organizations.SingleAsync(o => o.Id == organizationId, cancellationToken);
-        organization.Name = name;
-        await db.SaveChangesAsync(cancellationToken);
+        var previousName = organization.Name;
+        if (!string.Equals(previousName, name, StringComparison.Ordinal))
+        {
+            organization.Name = name;
+            await audit.InTransactionAsync(async () =>
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                var actor = AuditActor.User(DashboardClaims.SignedInUserId(principal));
+                return await audit.AppendAsync(organizationId, actor, AuditEvents.OrganizationRenamed(previousName, name), cancellationToken);
+            }, cancellationToken);
+        }
+
         return TypedResults.Ok(new OrganizationView(organization.Id, organization.Name, Input.RoleName(role!.Value), organization.CreatedAt));
     }
 
@@ -124,13 +139,13 @@ internal static partial class OrganizationEndpoints
         }
 
         var userId = candidates[0];
-        var change = await editor.AddAsync(organizationId, userId, newRole, cancellationToken);
+        var actorId = DashboardClaims.SignedInUserId(principal);
+        var change = await editor.AddAsync(organizationId, userId, newRole, AuditActor.User(actorId), cancellationToken);
         if (change != MembershipChange.Done)
         {
             return Problem(change);
         }
 
-        var actorId = DashboardClaims.SignedInUserId(principal);
         LogMemberAdded(logger, actorId, userId, organizationId, newRole);
         var member = await MembersQuery(db, organizationId, userId).SingleAsync(cancellationToken);
         return TypedResults.Created((string?)null, ToView(member));
@@ -157,13 +172,13 @@ internal static partial class OrganizationEndpoints
             return InvalidRole();
         }
 
-        var change = await editor.ChangeRoleAsync(organizationId, userId, newRole, cancellationToken);
+        var actorId = DashboardClaims.SignedInUserId(principal);
+        var change = await editor.ChangeRoleAsync(organizationId, userId, newRole, AuditActor.User(actorId), cancellationToken);
         if (change != MembershipChange.Done)
         {
             return Problem(change);
         }
 
-        var actorId = DashboardClaims.SignedInUserId(principal);
         LogRoleChanged(logger, actorId, userId, organizationId, newRole);
         var member = await MembersQuery(db, organizationId, userId).SingleAsync(cancellationToken);
         return TypedResults.Ok(ToView(member));
@@ -186,7 +201,7 @@ internal static partial class OrganizationEndpoints
             return denied;
         }
 
-        var change = await editor.RemoveAsync(organizationId, userId, cancellationToken);
+        var change = await editor.RemoveAsync(organizationId, userId, AuditActor.User(self), cancellationToken);
         if (change != MembershipChange.Done)
         {
             return Problem(change);
