@@ -1,0 +1,98 @@
+import { randomBytes } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { signIn } from "./sign-in";
+
+/**
+ * The first five minutes of Pulse: sign in with GitHub, create an API key,
+ * send a trace with it and find that trace in the dashboard, then open it.
+ */
+
+const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+
+/** One trace: a chain step with a model call inside, as the SDK would send it. */
+function traceBody(name: string) {
+  const traceId = hex(16);
+  const root = hex(8);
+  const end = new Date();
+  const start = new Date(end.getTime() - 1_200);
+  return {
+    traceId,
+    body: {
+      spans: [
+        {
+          traceId,
+          spanId: root,
+          kind: "chain",
+          name,
+          startedAt: start.toISOString(),
+          endedAt: end.toISOString(),
+          status: "ok",
+          trace: { name, tags: ["e2e"] },
+        },
+        {
+          traceId,
+          spanId: hex(8),
+          parentSpanId: root,
+          kind: "llm",
+          name: "chat",
+          startedAt: new Date(start.getTime() + 50).toISOString(),
+          endedAt: new Date(end.getTime() - 50).toISOString(),
+          status: "ok",
+          provider: "openai",
+          model: "gpt-4.1",
+          inputTokens: 1_000,
+          outputTokens: 500,
+        },
+      ],
+    },
+  };
+}
+
+test("sign in, create a key, send a trace and see it", async ({ page, request }) => {
+  await signIn(page, "hubot");
+  const project = page.getByRole("navigation", { name: "Project" });
+  const dialog = page.getByRole("dialog", { name: "New API key" });
+
+  await test.step("create an API key", async () => {
+    await project.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Create key" }).click();
+    await dialog.getByLabel("Name").fill(`e2e ${hex(3)}`);
+    await dialog.getByRole("button", { name: "Create key" }).click();
+    await expect(dialog.getByText("this is the only time it is shown")).toBeVisible();
+  });
+
+  // The key stays in this test: it is never printed, and the stack is thrown away.
+  const key = (await dialog.getByLabel(/^API key /).textContent())?.trim() ?? "";
+  expect(key.length).toBeGreaterThan(20);
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  const name = `checkout_${hex(4)}`;
+  const { traceId, body } = traceBody(name);
+
+  await test.step("send a trace with the key", async () => {
+    // The dashboard forwards /v1 to the API, so it works as the SDK's endpoint too.
+    const response = await request.post("/v1/spans", {
+      headers: { Authorization: `Bearer ${key}` },
+      data: body,
+    });
+    expect(response.status()).toBe(202);
+  });
+
+  await test.step("the trace shows up in the list", async () => {
+    await project.getByRole("link", { name: "Traces" }).click();
+    await expect(page.getByRole("region", { name: "Heartbeat" })).toBeVisible();
+    // Live mode reads the list every five seconds; the worker stores a trace within about a second.
+    await expect(page.getByRole("link", { name, exact: true })).toBeVisible({ timeout: 45_000 });
+  });
+
+  await test.step("the trace opens as a waterfall", async () => {
+    await page.getByRole("link", { name, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/traces/${traceId}`));
+    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+    const spans = page.getByRole("list", { name: "Spans, in order" });
+    await expect(spans.getByRole("listitem")).toHaveCount(2);
+    await expect(spans.getByRole("listitem").filter({ hasText: name })).toBeVisible();
+    await expect(spans.getByRole("listitem").filter({ hasText: "chat" })).toBeVisible();
+    await expect(page.getByText("gpt-4.1").first()).toBeVisible();
+  });
+});

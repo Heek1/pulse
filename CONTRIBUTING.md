@@ -42,6 +42,24 @@ Run the .NET tests (Docker must be running for the integration tests):
 dotnet test
 ```
 
+The dashboard has unit tests and end-to-end tests. The end-to-end tests sign in
+through a fake GitHub, create a key, send a trace and open it, and move around
+the dashboard with the keyboard, so they need the stack with the fake GitHub
+running:
+
+```bash
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build
+cd web
+npm ci
+npm test                          # unit tests (Vitest)
+npx playwright install chromium   # once
+npm run e2e                       # end-to-end tests (Playwright)
+```
+
+To use a browser you already have instead of Playwright's Chromium, set
+`PULSE_E2E_CHANNEL=chrome` (or `msedge`); `PULSE_E2E_BASE_URL` points the tests
+at a dashboard other than `http://localhost:3000`.
+
 ## Workflow
 
 1. Branch from `main`: `feat/…`, `fix/…`, `docs/…`, `chore/…`, `ci/…`.
