@@ -38,7 +38,8 @@ files that need no API. In the browser, `lib/demo/simulator.ts` generates the
 traffic of a support assistant, and `lib/demo/demoApi.ts` answers the
 dashboard's API from it. Nothing can be changed there. Files that belong to
 only one build are named `*.app.tsx` (the real dashboard) or `*.demo.tsx` (the
-demo). See [decision 0021](../docs/decisions/0021-static-demo.md).
+demo). See [decision 0021](../docs/decisions/0021-static-demo.md). Every
+change to `web/` on `main` publishes it ([`pages.yml`](../.github/workflows/pages.yml)).
 
 The demo's front page (`app/page.demo.tsx`) says what Pulse is, next to live
 pieces of the demo: the Heartbeat, a recent trace's waterfall and the Models
