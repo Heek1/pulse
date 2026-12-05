@@ -53,8 +53,8 @@ const SECURITY = [
 
 const NEXT = [
   {
-    title: "Model swap simulator",
-    text: "What would the last 30 days have cost on another model? Pulse re-prices the recorded calls and, with your own key, replays them to compare the answers.",
+    title: "Privacy Shield view",
+    text: "What the SDK masked in each project, by type and over time, without ever showing a masked value.",
   },
   {
     title: "Budget guard",
@@ -143,6 +143,10 @@ export default function LandingPage() {
                 Costs are worked out from token counts at each provider&apos;s list price.
               </p>
               <p>This is the demo&apos;s last 24 hours, across six models from three providers.</p>
+              <p>
+                To see what the same calls would cost on another model, open the{" "}
+                <Link href="/projects/demo/models/swap">model swap simulator</Link>.
+              </p>
             </div>
           </div>
           <LiveModels />

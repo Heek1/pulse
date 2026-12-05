@@ -190,3 +190,77 @@ export interface MetricsQuery {
   to?: string;
   interval?: MetricsInterval;
 }
+
+/** A model's price, in USD per million tokens. */
+export interface ModelPrice {
+  provider: string;
+  model: string;
+  inputPerMTok: number;
+  outputPerMTok: number;
+}
+
+export interface PriceList {
+  at: string;
+  models: ModelPrice[];
+}
+
+/** Calls compared by the simulation: only those with a recorded cost. */
+export interface SwapTotals {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  recordedCostUsd: number;
+  simulatedCostUsd: number;
+}
+
+export interface SwapDay extends SwapTotals {
+  /** A UTC day, yyyy-mm-dd. */
+  day: string;
+}
+
+export interface SwapFeature extends SwapTotals {
+  /** The trace name; null for unnamed traces. */
+  name: string | null;
+}
+
+export interface SwapUser extends SwapTotals {
+  userRef: string;
+}
+
+export interface SwapModel extends SwapTotals {
+  provider: string;
+  model: string;
+  /** Calls to this model without a known price, left out of both costs. */
+  unpricedCalls: number;
+}
+
+export interface LatencyEstimate {
+  calls: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
+/** The window's model calls next to the same calls on the target model (docs/decisions/0022). */
+export interface ModelSwap {
+  from: string;
+  to: string;
+  target: ModelPrice;
+  source: { provider: string; model: string } | null;
+  totals: SwapTotals;
+  unpricedCalls: number;
+  latency: { recorded: LatencyEstimate; target: LatencyEstimate };
+  days: SwapDay[];
+  features: SwapFeature[];
+  users: SwapUser[];
+  models: SwapModel[];
+}
+
+export interface ModelSwapQuery {
+  targetProvider: string;
+  targetModel: string;
+  /** Swap only this model's calls; both or neither. */
+  sourceProvider?: string;
+  sourceModel?: string;
+  from?: string;
+  to?: string;
+}

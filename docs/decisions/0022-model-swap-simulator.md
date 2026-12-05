@@ -50,6 +50,13 @@ comes from.
   never called the target, there is no estimate and the dashboard says so.
   Copying another project's or another vendor's numbers would be a guess
   presented as data.
+- **In the dashboard,** the Model swap page (under Models) asks the question
+  as a sentence: swap every model call, or one model's, for a priced model,
+  over 24 hours, 7 days or 30 days. The answer comes first, as the recorded
+  and simulated cost on one dot-matrix scale with the difference in words,
+  then per day, feature, user and model. The static demo runs the same rules
+  in the browser (`web/lib/demo/modelSwap.ts`), with whole days summarised
+  once.
 - **Bounded cost.** The raw-span pass is limited to 31 days (default 30), is
   pruned to the storage days of the window, and has a 30-second statement
   timeout. Access follows the query API (decision 0017): members read, anyone

@@ -32,7 +32,7 @@ There is nothing to sign up for.
 |---|---|---|
 | **Heartbeat** | An ECG of dots driven by real traffic. Each beat is five seconds of requests: taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its request. | In v0.1.0 |
 | **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. A dashboard view of what was masked and a tamper-evident audit log come next. | In the SDK |
-| **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls and, with your own provider key, replays them to compare the answers. | Next |
+| **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). Replaying calls with your own provider key comes later. | In the dashboard |
 | **Budget Guard** | A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out, recorded on every trace. | Next |
 | **Ask Pulse** | Search traces in plain words. The question becomes a validated filter, never SQL, and trace content is never sent to a model. | Next |
 
@@ -153,9 +153,9 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **v0.1.0** (this release): the data path, the Python SDK with Privacy Shield,
   the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
   the live demo.
-- **Next:** live updates pushed over SignalR, the Model Swap Simulator, Budget
-  Guard, Ask Pulse, a Privacy Shield view, a tamper-evident audit log, and
-  alerts with signed webhooks.
+- **Next:** live updates pushed over SignalR, Budget Guard, Ask Pulse, a
+  Privacy Shield view, a tamper-evident audit log, and alerts with signed
+  webhooks.
 - **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
   conventions, retention and export, and a published load test.
 

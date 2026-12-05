@@ -52,7 +52,11 @@ export default function ModelsPage() {
   const projectId = context.project.id;
   return (
     <>
-      <PageHeader title="Models" description={`Spend, speed and errors of the models ${context.project.name} called.`} />
+      <PageHeader
+        title="Models"
+        description={`Spend, speed and errors of the models ${context.project.name} called.`}
+        actions={<ButtonLink href={`/projects/${encodeURIComponent(projectId)}/models/swap`}>Simulate a model swap</ButtonLink>}
+      />
       <Suspense fallback={<ModelsBody projectId={projectId} query="" />}>
         <ModelsBodyFromAddress projectId={projectId} />
       </Suspense>

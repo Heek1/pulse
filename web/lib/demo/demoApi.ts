@@ -10,6 +10,7 @@ import type { PulseApi } from "../api/source";
 import type {
   ApiKey,
   CallStats,
+  LatencyEstimate,
   Me,
   Member,
   MetricsInterval,
@@ -17,6 +18,9 @@ import type {
   MetricsQuery,
   ModelMetrics,
   ModelSeries,
+  ModelSwap,
+  ModelSwapQuery,
+  PriceList,
   Project,
   Span,
   SpanContent,
@@ -35,8 +39,11 @@ import {
   stepContent,
   traceIdOf,
   tracesInMinute,
+  type Step,
   type TracePlan,
 } from "./simulator";
+import { simulateSwap, type SwapUsage } from "./modelSwap";
+import { DEMO_PRICES, findPrice } from "./prices";
 
 export const DEMO_PROJECT_ID = "demo";
 export const DEMO_ORGANIZATION_ID = "demo";
@@ -105,10 +112,10 @@ function parseTime(value: string, field: string): number {
   return ms;
 }
 
-/** The query's window: the 24 hours before `to`, which defaults to now. */
-function windowOf(query: { from?: string; to?: string }, now: number): { from: number; to: number } {
+/** The query's window: by default the 24 hours (or `length`) before `to`, which defaults to now. */
+function windowOf(query: { from?: string; to?: string }, now: number, length = DAY_MS): { from: number; to: number } {
   const to = query.to ? parseTime(query.to, "to") : now;
-  const from = query.from ? parseTime(query.from, "from") : to - DAY_MS;
+  const from = query.from ? parseTime(query.from, "from") : to - length;
   if (from >= to) {
     invalid("from", "The window must start before it ends.");
   }
@@ -344,6 +351,17 @@ function mergeBucket(target: Bucket, source: Bucket): void {
   }
 }
 
+/** Counts one model call. */
+function addCall(acc: Acc, step: Step, cost: number): void {
+  acc.calls += 1;
+  acc.errors += step.status === "error" ? 1 : 0;
+  acc.inputTokens += step.inputTokens ?? 0;
+  acc.outputTokens += step.outputTokens ?? 0;
+  acc.costUsd += cost;
+  acc.totalMs += step.durationMs;
+  acc.bins[Math.min(BINS - 1, Math.max(0, Math.floor(Math.log(Math.max(1, step.durationMs)) / LOG_RATIO)))]! += 1;
+}
+
 function percentile(acc: Acc, q: number): number | null {
   if (acc.calls === 0) {
     return null;
@@ -413,19 +431,9 @@ async function collect(
           into.set(at, bucket);
         }
 
-        const inputTokens = step.inputTokens ?? 0;
-        const outputTokens = step.outputTokens ?? 0;
-        const cost = costUsd(step.model, inputTokens, outputTokens);
-        const bin = Math.min(BINS - 1, Math.max(0, Math.floor(Math.log(Math.max(1, step.durationMs)) / LOG_RATIO)));
-        for (const acc of [accOf(bucket, "", ""), accOf(bucket, step.model, step.provider)]) {
-          acc.calls += 1;
-          acc.errors += step.status === "error" ? 1 : 0;
-          acc.inputTokens += inputTokens;
-          acc.outputTokens += outputTokens;
-          acc.costUsd += cost;
-          acc.totalMs += step.durationMs;
-          acc.bins[bin]! += 1;
-        }
+        const cost = costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+        addCall(accOf(bucket, "", ""), step, cost);
+        addCall(accOf(bucket, step.model, step.provider), step, cost);
       }
     }
   }
@@ -435,6 +443,95 @@ async function collect(
 export function defaultInterval(windowMs: number): MetricsInterval {
   const order: MetricsInterval[] = ["1m", "5m", "15m", "1h", "6h", "1d"];
   return order.find((interval) => Math.ceil(windowMs / INTERVAL_MS[interval]) <= 200) ?? "1d";
+}
+
+// --- Model swap -------------------------------------------------------------------------
+
+/** A simulation covers at most this much, like the API's. */
+const MAX_SWAP_MS = 31 * DAY_MS;
+const SWAP_LENGTH_MS = 30 * DAY_MS;
+
+/**
+ * Model calls for the Model Swap Simulator: tokens and cost per day, feature
+ * and user of each model (keyed `kind, group, provider, model`), and each
+ * model's latency.
+ */
+interface SwapCalls {
+  usage: Map<string, SwapUsage & { kind: "day" | "feature" | "user" }>;
+  latency: Bucket;
+}
+
+const emptySwapCalls = (): SwapCalls => ({ usage: new Map(), latency: new Map() });
+
+function addUsage(calls: SwapCalls, kind: "day" | "feature" | "user", key: string, step: Step, cost: number): void {
+  const id = `${kind}\u0000${key}\u0000${step.provider}\u0000${step.model}`;
+  let usage = calls.usage.get(id);
+  if (usage === undefined) {
+    usage = { kind, key, provider: step.provider!, model: step.model!, calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    calls.usage.set(id, usage);
+  }
+
+  usage.calls += 1;
+  usage.inputTokens += step.inputTokens ?? 0;
+  usage.outputTokens += step.outputTokens ?? 0;
+  usage.costUsd += cost;
+}
+
+function mergeSwapCalls(target: SwapCalls, source: SwapCalls): void {
+  for (const [id, usage] of source.usage) {
+    const into = target.usage.get(id);
+    if (into === undefined) {
+      target.usage.set(id, { ...usage });
+    } else {
+      into.calls += usage.calls;
+      into.inputTokens += usage.inputTokens;
+      into.outputTokens += usage.outputTokens;
+      into.costUsd += usage.costUsd;
+    }
+  }
+
+  mergeBucket(target.latency, source.latency);
+}
+
+/** Adds the model calls that started in [from, to), once their trace has ended. */
+async function collectSwap(from: number, to: number, now: number, into: SwapCalls, tick: () => Promise<void>): Promise<void> {
+  // A call can start a little after its trace, so traces from just before the window count too.
+  for (let minute = Math.floor(from / MINUTE_MS) - 3; minute < Math.ceil(to / MINUTE_MS); minute++) {
+    await tick();
+    for (const plan of tracesInMinute(minute)) {
+      if (!visible(plan, now)) {
+        continue;
+      }
+
+      for (const step of plan.steps) {
+        if (step.kind !== "llm" || step.model === null || step.provider === null) {
+          continue;
+        }
+
+        const startMs = plan.startMs + step.offsetMs;
+        if (startMs < from || startMs >= to) {
+          continue;
+        }
+
+        const cost = costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+        addCall(accOf(into.latency, step.model, step.provider), step, cost);
+        if (step.inputTokens !== null || step.outputTokens !== null) {
+          addUsage(into, "day", iso(Math.floor(startMs / DAY_MS) * DAY_MS).slice(0, 10), step, cost);
+          addUsage(into, "feature", plan.name, step, cost);
+          addUsage(into, "user", plan.userRef, step, cost);
+        }
+      }
+    }
+  }
+}
+
+function latencyOf(accs: readonly Acc[]): LatencyEstimate {
+  const merged = emptyAcc("");
+  for (const acc of accs) {
+    mergeInto(merged, acc);
+  }
+
+  return { calls: merged.calls, p50Ms: percentile(merged, 0.5), p95Ms: percentile(merged, 0.95) };
 }
 
 // --- The API ----------------------------------------------------------------------------
@@ -448,6 +545,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const clock = options.now ?? Date.now;
   // Hours whose calls can no longer change, summarised once.
   const hours = new Map<number, Bucket>();
+  // The same for whole days, for the Model Swap Simulator.
+  const swapDays = new Map<number, SwapCalls>();
 
   async function hourSummary(start: number, now: number, tick: () => Promise<void>): Promise<Bucket> {
     const cached = hours.get(start);
@@ -460,6 +559,18 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     const bucket = into.get(start) ?? new Map<string, Acc>();
     hours.set(start, bucket);
     return bucket;
+  }
+
+  async function swapDay(start: number, now: number, tick: () => Promise<void>): Promise<SwapCalls> {
+    const cached = swapDays.get(start);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const calls = emptySwapCalls();
+    await collectSwap(start, start + DAY_MS, now, calls, tick);
+    swapDays.set(start, calls);
+    return calls;
   }
 
   const begin = (signal?: AbortSignal) => {
@@ -673,6 +784,82 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         }));
 
       return { from: iso(window.from), to: iso(window.to), interval, totals: statsOf(totals), series, models };
+    },
+
+    async modelSwap(projectId, query: ModelSwapQuery, signal): Promise<ModelSwap> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now, SWAP_LENGTH_MS);
+      if (window.to - window.from > MAX_SWAP_MS) {
+        invalid("from", "A simulation covers at most 31 days.");
+      }
+
+      const targetProvider = nonEmpty(query.targetProvider?.trim());
+      const targetModel = nonEmpty(query.targetModel?.trim());
+      if (targetProvider === undefined || targetModel === undefined) {
+        invalid(targetProvider === undefined ? "targetProvider" : "targetModel", "Name the model to simulate: targetProvider and targetModel.");
+      }
+
+      const sourceProvider = nonEmpty(query.sourceProvider?.trim())?.toLowerCase();
+      const sourceModel = nonEmpty(query.sourceModel?.trim());
+      if ((sourceProvider === undefined) !== (sourceModel === undefined)) {
+        invalid(
+          sourceProvider === undefined ? "sourceProvider" : "sourceModel",
+          "Give sourceProvider and sourceModel together, or neither for every model call.",
+        );
+      }
+
+      const target =
+        findPrice(targetProvider, targetModel) ??
+        invalid("targetModel", "Pulse has no price for this model; GET /v1/prices lists the models it can price.");
+      const source = sourceProvider === undefined || sourceModel === undefined ? null : { provider: sourceProvider, model: sourceModel };
+
+      // Whole days that can no longer change come from their summaries; the edges are counted afresh.
+      const tick = slicer(signal);
+      const oldest = now - RETENTION_MS;
+      const from = Math.max(window.from, oldest);
+      const to = Math.min(window.to, now);
+      const calls = emptySwapCalls();
+      for (let cursor = from; cursor < to; ) {
+        const dayStart = Math.floor(cursor / DAY_MS) * DAY_MS;
+        const dayEnd = Math.min(dayStart + DAY_MS, to);
+        const whole = cursor === dayStart && dayEnd === dayStart + DAY_MS;
+        if (whole && dayEnd + 10 * MINUTE_MS <= now && dayStart - 5 * MINUTE_MS >= oldest) {
+          mergeSwapCalls(calls, await swapDay(dayStart, now, tick));
+        } else {
+          await collectSwap(cursor, dayEnd, now, calls, tick);
+        }
+
+        cursor = dayEnd;
+      }
+
+      const swapped = (provider: string, model: string) =>
+        source === null || (provider === source.provider && model === source.model);
+      const usage = [...calls.usage.values()].filter((u) => swapped(u.provider, u.model));
+      const of = (kind: "day" | "feature" | "user") => usage.filter((u) => u.kind === kind);
+      const latency = [...calls.latency.entries()];
+      return simulateSwap({
+        from: iso(window.from),
+        to: iso(window.to),
+        target,
+        source,
+        days: of("day"),
+        features: of("feature"),
+        users: of("user"),
+        latency: {
+          recorded: latencyOf(latency.filter(([model, acc]) => swapped(acc.provider, model)).map(([, acc]) => acc)),
+          target: latencyOf(
+            latency
+              .filter(([model, acc]) => findPrice(acc.provider, model) === target)
+              .map(([, acc]) => acc),
+          ),
+        },
+      });
+    },
+
+    async prices(signal): Promise<PriceList> {
+      const now = begin(signal);
+      return { at: iso(now), models: [...DEMO_PRICES] };
     },
   };
 }

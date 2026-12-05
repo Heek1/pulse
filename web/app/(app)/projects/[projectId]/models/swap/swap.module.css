@@ -1,0 +1,62 @@
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+/* The controls read as the question: "Swap every model call for gpt-4.1-mini". */
+.sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.word {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.select {
+  max-width: 260px;
+}
+
+.end {
+  margin-left: auto;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.unnamed {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+@media (max-width: 480px) {
+  .sentence {
+    width: 100%;
+  }
+
+  .select {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .end {
+    margin-left: 0;
+  }
+}
