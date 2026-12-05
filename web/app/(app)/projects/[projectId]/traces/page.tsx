@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Heartbeat } from "@/components/heartbeat/Heartbeat";
 import { FirstTrace } from "@/components/onboarding/FirstTrace";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
@@ -79,6 +80,14 @@ export default function TracesPage() {
   return (
     <>
       <PageHeader title="Traces" description={`Requests to ${context.project.name} in the last ${rangeLabel}, newest first.`} />
+      <Heartbeat
+        projectId={context.project.id}
+        traces={feed.items}
+        at={feed.at}
+        live={live}
+        ready={feed.items.length > 0 || (!feed.loading && feed.error === undefined)}
+        stale={feed.stale}
+      />
       <TraceFilters
         filters={filters}
         onChange={setFilters}
