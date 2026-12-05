@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -5,6 +6,7 @@ using Pulse.Api.Auth;
 using Pulse.Core.Retention;
 using Pulse.Data;
 using Pulse.Data.ApiKeys;
+using Pulse.Data.Audit;
 using Pulse.Data.Entities;
 using Pulse.Data.Tenancy;
 
@@ -51,6 +53,7 @@ internal static partial class ProjectEndpoints
         CreateProjectRequest? body,
         ClaimsPrincipal principal,
         PulseDbContext db,
+        AuditLog audit,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
@@ -99,9 +102,14 @@ internal static partial class ProjectEndpoints
             CreatedAt = time.GetUtcNow(),
         };
         db.Projects.Add(project);
+        var actor = AuditActor.User(DashboardClaims.SignedInUserId(principal));
         try
         {
-            await db.SaveChangesAsync(cancellationToken);
+            await audit.InTransactionAsync(async () =>
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return await audit.AppendAsync(organizationId, actor, AuditEvents.ProjectCreated(project), cancellationToken);
+            }, cancellationToken);
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -120,7 +128,7 @@ internal static partial class ProjectEndpoints
 
     /// <summary>Renames a project or changes its retention; the slug never changes.</summary>
     private static async Task<IResult> UpdateAsync(
-        Guid projectId, UpdateProjectRequest? body, ClaimsPrincipal principal, PulseDbContext db, CancellationToken cancellationToken)
+        Guid projectId, UpdateProjectRequest? body, ClaimsPrincipal principal, PulseDbContext db, AuditLog audit, CancellationToken cancellationToken)
     {
         var access = await TenantAccess.ProjectAsync(db, principal, projectId, cancellationToken);
         if (TenantAccess.Deny(access?.Role, ownerOnly: true) is { } denied)
@@ -129,6 +137,7 @@ internal static partial class ProjectEndpoints
         }
 
         var project = access!.Project;
+        var changes = new Dictionary<string, string>();
         if (body?.Name is not null)
         {
             if (!Input.TryName(body.Name, out var name))
@@ -136,7 +145,11 @@ internal static partial class ProjectEndpoints
                 return InvalidName();
             }
 
-            project.Name = name;
+            if (!string.Equals(project.Name, name, StringComparison.Ordinal))
+            {
+                changes["name"] = name;
+                project.Name = name;
+            }
         }
 
         if (body?.RetentionDays is { } retentionDays)
@@ -147,10 +160,23 @@ internal static partial class ProjectEndpoints
             }
 
             // Applies to traces that start arriving afterwards (decision 0008).
-            project.RetentionDays = (short)retentionDays;
+            if (project.RetentionDays != retentionDays)
+            {
+                changes["retentionDays"] = retentionDays.ToString(CultureInfo.InvariantCulture);
+                project.RetentionDays = (short)retentionDays;
+            }
         }
 
-        await db.SaveChangesAsync(cancellationToken);
+        if (changes.Count > 0)
+        {
+            var actor = AuditActor.User(DashboardClaims.SignedInUserId(principal));
+            await audit.InTransactionAsync(async () =>
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return await audit.AppendForProjectAsync(projectId, actor, AuditEvents.ProjectUpdated(projectId, changes), cancellationToken);
+            }, cancellationToken);
+        }
+
         return TypedResults.Ok(ToView(project));
     }
 
@@ -197,8 +223,8 @@ internal static partial class ProjectEndpoints
             return DashboardProblems.Result(DashboardProblems.LimitReached("active keys per project", MaxActiveKeysPerProject));
         }
 
-        var issued = await issuer.IssueAsync(projectId, name, cancellationToken);
         var actorId = DashboardClaims.SignedInUserId(principal);
+        var issued = await issuer.IssueAsync(projectId, name, AuditActor.User(actorId), cancellationToken);
         LogKeyCreated(logger, actorId, issued.Id, issued.Prefix, projectId);
         return TypedResults.Created((string?)null, new CreatedApiKey(issued.Id, name, issued.Prefix, issued.Key));
     }
@@ -224,9 +250,9 @@ internal static partial class ProjectEndpoints
             return DashboardProblems.Result(DashboardProblems.NotFound());
         }
 
-        if (await issuer.RevokeAsync(projectId, keyId, cancellationToken))
+        var actorId = DashboardClaims.SignedInUserId(principal);
+        if (await issuer.RevokeAsync(projectId, keyId, AuditActor.User(actorId), cancellationToken))
         {
-            var actorId = DashboardClaims.SignedInUserId(principal);
             LogKeyRevoked(logger, actorId, keyId, projectId);
         }
 

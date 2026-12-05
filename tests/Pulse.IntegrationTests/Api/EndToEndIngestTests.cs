@@ -1,6 +1,5 @@
 extern alias api;
 extern alias worker;
-
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -10,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Pulse.Data;
 using Pulse.Data.ApiKeys;
+using Pulse.Data.Audit;
 using Pulse.Data.Entities;
 using Pulse.IntegrationTests.Infrastructure;
 
@@ -93,7 +93,7 @@ public sealed class EndToEndIngestTests(InfrastructureFixture infrastructure) : 
         var project = new Project { Id = Guid.CreateVersion7(), OrganizationId = organization.Id, Name = "Bot", Slug = "bot", RetentionDays = 30 };
         db.AddRange(organization, project);
         await db.SaveChangesAsync(Ct);
-        return (await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project.Id, "e2e", Ct)).Key;
+        return (await scope.ServiceProvider.GetRequiredService<ApiKeyIssuer>().IssueAsync(project.Id, "e2e", AuditActor.CommandLine, Ct)).Key;
     }
 
     private static string Batch()

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Pulse.Data;
+using Pulse.Data.Audit;
 using Pulse.Data.Tenancy;
 using Pulse.IntegrationTests.Infrastructure;
 
@@ -39,6 +40,7 @@ public sealed class ProjectProvisionerTests(InfrastructureFixture infrastructure
     private async Task<Guid> EnsureAsync(string slug)
     {
         await using var scope = _host.Services.CreateAsyncScope();
-        return await new ProjectProvisioner(scope.ServiceProvider.GetRequiredService<PulseDbContext>(), _host.Time).EnsureProjectAsync(slug, Ct);
+        var db = scope.ServiceProvider.GetRequiredService<PulseDbContext>();
+        return await new ProjectProvisioner(db, _host.Time, new AuditLog(db, _host.Time)).EnsureProjectAsync(slug, Ct);
     }
 }

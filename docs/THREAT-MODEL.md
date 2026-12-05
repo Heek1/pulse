@@ -128,7 +128,8 @@ flowchart LR
 | **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); sort orders are fixed fragments chosen from an enum; Ask Pulse compiles to the same typed filter, never SQL (decision 0023) | ✅ M1, M3; 🗓 Ask Pulse (M5) |
 | **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); export and delete endpoints | ✅ partitions (M1), 🗓 export/delete (M6) |
 | **D** | Unbounded queries | Every telemetry query is time-bounded (at most 92 days) with storage-day slack for partition pruning, keyset pages of at most 100 traces, at most 2 000 spans per trace response, span content one span at a time, metrics from per-minute rollups (at most 500 points per series), 15-second command timeouts (decision 0017) | ✅ M3 |
-| **R** | Admin changes cannot be attributed | Hash-chained audit log of keys, members, budgets, settings, replay | 🗓 M5 |
+| **R** | Admin changes cannot be attributed | Hash-chained audit log per organisation, written in the same transaction as each change to members, projects and keys (budgets, settings and replay join it when they exist); members read and verify it (decision 0024) | ✅ M5 |
+| **T** | The audit log is edited to hide a change | Each entry holds the SHA-256 of the one before and a head row tracks the newest entry, so a changed, removed or reordered entry shows at the first broken link; a trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`; the head hash can be copied elsewhere to detect a consistent rewrite of the whole chain | ✅ M5 (rewrite by a database owner: detectable only against a copied head) |
 
 ### 4.6 Query API, SignalR and dashboard
 
