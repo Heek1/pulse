@@ -26,7 +26,7 @@ Most LLM observability tools only *show* data. Pulse also **acts on it**,
 
 | | Feature | What it does |
 |---|---|---|
-| 💓 | **Heartbeat** | An ECG line driven by real traffic: every request is a beat, latency shifts the colour, errors show as arrhythmia spikes. Click a beat to open its trace. |
+| 💓 | **Heartbeat** | An ECG of dots driven by real traffic: each beat is five seconds of requests, taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its trace. |
 | 🔁 | **Model Swap Simulator & Replay** | "What would the last 30 days have cost on model X?" — re-prices recorded token counts offline. With your own provider key, replays any recorded call on another model and diffs the result. |
 | 🛡️ | **Budget Guard** | Forecasts end-of-month spend and lets the SDK *warn*, *downgrade* to a cheaper model, or *block* when a budget is exceeded — recorded on every trace. |
 | ⌘ | **Ask Pulse** | Ask "slowest Gemini calls from yesterday that failed" — translated into a typed, validated filter DSL, never into SQL. Trace content is never sent to a model. |
@@ -85,8 +85,10 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github
 user, session or tag; a trace opens as a waterfall of its spans, with each
 step's input, output, tokens and cost. The dashboard is keyboard-first: `/`
 searches, `J` and `K` move through traces or spans, `Enter` opens, `←` and `→`
-fold a step, and `Esc` goes back. **Models** shows what each model costs, how
-fast it answers (median and p95) and how often it fails, over the same ranges.
+fold a step, and `Esc` goes back. Above the list, the **Heartbeat** draws the
+same traffic as it happens, with requests a minute, failures and the median
+beside it. **Models** shows what each model costs, how fast it answers (median
+and p95) and how often it fails, over the same ranges.
 
 ## Repository layout
 
