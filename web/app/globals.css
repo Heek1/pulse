@@ -24,6 +24,9 @@
   --warn: #ff9f0a;
   --warn-dim: rgb(255 159 10 / 0.12);
   --dot: #303034;
+  /* Charts of all models together: a light ink for the main series, a dim one for context (both >= 3:1 on surfaces). */
+  --chart-ink: #c7c7cc;
+  --chart-ink-dim: #6e6e73;
 
   --font-display: var(--font-bricolage), "Segoe UI", system-ui, sans-serif;
   --font-text: var(--font-figtree), "Segoe UI", system-ui, sans-serif;

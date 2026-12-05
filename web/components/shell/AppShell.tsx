@@ -16,6 +16,7 @@ function ProjectNav({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const items = [
     { href: `/projects/${projectId}/traces`, label: "Traces" },
+    { href: `/projects/${projectId}/models`, label: "Models" },
     { href: `/projects/${projectId}/settings`, label: "Settings" },
   ];
 

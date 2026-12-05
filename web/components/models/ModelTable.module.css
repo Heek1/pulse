@@ -1,0 +1,130 @@
+/* A grid item grows to its content's width unless told otherwise; the table scrolls inside it instead. */
+.wrap {
+  min-width: 0;
+}
+
+.right {
+  text-align: right !important;
+}
+
+/* Row headers read as data, not as the header row. */
+tbody th.modelCell {
+  background: transparent;
+  font-weight: 400;
+}
+
+tbody tr:hover > th.modelCell {
+  background: rgb(255 255 255 / 0.015);
+}
+
+.model {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 280px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.model:hover .name {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.provider {
+  display: block;
+  margin: 2px 0 0 16px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.errors {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.errorDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--error);
+}
+
+.cost {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.costValue {
+  min-width: 64px;
+  text-align: right;
+}
+
+/* A thin segmented bar: the model's share of the cost, on a track of the whole. */
+.share {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.share > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.shareText {
+  min-width: 40px;
+}
+
+.latency {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.range {
+  flex: none;
+  overflow: visible;
+}
+
+.track {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.end {
+  stroke: var(--ground);
+  stroke-width: 2;
+}
+
+.stale {
+  opacity: 0.55;
+  transition: opacity 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stale {
+    transition: none;
+  }
+}
