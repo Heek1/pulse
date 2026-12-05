@@ -89,6 +89,11 @@ updates:
       # @types/node follows the Node.js major the dashboard runs on (web/Dockerfile).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # typescript-eslint (used by eslint-config-next) does not support TypeScript 7
+      # yet: https://github.com/typescript-eslint/typescript-eslint/issues/10940.
+      # Lift this once it does.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /web
