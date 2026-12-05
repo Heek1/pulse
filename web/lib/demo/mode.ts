@@ -20,3 +20,6 @@ export function withBasePath(href: string): string {
 
 /** The project's home on GitHub, for "run it yourself" links. */
 export const REPOSITORY_URL = "https://github.com/Heek1/pulse";
+
+/** Where "go to your projects" leads: the dashboard's home, or in the demo its one project (the demo's home is the front page). */
+export const PROJECTS_HREF = DEMO ? "/projects/demo/traces" : "/";

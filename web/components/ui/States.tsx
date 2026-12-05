@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { DotEcg } from "@/components/brand/DotEcg";
 import { errorMessage } from "@/lib/api/client";
+import { PROJECTS_HREF } from "@/lib/demo/mode";
 import { Button } from "./Button";
 import styles from "./States.module.css";
 
@@ -26,7 +27,7 @@ export function NotFoundState({ what }: { what: string }) {
     <EmptyState title={`This ${what} does not exist`}>
       <p>
         It may have been deleted, or it belongs to an organisation you are not a member of.{" "}
-        <Link href="/">Go to your projects</Link>.
+        <Link href={PROJECTS_HREF}>Go to your projects</Link>.
       </p>
     </EmptyState>
   );

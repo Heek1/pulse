@@ -40,6 +40,10 @@ dashboard's API from it. Nothing can be changed there. Files that belong to
 only one build are named `*.app.tsx` (the real dashboard) or `*.demo.tsx` (the
 demo). See [decision 0021](../docs/decisions/0021-static-demo.md).
 
+The demo's front page (`app/page.demo.tsx`) says what Pulse is, next to live
+pieces of the demo: the Heartbeat, a recent trace's waterfall and the Models
+table, from `components/landing/`.
+
 Set `NEXT_PUBLIC_BASE_PATH` to serve the demo from another path (an empty value
 serves it from the root).
 
@@ -50,6 +54,7 @@ app/            routes: /sign-in, and the signed-in pages under (app)/
 components/     brand (logo, dot-matrix ECG), shell, ui primitives, providers
 lib/            API client and types, formats, model colours, security rules
 lib/demo/       the simulator and the in-browser API of the static demo
+components/landing/  the static demo's front page
 proxy.app.ts    API forwarding, session gate, CSP nonce and security headers
 e2e/            end-to-end tests and the fake GitHub they sign in with
 ```
