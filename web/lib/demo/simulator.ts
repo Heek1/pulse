@@ -1,0 +1,869 @@
+/**
+ * Synthetic traffic for the demo: a support assistant that answers tickets,
+ * triages and summarises them, translates replies and handles refunds, calling
+ * models from three providers through multi-step flows. It has busy afternoons
+ * and quiet nights, the odd slow call, two provider incidents a day (one with
+ * errors, one slow) and personal data in its prompts, already masked by
+ * Privacy Shield.
+ *
+ * Everything is a pure function of time. The traces of a minute come from a
+ * random generator seeded with that minute, so any window can be generated on
+ * its own, it is the same for every visitor, and the stream never runs out.
+ * Trace ids carry their minute, so a trace can be generated again from its id.
+ *
+ * This file has no imports: examples/simulator runs it directly with Node.
+ */
+
+export type SpanKind = "llm" | "tool" | "retrieval" | "chain" | "agent";
+export type SpanStatus = "ok" | "error";
+
+/** One step of a trace; `steps[0]` is the root. Times are relative to the trace start. */
+export interface Step {
+  kind: SpanKind;
+  name: string;
+  /** Index of the parent step, -1 for the root. */
+  parent: number;
+  offsetMs: number;
+  durationMs: number;
+  status: SpanStatus;
+  errorMessage: string | null;
+  provider: string | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+export interface TracePlan {
+  minute: number;
+  /** Position within the minute, by start time. */
+  index: number;
+  startMs: number;
+  durationMs: number;
+  name: string;
+  userRef: string;
+  sessionRef: string | null;
+  tags: string[];
+  metadata: Record<string, string>;
+  /** Which ticket the trace is about; picks the content of its spans. */
+  ticket: number;
+  steps: Step[];
+}
+
+export const MINUTE_MS = 60_000;
+export const HOUR_MS = 60 * MINUTE_MS;
+export const DAY_MS = 24 * HOUR_MS;
+
+const SEED = 0x70756c73; // "puls"
+
+// --- Randomness ---------------------------------------------------------------
+
+function fmix(value: number): number {
+  let h = value >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/** A 32-bit hash of up to four integers, stable across runs and machines. */
+export function hash(a: number, b = 0, c = 0, d = 0): number {
+  let h = fmix(SEED ^ a);
+  h = fmix(h ^ Math.imul(b + 0x9e3779b9, 0x27d4eb2d));
+  h = fmix(h ^ Math.imul(c + 0x7f4a7c15, 0x165667b1));
+  h = fmix(h ^ Math.imul(d + 0x94d049bb, 0x2c1b3c6d));
+  return h;
+}
+
+export type Random = () => number;
+
+/** Mulberry32: a small, fast generator of numbers in [0, 1). */
+export function random(seed: number): Random {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const between = (r: Random, low: number, high: number) => low + (high - low) * r();
+const int = (r: Random, low: number, high: number) => Math.floor(between(r, low, high + 1));
+
+function pick<T>(r: Random, items: readonly T[]): T {
+  return items[Math.floor(r() * items.length)]!;
+}
+
+function weighted<T>(r: Random, items: readonly (readonly [T, number])[]): T {
+  const total = items.reduce((sum, [, weight]) => sum + weight, 0);
+  let roll = r() * total;
+  for (const [item, weight] of items) {
+    roll -= weight;
+    if (roll < 0) {
+      return item;
+    }
+  }
+
+  return items[items.length - 1]![0];
+}
+
+/** A standard normal number (Box–Muller). */
+function normal(r: Random): number {
+  const u = 1 - r();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r());
+}
+
+function poisson(r: Random, mean: number): number {
+  const limit = Math.exp(-mean);
+  let count = 0;
+  let product = r();
+  while (product > limit) {
+    count += 1;
+    product *= r();
+  }
+
+  return count;
+}
+
+const hex8 = (value: number) => (value >>> 0).toString(16).padStart(8, "0");
+
+// --- Trace ids ------------------------------------------------------------------
+// 12 random hex digits, then the minute scrambled by an invertible mix, then the
+// index in the minute, then 10 more random digits: ids look random, and the
+// minute and index can be read back.
+
+function scramble(value: number): number {
+  let x = value >>> 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x7feb352d) >>> 0;
+  x ^= x >>> 15;
+  x = Math.imul(x, 0x846ca68b) >>> 0;
+  x ^= x >>> 16;
+  return x >>> 0;
+}
+
+/** The inverse of an odd number modulo 2^32 (Newton's iteration). */
+function inverse(odd: number): number {
+  let x = odd >>> 0;
+  for (let i = 0; i < 5; i++) {
+    x = Math.imul(x, 2 - Math.imul(odd, x)) >>> 0;
+  }
+
+  return x >>> 0;
+}
+
+/** Undoes `x ^= x >>> shift`. */
+function unshift(value: number, shift: number): number {
+  let x = value >>> 0;
+  for (let done = shift; done < 32; done += shift) {
+    x = (value ^ (x >>> shift)) >>> 0;
+  }
+
+  return x >>> 0;
+}
+
+const INVERSE_1 = inverse(0x7feb352d);
+const INVERSE_2 = inverse(0x846ca68b);
+
+function unscramble(value: number): number {
+  let x = unshift(value, 16);
+  x = Math.imul(x, INVERSE_2) >>> 0;
+  x = unshift(x, 15);
+  x = Math.imul(x, INVERSE_1) >>> 0;
+  return unshift(x, 16);
+}
+
+export function traceIdOf(plan: Pick<TracePlan, "minute" | "index">): string {
+  const { minute, index } = plan;
+  const head = (hex8(hash(minute, index, 1)) + hex8(hash(minute, index, 2))).slice(0, 12);
+  const tail = (hex8(hash(minute, index, 3)) + hex8(hash(minute, index, 4))).slice(0, 10);
+  return head + hex8(scramble(minute)) + index.toString(16).padStart(2, "0") + tail;
+}
+
+/** The minute and index a trace id was made from, or null for an id this simulator did not make. */
+export function decodeTraceId(traceId: string): { minute: number; index: number } | null {
+  if (!/^[0-9a-f]{32}$/.test(traceId)) {
+    return null;
+  }
+
+  const minute = unscramble(Number.parseInt(traceId.slice(12, 20), 16));
+  const index = Number.parseInt(traceId.slice(20, 22), 16);
+  return traceIdOf({ minute, index }) === traceId ? { minute, index } : null;
+}
+
+export function spanIdOf(plan: Pick<TracePlan, "minute" | "index">, step: number): string {
+  return hex8(hash(plan.minute, plan.index, 100 + step, 1)) + hex8(hash(plan.minute, plan.index, 100 + step, 2));
+}
+
+// --- Models -----------------------------------------------------------------------
+
+/** USD per million tokens, as in the seed price list (src/Pulse.Data/Seed/model-prices.json). */
+export const PRICES: Readonly<Record<string, { provider: string; input: number; output: number }>> = {
+  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10 },
+  "claude-haiku-5-5": { provider: "anthropic", input: 0.1, output: 0.5 },
+  "gpt-4.1": { provider: "openai", input: 2, output: 8 },
+  "gpt-5-mini": { provider: "openai", input: 0.25, output: 2 },
+  "gpt-5-nano": { provider: "openai", input: 0.05, output: 0.4 },
+  "gemini-2.5-flash": { provider: "google", input: 0.3, output: 2.5 },
+};
+
+/** Time to the first token and per generated token; real calls vary around these. */
+const SPEED: Readonly<Record<string, { firstTokenMs: number; msPerToken: number }>> = {
+  "claude-sonnet-5-5": { firstTokenMs: 650, msPerToken: 11 },
+  "claude-haiku-5-5": { firstTokenMs: 260, msPerToken: 4 },
+  "gpt-4.1": { firstTokenMs: 520, msPerToken: 13 },
+  "gpt-5-mini": { firstTokenMs: 700, msPerToken: 8 },
+  "gpt-5-nano": { firstTokenMs: 300, msPerToken: 3 },
+  "gemini-2.5-flash": { firstTokenMs: 380, msPerToken: 5 },
+};
+
+/** What a call costs, in US dollars, as the worker prices it. */
+export function costUsd(model: string, inputTokens: number, outputTokens: number): number {
+  const price = PRICES[model];
+  if (price === undefined) {
+    return 0;
+  }
+
+  return Math.round(((inputTokens * price.input + outputTokens * price.output) / 1_000_000) * 1e8) / 1e8;
+}
+
+/**
+ * The demo project's budget. The simulated traffic costs a little under this
+ * each month, so the forecast runs close to the limit and busy days go over
+ * the daily one: Budget Guard (Milestone 5) has something to act on.
+ */
+export const BUDGET_USD = { monthly: 4_500, daily: 160 } as const;
+
+const RATE_LIMITED: Readonly<Record<string, string>> = {
+  openai: "RateLimitError: Error code: 429 - Rate limit reached for requests",
+  anthropic: "OverloadedError: Error code: 529 - Overloaded",
+  google: "ResourceExhausted: 429 Resource has been exhausted (e.g. check quota)",
+};
+
+// --- Traffic ------------------------------------------------------------------------
+
+/** Expected traces per minute: busiest mid-afternoon UTC, quieter at night and at weekends. */
+export function ratePerMinute(minute: number): number {
+  const date = new Date(minute * MINUTE_MS);
+  const hour = date.getUTCHours() + date.getUTCMinutes() / 60;
+  const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
+  const daytime = 0.45 + 0.55 * Math.exp(-(((hour - 14.5) / 5) ** 2));
+  const drift = 1 + 0.12 * Math.sin(minute / 23) * Math.sin(minute / 61);
+  return 30 * daytime * (weekend ? 0.65 : 1) * drift;
+}
+
+export interface Incident {
+  startMinute: number;
+  endMinute: number;
+  provider: string;
+  /** "errors": about a third of the provider's calls fail; "slow": its calls take three times as long. */
+  effect: "errors" | "slow";
+}
+
+const incidentCache = new Map<number, Incident[]>();
+
+/** The two incidents of a UTC day (counted from the epoch). */
+export function incidentsOn(day: number): Incident[] {
+  const cached = incidentCache.get(day);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const r = random(hash(day, 0x1ac));
+  const providers = ["openai", "anthropic", "google"];
+  const errorsAt = day * 1440 + int(r, 9 * 60, 19 * 60);
+  const slowAt = day * 1440 + int(r, 60, 22 * 60);
+  const incidents: Incident[] = [
+    { startMinute: errorsAt, endMinute: errorsAt + int(r, 12, 28), provider: pick(r, providers), effect: "errors" },
+    { startMinute: slowAt, endMinute: slowAt + int(r, 20, 45), provider: pick(r, providers), effect: "slow" },
+  ];
+  incidentCache.set(day, incidents);
+  return incidents;
+}
+
+function incidentAt(minute: number, provider: string): Incident | undefined {
+  return incidentsOn(Math.floor(minute / 1440)).find(
+    (incident) => incident.provider === provider && minute >= incident.startMinute && minute < incident.endMinute,
+  );
+}
+
+const USERS = 420;
+
+export function userRefOf(user: number): string {
+  return "user_" + hash(user, 0x05e7).toString(36).padStart(7, "0").slice(-6);
+}
+
+// --- Flows ----------------------------------------------------------------------------
+
+/** A trace being built: steps so far, the clock since its start, and the step new steps belong to. */
+interface Ctx {
+  r: Random;
+  minute: number;
+  steps: Step[];
+  cursor: number;
+  parent: number;
+  failed: string | null;
+}
+
+function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): Step {
+  ctx.cursor += int(ctx.r, 3, 30);
+  const created: Step = {
+    parent: ctx.parent,
+    offsetMs: ctx.cursor,
+    durationMs: 1,
+    status: "ok",
+    errorMessage: null,
+    provider: null,
+    model: null,
+    inputTokens: null,
+    outputTokens: null,
+    ...fields,
+  };
+  ctx.steps.push(created);
+  ctx.cursor += created.durationMs;
+  return created;
+}
+
+/** A model call, retried `retries` times after a failure. Returns false if it finally failed. */
+function call(ctx: Ctx, name: string, model: string, input: [number, number], output: [number, number], retries = 0): boolean {
+  const { r, minute } = ctx;
+  const provider = PRICES[model]!.provider;
+  const speed = SPEED[model]!;
+  const incident = incidentAt(minute, provider);
+  for (let attempt = 0; ; attempt++) {
+    const inputTokens = int(r, input[0], input[1]);
+    const outputTokens = int(r, output[0], output[1]);
+    const slow = (incident?.effect === "slow" ? between(r, 2.2, 3.6) : 1) * (r() < 0.015 ? between(r, 2.5, 5) : 1);
+    const durationMs = Math.round((speed.firstTokenMs + outputTokens * speed.msPerToken) * Math.exp(0.22 * normal(r)) * slow);
+    const failed = r() < (incident?.effect === "errors" ? 0.32 : 0.007);
+    if (!failed) {
+      step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs });
+      return true;
+    }
+
+    const timeout = r() < 0.15;
+    const errorMessage = timeout ? "APITimeoutError: Request timed out after 30 s" : RATE_LIMITED[provider]!;
+    step(ctx, {
+      kind: "llm",
+      name,
+      provider,
+      model,
+      inputTokens: 0,
+      outputTokens: 0,
+      durationMs: timeout ? 30_000 : int(r, 80, 420),
+      status: "error",
+      errorMessage,
+    });
+    if (attempt >= retries) {
+      ctx.failed = errorMessage;
+      return false;
+    }
+
+    ctx.cursor += int(r, 300, 1500); // back off before the retry
+  }
+}
+
+/** A step that contains the steps `run` adds; it fails when they end in a failure. */
+function group(ctx: Ctx, kind: "chain" | "agent", name: string, run: () => boolean): boolean {
+  const index = ctx.steps.length;
+  const created = step(ctx, { kind, name, durationMs: 0 });
+  const outer = ctx.parent;
+  ctx.parent = index;
+  const ok = run();
+  ctx.parent = outer;
+  ctx.cursor += int(ctx.r, 1, 6);
+  created.durationMs = ctx.cursor - created.offsetMs;
+  if (!ok) {
+    created.status = "error";
+    created.errorMessage = ctx.failed;
+  }
+
+  return ok;
+}
+
+function work(
+  ctx: Ctx,
+  kind: "tool" | "retrieval",
+  name: string,
+  durationMs: [number, number],
+  failure?: { chance: number; message: string },
+): boolean {
+  const duration = Math.round(between(ctx.r, durationMs[0], durationMs[1]) * Math.exp(0.15 * normal(ctx.r)));
+  if (failure !== undefined && ctx.r() < failure.chance) {
+    step(ctx, { kind, name, durationMs: duration, status: "error", errorMessage: failure.message });
+    ctx.failed = failure.message;
+    return false;
+  }
+
+  step(ctx, { kind, name, durationMs: duration });
+  return true;
+}
+
+type FlowName =
+  | "answer_ticket"
+  | "classify_intent"
+  | "summarize_thread"
+  | "translate_reply"
+  | "refund_request"
+  | "suggest_articles";
+
+const FLOWS: readonly (readonly [FlowName, number])[] = [
+  ["answer_ticket", 32],
+  ["classify_intent", 24],
+  ["summarize_thread", 14],
+  ["suggest_articles", 12],
+  ["translate_reply", 10],
+  ["refund_request", 8],
+];
+
+const ROOT_KIND: Readonly<Record<FlowName, SpanKind>> = {
+  answer_ticket: "agent",
+  classify_intent: "chain",
+  summarize_thread: "chain",
+  suggest_articles: "chain",
+  translate_reply: "chain",
+  refund_request: "agent",
+};
+
+const FLOW_TAGS: Readonly<Record<FlowName, string[]>> = {
+  answer_ticket: ["support"],
+  classify_intent: ["triage"],
+  summarize_thread: ["support"],
+  suggest_articles: ["search"],
+  translate_reply: ["i18n"],
+  refund_request: ["billing"],
+};
+
+export const LANGUAGES = ["de", "fr", "es", "pl", "uk", "ja"] as const;
+
+function runFlow(flow: FlowName, ctx: Ctx): void {
+  switch (flow) {
+    case "answer_ticket":
+      if (!group(ctx, "chain", "retrieve_context", () => work(ctx, "retrieval", "search_help_center", [60, 260]) && work(ctx, "tool", "rerank", [25, 90]))) return;
+      if (!call(ctx, "draft_answer", "claude-sonnet-5-5", [1800, 5200], [160, 620], 1)) return;
+      if (ctx.r() < 0.28) {
+        if (!work(ctx, "tool", "lookup_order", [80, 420], { chance: 0.03, message: "OrderServiceError: 503 Service Unavailable" })) return;
+        call(ctx, "final_answer", "claude-sonnet-5-5", [2400, 6000], [120, 480], 1);
+      }
+      return;
+    case "classify_intent":
+      call(ctx, "classify", "claude-haiku-5-5", [280, 900], [4, 24]);
+      return;
+    case "summarize_thread":
+      call(ctx, "summarize", "gpt-5-mini", [2600, 9000], [140, 420]);
+      return;
+    case "suggest_articles":
+      if (!work(ctx, "retrieval", "vector_search", [40, 160])) return;
+      call(ctx, "rank_titles", "gpt-5-nano", [500, 1300], [20, 80]);
+      return;
+    case "translate_reply":
+      call(ctx, "translate", "gemini-2.5-flash", [300, 1400], [280, 1100]);
+      return;
+    case "refund_request":
+      if (!call(ctx, "plan", "gpt-4.1", [900, 2200], [60, 180], 1)) return;
+      if (
+        !group(
+          ctx,
+          "chain",
+          "execute_plan",
+          () =>
+            work(ctx, "tool", "check_order", [90, 380]) &&
+            work(ctx, "tool", "issue_refund", [150, 700], { chance: 0.07, message: "RefundError: the refund window has passed (30 days)" }),
+        )
+      )
+        return;
+      call(ctx, "reply", "gpt-4.1", [1200, 2600], [90, 260], 1);
+      return;
+  }
+}
+
+/** One trace, from its minute, its index in that minute and its offset in the minute. */
+function planTrace(minute: number, index: number, offsetMs: number): TracePlan {
+  const r = random(hash(minute, index, 2));
+  const flow = weighted(r, FLOWS);
+  const user = Math.floor(USERS * r() ** 2.2); // a few users are far busier than the rest
+  const ctx: Ctx = { r, minute, steps: [], cursor: 0, parent: 0, failed: null };
+  const root: Step = {
+    kind: ROOT_KIND[flow],
+    name: flow,
+    parent: -1,
+    offsetMs: 0,
+    durationMs: 0,
+    status: "ok",
+    errorMessage: null,
+    provider: null,
+    model: null,
+    inputTokens: null,
+    outputTokens: null,
+  };
+  ctx.steps.push(root);
+  const ticket = Math.floor(r() * TICKETS.length);
+  const tags = [...FLOW_TAGS[flow]];
+  if (flow === "answer_ticket" && r() < 0.12) {
+    tags.push("beta");
+  }
+
+  const metadata: Record<string, string> = {
+    plan: weighted(r, [
+      ["free", 5],
+      ["pro", 4],
+      ["team", 2],
+    ]),
+    region: r() < 0.58 ? "eu" : "us",
+  };
+  if (flow === "translate_reply") {
+    metadata.language = pick(r, LANGUAGES);
+  }
+
+  runFlow(flow, ctx);
+  root.durationMs = ctx.cursor + int(r, 3, 25);
+  if (ctx.failed !== null) {
+    root.status = "error";
+    root.errorMessage = ctx.failed;
+  }
+
+  const chat = flow === "answer_ticket" || flow === "summarize_thread" || flow === "translate_reply";
+  return {
+    minute,
+    index,
+    startMs: minute * MINUTE_MS + offsetMs,
+    durationMs: root.durationMs,
+    name: flow,
+    userRef: userRefOf(user),
+    sessionRef: chat ? "sess_" + hash(user, Math.floor(minute / 45)).toString(36).slice(-8) : null,
+    tags,
+    metadata,
+    ticket,
+    steps: ctx.steps,
+  };
+}
+
+const minuteCache = new Map<number, TracePlan[]>();
+const MINUTE_CACHE_SIZE = 360;
+
+/** Every trace that starts in a minute (counted from the epoch), in start order. */
+export function tracesInMinute(minute: number): TracePlan[] {
+  const cached = minuteCache.get(minute);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const r = random(hash(minute, 1));
+  const count = Math.min(255, poisson(r, ratePerMinute(minute)));
+  const offsets = Array.from({ length: count }, () => Math.floor(r() * MINUTE_MS)).sort((a, b) => a - b);
+  const plans = offsets.map((offset, index) => planTrace(minute, index, offset));
+  if (minuteCache.size >= MINUTE_CACHE_SIZE) {
+    minuteCache.delete(minuteCache.keys().next().value!);
+  }
+
+  minuteCache.set(minute, plans);
+  return plans;
+}
+
+/** The trace with this id, or null if the simulator never makes it. */
+export function findTrace(traceId: string): TracePlan | null {
+  const decoded = decodeTraceId(traceId);
+  if (decoded === null) {
+    return null;
+  }
+
+  return tracesInMinute(decoded.minute)[decoded.index] ?? null;
+}
+
+// --- Content ----------------------------------------------------------------------------
+// What the support assistant was asked and answered. Personal data appears as
+// Privacy Shield placeholders, the way the SDK sends it.
+
+interface Ticket {
+  intent: string;
+  text: string;
+  answer: string;
+}
+
+export const TICKETS: readonly Ticket[] = [
+  {
+    intent: "billing",
+    text: "Hi, I was charged twice for the Pro plan this month. Could you refund one of them? My email is {email} and I paid with the card {card}.",
+    answer:
+      "Sorry about the double charge. I can see two payments for the Pro plan on the same day, so I have refunded the second one. It reaches your card in 5 to 7 business days.",
+  },
+  {
+    intent: "account",
+    text: "I can't sign in since yesterday and the password reset email never arrives. The address on the account is {email}.",
+    answer:
+      "The reset emails were bouncing because your mailbox rejected our sender. I have allow-listed it and sent a new link; it is valid for one hour.",
+  },
+  {
+    intent: "shipping",
+    text: "Where is my order? It was supposed to arrive on Monday. You can reach me on {phone} if that is easier.",
+    answer:
+      "Your parcel left our warehouse on Friday and is with the carrier now. The latest scan says it will be delivered tomorrow before noon.",
+  },
+  {
+    intent: "bug",
+    text: "The Export to CSV button does nothing in Firefox. Steps: open Reports, choose last month, click Export.",
+    answer:
+      "Thanks for the clear steps. This is a known issue with Firefox's download permissions in version 147; a fix ships on Thursday. Until then, Chrome or Safari export as expected.",
+  },
+  {
+    intent: "plan",
+    text: "Can I switch from monthly to yearly billing without losing my discount code?",
+    answer:
+      "Yes. When you switch to yearly billing, the discount carries over and applies to the whole year. You will get a prorated credit for the rest of this month.",
+  },
+  {
+    intent: "privacy",
+    text: "Please delete all the data you hold about me. The account email is {email} and my phone number is {phone}.",
+    answer:
+      "I have opened a deletion request for your account. Everything is erased within 30 days, and we will email you once it is complete.",
+  },
+  {
+    intent: "api",
+    text: "Our webhook deliveries started failing with 401 this morning. Did something change with the signing secret? Here is the one we use: {secret}. Our invoices go to IBAN {iban}, if that helps find the account.",
+    answer:
+      "The signing secret was rotated after the security notice on Tuesday. Copy the new secret from Settings, Webhooks, and deliveries will succeed again; failed ones are retried for 24 hours.",
+  },
+  {
+    intent: "refund",
+    text: "I would like a refund for order {order}: the headphones stopped working after a week.",
+    answer:
+      "I'm sorry the headphones failed so soon. I have approved a full refund for the order and emailed you a prepaid return label.",
+  },
+];
+
+const PLACEHOLDER_LETTERS = "abcdefghijklmnop";
+
+/** A placeholder as Privacy Shield writes it, such as `<email:kfbnoaedlh>`: one letter per hex digit. */
+function placeholder(kind: string, seed: number): string {
+  const digits = (hex8(hash(seed, 1)) + hex8(hash(seed, 2))).slice(0, 10);
+  return `<${kind}:${[...digits].map((digit) => PLACEHOLDER_LETTERS[Number.parseInt(digit, 16)]).join("")}>`;
+}
+
+/** The order a ticket is about, the same in the customer's text and in the tools' calls. */
+function orderOf(plan: Pick<TracePlan, "minute" | "index">): string {
+  return `ORD-${10_000 + (hash(plan.minute, plan.index, 7) % 89_999)}`;
+}
+
+/** The ticket text with its personal data masked, and how many values of each kind were masked. */
+export function maskedTicket(plan: Pick<TracePlan, "minute" | "index" | "ticket" | "userRef">): {
+  text: string;
+  masked: Record<string, number>;
+} {
+  const ticket = TICKETS[plan.ticket]!;
+  const user = Number.parseInt(plan.userRef.slice(5), 36); // the same person, the same placeholders
+  const masked: Record<string, number> = {};
+  const text = ticket.text.replace(/\{(\w+)\}/g, (_, kind: string) => {
+    if (kind === "order") {
+      return orderOf(plan);
+    }
+
+    masked[`pulse.privacy.${kind}`] = (masked[`pulse.privacy.${kind}`] ?? 0) + 1;
+    return placeholder(kind, hash(user, kind.length, kind.charCodeAt(0)));
+  });
+  return { text, masked };
+}
+
+const SYSTEM_PROMPT =
+  "You are the support assistant of an online shop. Answer in two or three short sentences, kindly and precisely. Never ask for full card numbers or passwords.";
+
+const ARTICLES = [
+  "Refunds and returns",
+  "Changing your plan",
+  "Resetting your password",
+  "Tracking a delivery",
+  "Exporting reports",
+  "Webhooks and signing secrets",
+  "Deleting your account",
+  "Invoices and VAT",
+];
+
+const TRANSLATIONS: Readonly<Record<(typeof LANGUAGES)[number], string>> = {
+  de: "Danke für Ihre Nachricht! Ich habe das Problem geprüft und die Rückerstattung veranlasst.",
+  fr: "Merci pour votre message ! J'ai vérifié le problème et lancé le remboursement.",
+  es: "¡Gracias por escribirnos! He revisado el problema y he iniciado el reembolso.",
+  pl: "Dziękujemy za wiadomość! Sprawdziłem problem i zleciłem zwrot środków.",
+  uk: "Дякуємо за звернення! Я перевірив проблему й оформив повернення коштів.",
+  ja: "お問い合わせありがとうございます。問題を確認し、返金手続きを開始しました。",
+};
+
+export interface StepContent {
+  input: unknown;
+  output: unknown;
+  attributes: Record<string, string | number | boolean>;
+}
+
+/** What a step received and returned, as the SDK would have captured it. */
+export function stepContent(plan: TracePlan, index: number): StepContent {
+  const step = plan.steps[index]!;
+  const r = random(hash(plan.minute, plan.index, 300 + index));
+  const ticket = TICKETS[plan.ticket]!;
+  const { text, masked } = maskedTicket(plan);
+  const failed = step.status === "error";
+  const query = text.length > 90 ? `${text.slice(0, 87)}...` : text;
+  const documents = () =>
+    Array.from({ length: int(r, 3, 5) }, (_, i) => ({
+      title: ARTICLES[(plan.ticket + i * 3) % ARTICLES.length]!,
+      score: Math.round((0.92 - i * 0.07 - r() * 0.04) * 100) / 100,
+    }));
+
+  switch (step.kind) {
+    case "agent":
+    case "chain":
+      if (index > 0) {
+        return step.name === "retrieve_context"
+          ? { input: { query }, output: failed ? null : { documents: 3 }, attributes: {} }
+          : { input: { tools: ["check_order", "issue_refund"] }, output: failed ? null : { done: true }, attributes: {} };
+      }
+
+      return {
+        input: { ticket: text },
+        output: failed ? null : { status: "answered" },
+        attributes: { ...masked, "app.version": `2.14.${hash(plan.minute, 9) % 6}` },
+      };
+    case "retrieval":
+      return {
+        input: { query },
+        output: { documents: documents() },
+        attributes: { index: step.name === "vector_search" ? "articles-v3" : "help-center", "documents.requested": 8 },
+      };
+    case "tool":
+      if (step.name === "rerank") {
+        return { input: { query, candidates: 8 }, output: { kept: 3 }, attributes: {} };
+      }
+
+      if (step.name === "issue_refund") {
+        return {
+          input: { order_id: orderOf(plan), reason: ticket.intent },
+          output: failed ? null : { refund_id: `rf_${hash(plan.minute, plan.index).toString(36)}`, status: "pending" },
+          attributes: {},
+        };
+      }
+
+      return {
+        input: { order_id: orderOf(plan) },
+        output: failed ? null : { status: "in_transit", carrier: "parcel-post", eta_days: int(r, 1, 3) },
+        attributes: {},
+      };
+    case "llm": {
+      const attributes: Record<string, string | number | boolean> = { temperature: step.name === "classify" ? 0 : 0.3 };
+      if (failed) {
+        return { input: { messages: [{ role: "user", content: text }] }, output: null, attributes };
+      }
+
+      if (step.name === "classify") {
+        return {
+          input: {
+            messages: [
+              { role: "system", content: "Classify the ticket as one of: billing, account, shipping, bug, plan, privacy, api, refund." },
+              { role: "user", content: text },
+            ],
+          },
+          output: { content: JSON.stringify({ intent: ticket.intent, confidence: Math.round((0.86 + r() * 0.13) * 100) / 100 }) },
+          attributes: { ...attributes, ...masked },
+        };
+      }
+
+      if (step.name === "summarize") {
+        return {
+          input: {
+            messages: [
+              { role: "system", content: "Summarise the support thread in three bullet points for the next agent." },
+              { role: "user", content: `${text}\n\nAgent: ${ticket.answer}\n\nCustomer: Thanks, that helps.` },
+            ],
+          },
+          output: { content: `- Customer asked about ${ticket.intent}.\n- ${ticket.answer.split(". ")[0]}.\n- Resolved; no follow-up needed.` },
+          attributes: { ...attributes, ...masked },
+        };
+      }
+
+      if (step.name === "translate") {
+        const language = (plan.metadata.language ?? "de") as (typeof LANGUAGES)[number];
+        return {
+          input: { messages: [{ role: "system", content: `Translate the reply into ${language}.` }, { role: "user", content: ticket.answer }] },
+          output: { content: TRANSLATIONS[language] },
+          attributes,
+        };
+      }
+
+      if (step.name === "rank_titles") {
+        return {
+          input: { messages: [{ role: "user", content: `Pick the three most useful articles for: ${query}` }] },
+          output: { content: documents().slice(0, 3).map((document) => document.title).join("\n") },
+          attributes,
+        };
+      }
+
+      if (step.name === "plan") {
+        return {
+          input: { messages: [{ role: "system", content: "Decide which tools to call to resolve the refund." }, { role: "user", content: text }] },
+          output: { tool_calls: [{ name: "check_order" }, { name: "issue_refund" }] },
+          attributes: { ...attributes, ...masked },
+        };
+      }
+
+      return {
+        input: { messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: text }] },
+        output: { role: "assistant", content: ticket.answer },
+        attributes: { ...attributes, ...masked },
+      };
+    }
+  }
+}
+
+// --- Ingest ----------------------------------------------------------------------------
+
+/** A span as `POST /v1/spans` takes it (docs/api/ingest.md). */
+export interface IngestSpan {
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  kind: SpanKind;
+  name: string;
+  startedAt: string;
+  endedAt: string;
+  status: SpanStatus;
+  errorMessage?: string;
+  provider?: string;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  input?: unknown;
+  output?: unknown;
+  attributes?: Record<string, string | number | boolean>;
+  trace?: { name: string; userRef: string; sessionRef?: string; tags: string[]; metadata: Record<string, string> };
+}
+
+/** Every span of a trace, ready to send, content included. */
+export function ingestSpans(plan: TracePlan): IngestSpan[] {
+  const traceId = traceIdOf(plan);
+  return plan.steps.map((step, index) => {
+    const content = stepContent(plan, index);
+    const span: IngestSpan = {
+      traceId,
+      spanId: spanIdOf(plan, index),
+      kind: step.kind,
+      name: step.name,
+      startedAt: new Date(plan.startMs + step.offsetMs).toISOString(),
+      endedAt: new Date(plan.startMs + step.offsetMs + step.durationMs).toISOString(),
+      status: step.status,
+    };
+    if (step.parent >= 0) span.parentSpanId = spanIdOf(plan, step.parent);
+    if (step.errorMessage !== null) span.errorMessage = step.errorMessage;
+    if (step.provider !== null) span.provider = step.provider;
+    if (step.model !== null) span.model = step.model;
+    if (step.inputTokens !== null) span.inputTokens = step.inputTokens;
+    if (step.outputTokens !== null) span.outputTokens = step.outputTokens;
+    if (content.input !== null) span.input = content.input;
+    if (content.output !== null) span.output = content.output;
+    if (Object.keys(content.attributes).length > 0) span.attributes = content.attributes;
+    if (index === 0) {
+      span.trace = { name: plan.name, userRef: plan.userRef, tags: plan.tags, metadata: plan.metadata };
+      if (plan.sessionRef !== null) span.trace.sessionRef = plan.sessionRef;
+    }
+
+    return span;
+  });
+}

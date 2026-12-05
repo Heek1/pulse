@@ -1,0 +1,677 @@
+/**
+ * The dashboard API of the static demo: the same answers the real API gives
+ * (docs/api/dashboard.md), computed in the browser from the simulator. There
+ * is one project; its traffic is generated for any window on demand, so the
+ * demo has thirty days of history and new traces arrive as the clock moves.
+ * Nothing can be changed: writes fail with `demo_read_only`.
+ */
+import { ApiError } from "../api/client";
+import type { PulseApi } from "../api/source";
+import type {
+  ApiKey,
+  CallStats,
+  Me,
+  Member,
+  MetricsInterval,
+  MetricsPoint,
+  MetricsQuery,
+  ModelMetrics,
+  ModelSeries,
+  Project,
+  Span,
+  SpanContent,
+  Trace,
+  TraceDetail,
+  TraceList,
+  TraceQuery,
+} from "../api/types";
+import {
+  costUsd,
+  DAY_MS,
+  findTrace,
+  HOUR_MS,
+  MINUTE_MS,
+  spanIdOf,
+  stepContent,
+  traceIdOf,
+  tracesInMinute,
+  type TracePlan,
+} from "./simulator";
+
+export const DEMO_PROJECT_ID = "demo";
+export const DEMO_ORGANIZATION_ID = "demo";
+const RETENTION_DAYS = 30;
+const RETENTION_MS = RETENTION_DAYS * DAY_MS;
+const MAX_WINDOW_MS = 92 * DAY_MS;
+const CREATED_AT = "2026-10-01T09:00:00.000Z";
+
+const PROJECT: Project = {
+  id: DEMO_PROJECT_ID,
+  organizationId: DEMO_ORGANIZATION_ID,
+  name: "Support assistant",
+  slug: "support-assistant",
+  retentionDays: RETENTION_DAYS,
+  createdAt: CREATED_AT,
+};
+
+const ME: Me = {
+  user: { id: "demo-visitor", login: "visitor", name: "Demo visitor", avatarUrl: null },
+  organizations: [
+    {
+      id: DEMO_ORGANIZATION_ID,
+      name: "Demo workspace",
+      role: "owner",
+      projects: [{ id: PROJECT.id, name: PROJECT.name, slug: PROJECT.slug, retentionDays: PROJECT.retentionDays }],
+    },
+  ],
+};
+
+const MEMBERS: Member[] = [
+  { userId: "demo-visitor", login: "visitor", name: "Demo visitor", avatarUrl: null, role: "owner", joinedAt: CREATED_AT },
+  { userId: "demo-lead", login: "support-lead", name: "Support lead", avatarUrl: null, role: "member", joinedAt: "2026-10-08T14:20:00.000Z" },
+];
+
+// --- Errors ---------------------------------------------------------------------
+
+function readOnly(): never {
+  throw new ApiError(403, "demo_read_only", "This demo is read-only. Run Pulse on your own machine to change things.");
+}
+
+function notFound(what: string): never {
+  throw new ApiError(404, "not_found", `The ${what} does not exist.`);
+}
+
+function invalid(field: string, message: string): never {
+  throw new ApiError(400, "validation_failed", message, { [field]: [message] });
+}
+
+function checkProject(projectId: string): void {
+  if (projectId !== DEMO_PROJECT_ID) {
+    notFound("project");
+  }
+}
+
+// --- Time -----------------------------------------------------------------------
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function parseTime(value: string, field: string): number {
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) {
+    invalid(field, "Use an RFC 3339 time, such as 2026-12-02T11:00:00Z.");
+  }
+
+  return ms;
+}
+
+/** The query's window: the 24 hours before `to`, which defaults to now. */
+function windowOf(query: { from?: string; to?: string }, now: number): { from: number; to: number } {
+  const to = query.to ? parseTime(query.to, "to") : now;
+  const from = query.from ? parseTime(query.from, "from") : to - DAY_MS;
+  if (from >= to) {
+    invalid("from", "The window must start before it ends.");
+  }
+
+  if (to - from > MAX_WINDOW_MS) {
+    invalid("from", "The window can be at most 92 days long.");
+  }
+
+  return { from, to };
+}
+
+/** A trace exists once it has ended, until the project's retention removes it. */
+function visible(plan: TracePlan, now: number): boolean {
+  return plan.startMs + plan.durationMs <= now && plan.startMs >= now - RETENTION_MS;
+}
+
+/**
+ * Long scans hand the main thread back every few milliseconds, so the page
+ * stays responsive, and stop as soon as their request is aborted.
+ */
+function slicer(signal?: AbortSignal): () => Promise<void> {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last > 10) {
+      await new Promise<void>((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          resolve();
+        };
+        channel.port2.postMessage(null);
+      });
+      last = performance.now();
+    }
+
+    signal?.throwIfAborted();
+  };
+}
+
+// --- Traces -----------------------------------------------------------------------
+
+const round = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+
+const summaries = new WeakMap<TracePlan, Trace>();
+
+/** A trace as lists return it. A trace is `error` if any of its spans failed. */
+function summary(plan: TracePlan): Trace {
+  const cached = summaries.get(plan);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  let errorCount = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cost = 0;
+  const models = new Set<string>();
+  for (const step of plan.steps) {
+    errorCount += step.status === "error" ? 1 : 0;
+    inputTokens += step.inputTokens ?? 0;
+    outputTokens += step.outputTokens ?? 0;
+    if (step.model !== null) {
+      models.add(step.model);
+      cost += costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+    }
+  }
+
+  const trace: Trace = {
+    traceId: traceIdOf(plan),
+    name: plan.name,
+    startedAt: iso(plan.startMs),
+    endedAt: iso(plan.startMs + plan.durationMs),
+    durationMs: plan.durationMs,
+    status: errorCount > 0 ? "error" : "ok",
+    userRef: plan.userRef,
+    sessionRef: plan.sessionRef,
+    tags: plan.tags,
+    spanCount: plan.steps.length,
+    errorCount,
+    inputTokens,
+    outputTokens,
+    costUsd: round(cost, 8),
+    models: [...models].sort(),
+  };
+  summaries.set(plan, trace);
+  return trace;
+}
+
+/** Newest first, then by trace id, so pages never repeat or skip a trace. */
+function newestFirst(a: Trace, b: Trace): number {
+  return Date.parse(b.startedAt) - Date.parse(a.startedAt) || (a.traceId < b.traceId ? 1 : a.traceId > b.traceId ? -1 : 0);
+}
+
+function cursorOf(trace: Trace): string {
+  return `${Date.parse(trace.startedAt).toString(36)}-${trace.traceId}`;
+}
+
+function parseCursor(cursor: string): { startMs: number; traceId: string } {
+  const match = /^([0-9a-z]{1,12})-([0-9a-f]{32})$/.exec(cursor);
+  if (match === null) {
+    invalid("cursor", "Use the nextCursor of the previous page.");
+  }
+
+  return { startMs: Number.parseInt(match[1]!, 36), traceId: match[2]! };
+}
+
+const nonEmpty = (value: string | undefined) => (value === undefined || value === "" ? undefined : value);
+
+function matcher(query: TraceQuery): (plan: TracePlan, trace: Trace) => boolean {
+  const status = nonEmpty(query.status);
+  if (status !== undefined && status !== "ok" && status !== "error") {
+    invalid("status", "Use ok or error.");
+  }
+
+  const tags = (query.tags ?? []).filter((tag) => tag !== "");
+  if (tags.length > 10) {
+    invalid("tag", "Filter by at most 10 tags.");
+  }
+
+  const provider = nonEmpty(query.provider)?.toLowerCase();
+  const model = nonEmpty(query.model);
+  const user = nonEmpty(query.user);
+  const session = nonEmpty(query.session);
+  const name = nonEmpty(query.name)?.toLowerCase();
+  return (plan, trace) =>
+    (status === undefined || trace.status === status) &&
+    (provider === undefined || plan.steps.some((step) => step.provider === provider)) &&
+    (model === undefined || trace.models.includes(model)) &&
+    tags.every((tag) => trace.tags.includes(tag)) &&
+    (user === undefined || trace.userRef === user) &&
+    (session === undefined || trace.sessionRef === session) &&
+    (name === undefined || plan.name.toLowerCase().includes(name));
+}
+
+/** The spans depth-first, children by start time. */
+function spansOf(plan: TracePlan): Span[] {
+  const children = plan.steps.map(() => [] as number[]);
+  for (const [index, step] of plan.steps.entries()) {
+    if (step.parent >= 0) {
+      children[step.parent]!.push(index);
+    }
+  }
+
+  const spans: Span[] = [];
+  const visit = (index: number, depth: number) => {
+    const step = plan.steps[index]!;
+    const startMs = plan.startMs + step.offsetMs;
+    spans.push({
+      spanId: spanIdOf(plan, index),
+      parentSpanId: step.parent >= 0 ? spanIdOf(plan, step.parent) : null,
+      depth,
+      kind: step.kind,
+      name: step.name,
+      startedAt: iso(startMs),
+      endedAt: iso(startMs + step.durationMs),
+      durationMs: step.durationMs,
+      status: step.status,
+      errorMessage: step.errorMessage,
+      provider: step.provider,
+      model: step.model,
+      inputTokens: step.inputTokens,
+      outputTokens: step.outputTokens,
+      costUsd: step.model === null ? null : costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0),
+    });
+    const order = children[index]!.sort((a, b) => plan.steps[a]!.offsetMs - plan.steps[b]!.offsetMs || a - b);
+    for (const child of order) {
+      visit(child, depth + 1);
+    }
+  };
+  visit(0, 0);
+  return spans;
+}
+
+// --- Metrics ------------------------------------------------------------------------
+
+export const INTERVAL_MS: Readonly<Record<MetricsInterval, number>> = {
+  "1m": MINUTE_MS,
+  "5m": 5 * MINUTE_MS,
+  "15m": 15 * MINUTE_MS,
+  "1h": HOUR_MS,
+  "6h": 6 * HOUR_MS,
+  "1d": DAY_MS,
+};
+
+/** Latency histogram bins grow by this ratio, so a percentile read from them is within about 9 %. */
+const BIN_RATIO = 1.18;
+const BINS = 110;
+const LOG_RATIO = Math.log(BIN_RATIO);
+
+interface Acc {
+  provider: string;
+  calls: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  totalMs: number;
+  bins: Uint32Array;
+}
+
+/** Statistics per model (and "" for all models) of one bucket. */
+type Bucket = Map<string, Acc>;
+
+function emptyAcc(provider: string): Acc {
+  return { provider, calls: 0, errors: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, totalMs: 0, bins: new Uint32Array(BINS) };
+}
+
+function accOf(bucket: Bucket, key: string, provider: string): Acc {
+  let acc = bucket.get(key);
+  if (acc === undefined) {
+    acc = emptyAcc(provider);
+    bucket.set(key, acc);
+  }
+
+  return acc;
+}
+
+function mergeInto(target: Acc, source: Acc): void {
+  target.calls += source.calls;
+  target.errors += source.errors;
+  target.inputTokens += source.inputTokens;
+  target.outputTokens += source.outputTokens;
+  target.costUsd += source.costUsd;
+  target.totalMs += source.totalMs;
+  for (let i = 0; i < BINS; i++) {
+    target.bins[i]! += source.bins[i]!;
+  }
+}
+
+function mergeBucket(target: Bucket, source: Bucket): void {
+  for (const [key, acc] of source) {
+    mergeInto(accOf(target, key, acc.provider), acc);
+  }
+}
+
+function percentile(acc: Acc, q: number): number | null {
+  if (acc.calls === 0) {
+    return null;
+  }
+
+  const rank = Math.max(1, Math.ceil(q * acc.calls));
+  let seen = 0;
+  for (let i = 0; i < BINS; i++) {
+    seen += acc.bins[i]!;
+    if (seen >= rank) {
+      return round(BIN_RATIO ** (i + 0.5), 2);
+    }
+  }
+
+  return null;
+}
+
+function statsOf(acc: Acc): CallStats {
+  return {
+    calls: acc.calls,
+    errors: acc.errors,
+    inputTokens: acc.inputTokens,
+    outputTokens: acc.outputTokens,
+    costUsd: round(acc.costUsd, 6),
+    avgMs: acc.calls === 0 ? null : round(acc.totalMs / acc.calls, 2),
+    p50Ms: percentile(acc, 0.5),
+    p95Ms: percentile(acc, 0.95),
+  };
+}
+
+/**
+ * Adds the model calls that started in [the minute of `from`, `to`) to their
+ * buckets. Calls are counted once their trace has ended, like the traces list.
+ */
+async function collect(
+  from: number,
+  to: number,
+  now: number,
+  bucketMs: number,
+  into: Map<number, Bucket>,
+  tick: () => Promise<void>,
+): Promise<void> {
+  const firstMinute = Math.floor(from / MINUTE_MS);
+  const lastMinute = Math.ceil(to / MINUTE_MS);
+  // A call can start a little after its trace, so traces from just before the window count too.
+  for (let minute = firstMinute - 3; minute < lastMinute; minute++) {
+    await tick();
+    for (const plan of tracesInMinute(minute)) {
+      if (!visible(plan, now)) {
+        continue;
+      }
+
+      for (const step of plan.steps) {
+        if (step.kind !== "llm" || step.model === null || step.provider === null) {
+          continue;
+        }
+
+        const called = Math.floor((plan.startMs + step.offsetMs) / MINUTE_MS);
+        if (called < firstMinute || called * MINUTE_MS >= to) {
+          continue;
+        }
+
+        const at = Math.floor((called * MINUTE_MS) / bucketMs) * bucketMs;
+        let bucket = into.get(at);
+        if (bucket === undefined) {
+          bucket = new Map();
+          into.set(at, bucket);
+        }
+
+        const inputTokens = step.inputTokens ?? 0;
+        const outputTokens = step.outputTokens ?? 0;
+        const cost = costUsd(step.model, inputTokens, outputTokens);
+        const bin = Math.min(BINS - 1, Math.max(0, Math.floor(Math.log(Math.max(1, step.durationMs)) / LOG_RATIO)));
+        for (const acc of [accOf(bucket, "", ""), accOf(bucket, step.model, step.provider)]) {
+          acc.calls += 1;
+          acc.errors += step.status === "error" ? 1 : 0;
+          acc.inputTokens += inputTokens;
+          acc.outputTokens += outputTokens;
+          acc.costUsd += cost;
+          acc.totalMs += step.durationMs;
+          acc.bins[bin]! += 1;
+        }
+      }
+    }
+  }
+}
+
+/** The finest interval with at most 200 points. */
+export function defaultInterval(windowMs: number): MetricsInterval {
+  const order: MetricsInterval[] = ["1m", "5m", "15m", "1h", "6h", "1d"];
+  return order.find((interval) => Math.ceil(windowMs / INTERVAL_MS[interval]) <= 200) ?? "1d";
+}
+
+// --- The API ----------------------------------------------------------------------------
+
+export interface DemoOptions {
+  /** The clock, in epoch milliseconds; tests pass a fixed one. */
+  now?: () => number;
+}
+
+export function createDemoApi(options: DemoOptions = {}): PulseApi {
+  const clock = options.now ?? Date.now;
+  // Hours whose calls can no longer change, summarised once.
+  const hours = new Map<number, Bucket>();
+
+  async function hourSummary(start: number, now: number, tick: () => Promise<void>): Promise<Bucket> {
+    const cached = hours.get(start);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const into = new Map<number, Bucket>();
+    await collect(start, start + HOUR_MS, now, HOUR_MS, into, tick);
+    const bucket = into.get(start) ?? new Map<string, Acc>();
+    hours.set(start, bucket);
+    return bucket;
+  }
+
+  const begin = (signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    return clock();
+  };
+
+  return {
+    async me(signal) {
+      begin(signal);
+      return ME;
+    },
+    async providers(signal) {
+      begin(signal);
+      return { github: false };
+    },
+    async signOut() {},
+
+    createOrganization: async () => readOnly(),
+    renameOrganization: async () => readOnly(),
+    async members(organizationId, signal) {
+      begin(signal);
+      if (organizationId !== DEMO_ORGANIZATION_ID) {
+        notFound("organisation");
+      }
+
+      return MEMBERS;
+    },
+    addMember: async () => readOnly(),
+    changeRole: async () => readOnly(),
+    removeMember: async () => readOnly(),
+
+    async projects(organizationId, signal) {
+      begin(signal);
+      if (organizationId !== DEMO_ORGANIZATION_ID) {
+        notFound("organisation");
+      }
+
+      return [PROJECT];
+    },
+    createProject: async () => readOnly(),
+    async project(projectId, signal) {
+      begin(signal);
+      checkProject(projectId);
+      return PROJECT;
+    },
+    updateProject: async () => readOnly(),
+
+    async keys(projectId, signal) {
+      const now = begin(signal);
+      checkProject(projectId);
+      const keys: ApiKey[] = [
+        { id: "key-production", name: "Production", prefix: "x7k2m4q6ab", createdAt: CREATED_AT, lastUsedAt: iso(now - (now % 4_000)), revokedAt: null },
+        { id: "key-staging", name: "Staging", prefix: "c3n5w5t2rd", createdAt: "2026-10-02T10:30:00.000Z", lastUsedAt: iso(now - (now % HOUR_MS)), revokedAt: null },
+        { id: "key-laptop", name: "Old laptop", prefix: "h6p4y2z7kf", createdAt: CREATED_AT, lastUsedAt: "2026-11-02T16:45:00.000Z", revokedAt: "2026-11-03T08:10:00.000Z" },
+      ];
+      return keys;
+    },
+    createKey: async () => readOnly(),
+    revokeKey: async () => readOnly(),
+
+    async traces(projectId, query, signal): Promise<TraceList> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const limit = query.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        invalid("limit", "Use a whole number from 1 to 100.");
+      }
+
+      const after = query.cursor ? parseCursor(query.cursor) : null;
+      const matches = matcher(query);
+      const tick = slicer(signal);
+      const from = Math.max(window.from, now - RETENTION_MS);
+      const to = Math.min(window.to, now);
+      const items: Trace[] = [];
+      for (let minute = Math.floor((to - 1) / MINUTE_MS); minute * MINUTE_MS + MINUTE_MS > from && items.length <= limit; minute--) {
+        await tick();
+        const found: Trace[] = [];
+        for (const plan of tracesInMinute(minute)) {
+          if (plan.startMs < from || plan.startMs >= to || !visible(plan, now)) {
+            continue;
+          }
+
+          const trace = summary(plan);
+          if (
+            after !== null &&
+            (plan.startMs > after.startMs || (plan.startMs === after.startMs && trace.traceId >= after.traceId))
+          ) {
+            continue;
+          }
+
+          if (matches(plan, trace)) {
+            found.push(trace);
+          }
+        }
+
+        items.push(...found.sort(newestFirst));
+      }
+
+      const page = items.slice(0, limit);
+      return { items: page, nextCursor: items.length > limit ? cursorOf(page[page.length - 1]!) : null };
+    },
+
+    async trace(projectId, traceId, _at, signal): Promise<TraceDetail> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const plan = findTrace(traceId);
+      if (plan === null || !visible(plan, now)) {
+        notFound("trace");
+      }
+
+      return { trace: summary(plan), metadata: plan.metadata, spans: spansOf(plan), truncated: false };
+    },
+
+    async spanContent(projectId, traceId, spanId, _at, signal): Promise<SpanContent> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const plan = findTrace(traceId);
+      if (plan === null || !visible(plan, now)) {
+        notFound("trace");
+      }
+
+      const index = plan.steps.findIndex((_, i) => spanIdOf(plan, i) === spanId);
+      if (index < 0) {
+        notFound("span");
+      }
+
+      const content = stepContent(plan, index);
+      return {
+        spanId,
+        input: content.input,
+        output: content.output,
+        attributes: Object.keys(content.attributes).length > 0 ? content.attributes : null,
+      };
+    },
+
+    async modelMetrics(projectId, query: MetricsQuery, signal): Promise<ModelMetrics> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const interval = query.interval ?? defaultInterval(window.to - window.from);
+      const intervalMs = INTERVAL_MS[interval];
+      if (intervalMs === undefined) {
+        invalid("interval", "Use 1m, 5m, 15m, 1h, 6h or 1d.");
+      }
+
+      if (Math.ceil((window.to - window.from) / intervalMs) > 500) {
+        invalid("interval", "That is more than 500 points; choose a longer interval or a shorter window.");
+      }
+
+      const tick = slicer(signal);
+      const oldest = now - RETENTION_MS;
+      const from = Math.max(window.from, oldest);
+      const to = Math.min(window.to, now);
+      const buckets = new Map<number, Bucket>();
+      if (intervalMs < HOUR_MS) {
+        await collect(from, to, now, intervalMs, buckets, tick);
+      } else {
+        // Whole hours that can no longer change come from their summaries; the edges are counted afresh.
+        for (let cursor = from; cursor < to; ) {
+          const hourStart = Math.floor(cursor / HOUR_MS) * HOUR_MS;
+          const hourEnd = Math.min(hourStart + HOUR_MS, to);
+          const settled = cursor === hourStart && hourEnd === hourStart + HOUR_MS && hourEnd + 10 * MINUTE_MS <= now;
+          if (settled && hourStart - 5 * MINUTE_MS >= oldest) {
+            const at = Math.floor(hourStart / intervalMs) * intervalMs;
+            let bucket = buckets.get(at);
+            if (bucket === undefined) {
+              bucket = new Map();
+              buckets.set(at, bucket);
+            }
+
+            mergeBucket(bucket, await hourSummary(hourStart, now, tick));
+          } else {
+            await collect(cursor, hourEnd, now, intervalMs, buckets, tick);
+          }
+
+          cursor = hourEnd;
+        }
+      }
+
+      const ordered = [...buckets.entries()].filter(([, bucket]) => bucket.size > 0).sort(([a], [b]) => a - b);
+      const totals = emptyAcc("");
+      const perModel = new Map<string, Acc>();
+      const series: MetricsPoint[] = [];
+      for (const [at, bucket] of ordered) {
+        for (const [key, acc] of bucket) {
+          if (key === "") {
+            mergeInto(totals, acc);
+            series.push({ at: iso(at), stats: statsOf(acc) });
+          } else {
+            mergeInto(accOf(perModel, key, acc.provider), acc);
+          }
+        }
+      }
+
+      const models: ModelSeries[] = [...perModel.entries()]
+        .sort(([a, x], [b, y]) => y.costUsd - x.costUsd || (a < b ? -1 : 1))
+        .slice(0, 100)
+        .map(([model, acc], rank) => ({
+          provider: acc.provider,
+          model,
+          totals: statsOf(acc),
+          series:
+            rank < 8
+              ? ordered.flatMap(([at, bucket]) => {
+                  const modelAcc = bucket.get(model);
+                  return modelAcc === undefined ? [] : [{ at: iso(at), stats: statsOf(modelAcc) }];
+                })
+              : [],
+        }));
+
+      return { from: iso(window.from), to: iso(window.to), interval, totals: statsOf(totals), series, models };
+    },
+  };
+}
