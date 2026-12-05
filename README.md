@@ -37,12 +37,26 @@ There is nothing to sign up for.
 | **Budget Guard** | A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out, recorded on every trace. | Next |
 | **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. It is read by rules in your browser, so no model key is needed and trace content is never sent to a model. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
 
-Privacy Shield, with what your app sends to the model and what Pulse receives:
+### Privacy Shield
+
+What your app sends to the model, and what Pulse receives:
 
 ```text
 Please refund order 1182 to card 4242 4242 4242 4242 and confirm to jane.doe@example.com or +1 202 555 0143.
 Please refund order 1182 to card <card:ffccijkmpd> and confirm to <email:onjkeoikol> or <phone:pcpcoccmao>.
 ```
+
+### Model Swap Simulator
+
+<a href="https://heek1.github.io/pulse/projects/demo/models/swap/"><img src="docs/media/swap.gif" width="880" alt="The Model Swap page re-pricing a day of the demo's model calls on claude-haiku-5-5, gemini-2.5-flash, gpt-4.1-nano and claude-sonnet-5-5 in turn. Two rows of dots compare the recorded cost with the cost on the chosen model, with the saving and the latency underneath."></a>
+
+### Ask Pulse
+
+<a href="https://heek1.github.io/pulse/projects/demo/ask/"><img src="docs/media/ask.gif" width="880" alt="Typing “most expensive traces tagged billing in the last 7 days” into Ask Pulse. The question becomes filters (list the traces, costliest first, last 7 days, tag billing) above the matching traces, and switching the order to slowest first lists them again."></a>
+
+### Audit log
+
+<a href="https://heek1.github.io/pulse/organizations/demo/#audit"><img src="docs/media/audit.gif" width="880" alt="Pressing “Verify the chain” in the audit log: the panel reads “Audit chain intact” with the newest hash, and the dots of the chain light up from the first entry to the newest."></a>
 
 ## The dashboard
 
