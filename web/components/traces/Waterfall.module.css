@@ -1,0 +1,272 @@
+.waterfall {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.title {
+  font-size: var(--text-md);
+}
+
+.tools {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.frame {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* Label, timeline and duration share one grid in the axis and in every row. */
+.axis,
+.row {
+  display: grid;
+  grid-template-columns: minmax(200px, 38%) minmax(0, 1fr) 80px;
+  align-items: center;
+}
+
+.axis {
+  height: 34px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.axisLabel {
+  padding-left: var(--space-4);
+  font-weight: 600;
+}
+
+.axisDuration {
+  padding-right: var(--space-4);
+  font-weight: 600;
+  text-align: right;
+}
+
+.axisTrack {
+  position: relative;
+  height: 100%;
+  margin: 0 var(--space-3);
+  container-type: inline-size;
+}
+
+/* A narrow timeline keeps only its ends, so labels never overlap. */
+@container (max-width: 320px) {
+  .tick:not(:first-child, [data-edge]) {
+    display: none;
+  }
+}
+
+.tick {
+  position: absolute;
+  top: 50%;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+
+.tick:first-child {
+  transform: translate(0, -50%);
+}
+
+.tick[data-edge] {
+  transform: translate(-100%, -50%);
+}
+
+.rows {
+  max-height: min(70vh, 900px);
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.row {
+  min-height: 34px;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: rgb(255 255 255 / 0.025);
+}
+
+.row[data-selected] {
+  background: var(--surface-raised);
+  box-shadow: inset 2px 0 0 var(--mint);
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding-right: var(--space-2);
+  margin-left: var(--space-2);
+}
+
+.toggle,
+.leaf {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+
+.toggle {
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.toggle svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 120ms var(--ease-out);
+}
+
+.toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row[data-error] .name {
+  color: #ff6961;
+}
+
+/* Quarter lines across every row, under the bars. */
+.track {
+  position: relative;
+  height: 34px;
+  margin: 0 var(--space-3);
+  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
+  background-size: 25% 100%;
+}
+
+.bar {
+  position: absolute;
+  top: 50%;
+  min-width: 2px;
+  height: 10px;
+  border-radius: 3px;
+  background: #6e6e73;
+  transform: translateY(-50%);
+}
+
+.row[data-selected] .bar {
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.5);
+}
+
+.duration {
+  padding-right: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.keys {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.keys kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 18px;
+  text-align: center;
+}
+
+@media (hover: none) {
+  .keys {
+    display: none;
+  }
+}
+
+/* On a phone the timeline runs under each label instead of beside it. */
+@media (max-width: 720px) {
+  .axis {
+    display: none;
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr) 72px;
+    grid-template-areas:
+      "label duration"
+      "track track";
+    padding-bottom: var(--space-2);
+  }
+
+  .label {
+    grid-area: label;
+  }
+
+  .duration {
+    grid-area: duration;
+  }
+
+  .track {
+    grid-area: track;
+    height: 8px;
+    margin: 2px var(--space-4) 0;
+    background-image: none;
+    background-color: var(--ground);
+    border-radius: 3px;
+  }
+
+  .bar {
+    height: 8px;
+  }
+
+  .rows {
+    max-height: none;
+  }
+}

@@ -81,6 +81,12 @@ with a fake GitHub that only your machine can reach:
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build
 ```
 
+**Traces** lists requests as they arrive, filtered by time, status, model, name,
+user, session or tag; a trace opens as a waterfall of its spans, with each
+step's input, output, tokens and cost. The dashboard is keyboard-first: `/`
+searches, `J` and `K` move through traces or spans, `Enter` opens, `←` and `→`
+fold a step, and `Esc` goes back.
+
 ## Repository layout
 
 ```

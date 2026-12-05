@@ -1,122 +1,131 @@
 "use client";
 
-import { useCallback } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FirstTrace } from "@/components/onboarding/FirstTrace";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
+import { TraceFilters } from "@/components/traces/TraceFilters";
+import { TraceTable } from "@/components/traces/TraceTable";
 import { Button } from "@/components/ui/Button";
-import { PageHeader, Table } from "@/components/ui/Page";
-import { Badge, EmptyState, ErrorState, NotFoundState, SkeletonRows } from "@/components/ui/States";
-import type { Trace } from "@/lib/api/types";
-import { formatAgo, formatCost, formatCount, formatDateTime, formatDuration } from "@/lib/format";
-import { modelColor } from "@/lib/modelColor";
+import { PageHeader } from "@/components/ui/Page";
+import { EmptyState, ErrorState, NotFoundState, Notice, SkeletonRows } from "@/components/ui/States";
+import { errorMessage } from "@/lib/api/client";
+import { plural } from "@/lib/format";
+import {
+  filtersFromParams,
+  filtersToParams,
+  hasNarrowingFilters,
+  RANGES,
+  rememberListHref,
+  windowFor,
+  type TraceFilters as Filters,
+} from "@/lib/traceFilters";
+import { useHotkeys } from "@/lib/useHotkeys";
 import { useQuery } from "@/lib/useQuery";
+import { useTraceFeed } from "@/lib/useTraceFeed";
 import styles from "./traces.module.css";
 
-function Models({ models }: { models: string[] }) {
-  if (models.length === 0) {
-    return <span className="muted">None</span>;
-  }
-
-  return (
-    <ul className={styles.models}>
-      {models.map((model) => (
-        <li key={model} className={styles.model}>
-          <span className={styles.swatch} style={{ background: modelColor(model) }} aria-hidden="true" />
-          {model}
-        </li>
-      ))}
-    </ul>
+/** Models seen in the window, for the model filter. */
+function useModelOptions(projectId: string | null, range: Filters["range"]): string[] {
+  const api = useApi();
+  const load = useCallback(
+    (signal: AbortSignal) => api.modelMetrics(projectId!, windowFor(range, Date.now()), signal),
+    [api, projectId, range],
   );
-}
-
-function TraceTable({ traces, now }: { traces: Trace[]; now: number }) {
-  return (
-    <Table label="Traces">
-      <thead>
-        <tr>
-          <th scope="col">Started</th>
-          <th scope="col">Name</th>
-          <th scope="col">Status</th>
-          <th scope="col" className={styles.right}>
-            Duration
-          </th>
-          <th scope="col" className={styles.right}>
-            Spans
-          </th>
-          <th scope="col" className={styles.right}>
-            Tokens
-          </th>
-          <th scope="col" className={styles.right}>
-            Cost
-          </th>
-          <th scope="col">Models</th>
-        </tr>
-      </thead>
-      <tbody>
-        {traces.map((trace) => (
-          <tr key={trace.traceId}>
-            <td>
-              <time dateTime={trace.startedAt} title={formatDateTime(trace.startedAt)}>
-                {formatAgo(trace.startedAt, now)}
-              </time>
-            </td>
-            <td className={styles.name}>{trace.name ?? <span className="muted">Unnamed</span>}</td>
-            <td>
-              {trace.status === "error" ? (
-                <Badge tone="error">{trace.errorCount === 1 ? "1 error" : `${trace.errorCount} errors`}</Badge>
-              ) : (
-                <Badge tone="live">OK</Badge>
-              )}
-            </td>
-            <td className={`${styles.right} num`}>{trace.durationMs === null ? "Running" : formatDuration(trace.durationMs)}</td>
-            <td className={`${styles.right} num`}>{formatCount(trace.spanCount)}</td>
-            <td className={`${styles.right} num`}>{formatCount(trace.inputTokens + trace.outputTokens)}</td>
-            <td className={`${styles.right} num`}>{formatCost(trace.costUsd)}</td>
-            <td>
-              <Models models={trace.models} />
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </Table>
-  );
+  const { data } = useQuery(projectId ? `model-options:${projectId}:${range}` : null, load);
+  return useMemo(() => [...new Set(data?.models.map((m) => m.model) ?? [])].sort(), [data]);
 }
 
 export default function TracesPage() {
-  const api = useApi();
   const context = useCurrentProject();
-  const projectId = context?.project.id;
-  const load = useCallback(
-    // The time of the answer, so "2 min ago" is measured from when the list was read.
-    async (signal: AbortSignal) => ({ list: await api.traces(projectId!, { limit: 50 }, signal), at: Date.now() }),
-    [api, projectId],
+  const projectId = context?.project.id ?? null;
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const query = params.toString();
+  const filters = useMemo(() => filtersFromParams(new URLSearchParams(query)), [query]);
+  const [live, setLive] = useState(true);
+  const feed = useTraceFeed(projectId, filters, live);
+  const models = useModelOptions(projectId, filters.range);
+  const search = useRef<HTMLInputElement>(null);
+
+  const setFilters = useCallback(
+    (next: Filters) => {
+      const nextQuery = filtersToParams(next).toString();
+      router.replace(nextQuery ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
+    },
+    [pathname, router],
   );
-  const { data, error, loading, refreshing, reload } = useQuery(projectId ? `traces:${projectId}` : null, load);
+
+  useEffect(() => rememberListHref(query ? `${pathname}?${query}` : pathname), [pathname, query]);
+
+  useHotkeys({
+    "/": (event) => {
+      event.preventDefault();
+      search.current?.focus();
+    },
+  });
 
   if (!context) {
     return <NotFoundState what="project" />;
   }
 
+  const rangeIndex = RANGES.findIndex((r) => r.value === filters.range);
+  const rangeLabel = RANGES[rangeIndex]?.label ?? "24 hours";
+  const longer = RANGES[rangeIndex + 1];
+  const filtered = hasNarrowingFilters(filters);
+
   return (
     <>
-      <PageHeader
-        title="Traces"
-        description={`Requests to ${context.project.name} in the last 24 hours, newest first.`}
-        actions={
-          <Button onClick={reload} busy={refreshing && !loading}>
-            Refresh
-          </Button>
-        }
+      <PageHeader title="Traces" description={`Requests to ${context.project.name} in the last ${rangeLabel}, newest first.`} />
+      <TraceFilters
+        filters={filters}
+        onChange={setFilters}
+        models={models}
+        live={live}
+        onLiveChange={setLive}
+        liveFailed={feed.liveFailed}
+        refreshing={feed.refreshing && !feed.loading}
+        onRefresh={feed.reload}
+        searchRef={search}
       />
-      {loading ? (
+
+      {feed.error !== undefined && feed.items.length === 0 ? (
+        <ErrorState error={feed.error} onRetry={feed.reload} />
+      ) : feed.loading && !feed.stale ? (
         <SkeletonRows rows={8} label="Loading traces" />
-      ) : error && !data ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : data && data.list.items.length > 0 ? (
-        <TraceTable traces={data.list.items} now={data.at} />
+      ) : feed.items.length > 0 ? (
+        <>
+          {feed.error !== undefined && <Notice tone="error">{errorMessage(feed.error)}</Notice>}
+          <TraceTable projectId={context.project.id} traces={feed.items} now={feed.at} added={feed.added} stale={feed.stale} />
+          <div className={styles.footer}>
+            <p className={styles.count} aria-live="polite">
+              {plural(feed.items.length, "trace")}
+              {feed.hasMore ? " so far" : ""}
+            </p>
+            {feed.hasMore && (
+              <Button onClick={feed.loadMore} busy={feed.loadingMore}>
+                Load more
+              </Button>
+            )}
+            <p className={styles.keys}>
+              <kbd>J</kbd> <kbd>K</kbd> move, <kbd>Enter</kbd> opens, <kbd>/</kbd> searches
+            </p>
+          </div>
+          {feed.moreError !== undefined && <Notice tone="error">{errorMessage(feed.moreError)}</Notice>}
+        </>
+      ) : filtered ? (
+        <EmptyState title="No traces match these filters">
+          <p>Nothing in the last {rangeLabel} matches{longer ? "" : ". Clear a filter to see more"}.</p>
+          {longer && (
+            <div>
+              <Button onClick={() => setFilters({ ...filters, range: longer.value })}>Search the last {longer.label}</Button>
+            </div>
+          )}
+        </EmptyState>
       ) : (
-        <EmptyState title="No traces in the last 24 hours">
+        <EmptyState title={`No traces in the last ${rangeLabel}`}>
           <p>Send one from Python and it shows up here within seconds.</p>
           <FirstTrace settingsHref={`/projects/${context.project.id}/settings`} />
         </EmptyState>

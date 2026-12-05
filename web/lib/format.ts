@@ -33,11 +33,16 @@ export function formatCost(usd: number, locale?: string): string {
 
 /** Durations: "0.4 ms", "842 ms", "1.84 s", "12.3 s", "2m 05s", "1h 02m". */
 export function formatDuration(ms: number): string {
+  if (ms <= 0) {
+    return "0 ms";
+  }
+
   if (ms < 1) {
     return `${ms.toFixed(1)} ms`;
   }
 
-  if (ms < SECOND) {
+  // 999.6 ms would round to "1000 ms".
+  if (ms < SECOND - 0.5) {
     return `${Math.round(ms)} ms`;
   }
 

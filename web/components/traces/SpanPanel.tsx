@@ -1,0 +1,174 @@
+"use client";
+
+import { useCallback, useEffect, useRef } from "react";
+import { useApi } from "@/components/providers/ApiProvider";
+import { CopyButton } from "@/components/ui/Copy";
+import { ErrorState, Notice, Skeleton } from "@/components/ui/States";
+import type { Span } from "@/lib/api/types";
+import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
+import { formatCost, formatCount, formatDuration } from "@/lib/format";
+import { useQuery } from "@/lib/useQuery";
+import { KindTag, ModelName } from "./Labels";
+import styles from "./SpanPanel.module.css";
+
+interface SpanPanelProps {
+  projectId: string;
+  traceId: string;
+  /** The trace's start, so the API reads only the days around it. */
+  at: string;
+  span: Span;
+  /** Where the waterfall starts, to show when the span began within the trace. */
+  traceStartMs: number;
+  onClose: () => void;
+}
+
+/** Content is shown as text only; it never becomes markup, a link or a style. */
+const NOT_CAPTURED = "Not captured. The SDK records content unless the app turns it off (capture_content=False).";
+
+function ContentView({ value, emptyText = NOT_CAPTURED }: { value: unknown; emptyText?: string }) {
+  if (isEmptyContent(value)) {
+    return <p className={styles.empty}>{emptyText}</p>;
+  }
+
+  const messages = asMessages(value);
+  if (messages) {
+    return (
+      <ol className={styles.messages}>
+        {messages.map((message, index) => (
+          <li key={index} className={styles.message} data-role={message.role}>
+            <span className={styles.role}>{message.role}</span>
+            <pre className={styles.text}>{message.text}</pre>
+          </li>
+        ))}
+      </ol>
+    );
+  }
+
+  return <pre className={styles.code}>{contentToText(value)}</pre>;
+}
+
+function ContentSection({
+  title,
+  value,
+  optional = false,
+  emptyText,
+}: {
+  title: string;
+  value: unknown;
+  optional?: boolean;
+  emptyText?: string;
+}) {
+  if (optional && isEmptyContent(value)) {
+    return null;
+  }
+
+  return (
+    <section className={styles.section}>
+      <div className={styles.sectionHead}>
+        <h3 className={styles.sectionTitle}>{title}</h3>
+        {!isEmptyContent(value) && <CopyButton text={contentToText(value)} label={`Copy ${title.toLowerCase()}`} />}
+      </div>
+      <ContentView value={value} emptyText={emptyText} />
+    </section>
+  );
+}
+
+export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose }: SpanPanelProps) {
+  const api = useApi();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const load = useCallback(
+    (signal: AbortSignal) => api.spanContent(projectId, traceId, span.spanId, at, signal),
+    [api, projectId, traceId, span.spanId, at],
+  );
+  const { data, error, loading, reload } = useQuery(`span:${traceId}:${span.spanId}`, load);
+  const startsAt = Date.parse(span.startedAt) - traceStartMs;
+  const tokens = (span.inputTokens ?? 0) + (span.outputTokens ?? 0);
+
+  // A new span starts at the top of the panel; on narrow screens, where the panel
+  // sits under the waterfall, the page scrolls to it.
+  useEffect(() => {
+    const panel = heading.current?.closest("aside");
+    panel?.scrollTo({ top: 0 });
+    if (panel && window.matchMedia("(max-width: 1279px)").matches) {
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      panel.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+    }
+  }, [span.spanId]);
+
+  return (
+    <aside className={styles.panel} aria-labelledby="span-title">
+      <div className={styles.head}>
+        <KindTag kind={span.kind} />
+        <h2 id="span-title" ref={heading} className={styles.title}>
+          {span.name}
+        </h2>
+        <button type="button" className={styles.close} onClick={onClose} aria-label="Close span details">
+          <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+            <path d="m3 3 6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      {span.status === "error" && <Notice tone="error">{span.errorMessage ?? "This step failed without a message."}</Notice>}
+
+      <dl className={styles.facts}>
+        <div>
+          <dt>Duration</dt>
+          <dd className="num">{formatDuration(span.durationMs)}</dd>
+        </div>
+        <div>
+          <dt>Starts at</dt>
+          <dd className="num">+{formatDuration(Math.max(startsAt, 0))}</dd>
+        </div>
+        {span.model && (
+          <div className={styles.wideFact}>
+            <dt>Model</dt>
+            <dd>
+              <ModelName model={span.model} />
+              {span.provider && <span className="muted"> · {span.provider}</span>}
+            </dd>
+          </div>
+        )}
+        {(span.inputTokens !== null || span.outputTokens !== null) && (
+          <div>
+            <dt>Tokens</dt>
+            <dd className="num" title={`${formatCount(span.inputTokens ?? 0)} in, ${formatCount(span.outputTokens ?? 0)} out`}>
+              {formatCount(tokens)}
+              <span className="muted">
+                {" "}
+                ({formatCount(span.inputTokens ?? 0)} in)
+              </span>
+            </dd>
+          </div>
+        )}
+        {span.costUsd !== null && (
+          <div>
+            <dt>Cost</dt>
+            <dd className="num">{formatCost(span.costUsd)}</dd>
+          </div>
+        )}
+      </dl>
+
+      {loading ? (
+        <div className={styles.loading} role="status" aria-label="Loading span content">
+          <Skeleton height={14} width="40%" />
+          <Skeleton height={64} />
+          <Skeleton height={14} width="40%" />
+          <Skeleton height={96} />
+        </div>
+      ) : error && !data ? (
+        <ErrorState error={error} onRetry={reload} title="The content could not be loaded" />
+      ) : data ? (
+        <>
+          <ContentSection title="Input" value={data.input} />
+          <ContentSection
+            title="Output"
+            value={data.output}
+            emptyText={span.status === "error" ? "No output: this step failed before it returned one." : undefined}
+          />
+          <ContentSection title="Attributes" value={data.attributes} optional />
+        </>
+      ) : null}
+    </aside>
+  );
+}
