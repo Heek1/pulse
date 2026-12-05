@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
@@ -19,7 +19,7 @@ import { listHrefFor, tracesHref } from "@/lib/traceFilters";
 import { useHotkeys } from "@/lib/useHotkeys";
 import { useQuery } from "@/lib/useQuery";
 import { timeline } from "@/lib/waterfall";
-import styles from "./trace.module.css";
+import styles from "./TraceView.module.css";
 
 const noSubscription = () => () => {};
 
@@ -42,12 +42,16 @@ function TraceSkeleton() {
   );
 }
 
-export default function TracePage() {
+/**
+ * One trace: its summary, context and waterfall, and the selected span's
+ * content. The page reads the trace id from its route (or, in the static
+ * demo, from `?id=`); `?at=` and `?span=` come from the address.
+ */
+export function TraceView({ traceId }: { traceId: string }) {
   const api = useApi();
   const router = useRouter();
   const context = useCurrentProject();
   const projectId = context?.project.id ?? null;
-  const { traceId } = useParams<{ traceId: string }>();
   const params = useSearchParams();
   const at = params.get("at") ?? undefined;
   const [selected, setSelected] = useState<string | null>(() => params.get("span"));

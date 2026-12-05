@@ -15,7 +15,9 @@ import { useApi } from "@/components/providers/ApiProvider";
 import type { ProjectContext } from "@/components/providers/MeProvider";
 import type { Me } from "@/lib/api/types";
 import { buildCommands, GROUPS, searchCommands, traceIdFrom, type Command } from "@/lib/commands";
+import { withBasePath } from "@/lib/demo/mode";
 import { plural, shortId } from "@/lib/format";
+import { traceIdHref } from "@/lib/traceFilters";
 import styles from "./CommandPalette.module.css";
 
 const noChanges = () => () => {};
@@ -64,7 +66,7 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
       group: "Traces",
       label: `Open trace ${shortId(traceId)}…`,
       hint: current.project.name,
-      href: `/projects/${encodeURIComponent(current.project.id)}/traces/${traceId}`,
+      href: traceIdHref(current.project.id, traceId),
     };
     return [jump, ...found];
   }, [commands, current, query]);
@@ -150,7 +152,7 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
     }
 
     if (newTab) {
-      window.open(command.href, "_blank", "noopener");
+      window.open(withBasePath(command.href), "_blank", "noopener");
     } else {
       router.push(command.href);
     }

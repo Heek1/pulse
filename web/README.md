@@ -28,6 +28,20 @@ paths, use `npx next dev --webpack`.
 | `npm run lint` | ESLint; any warning fails |
 | `npm test` | Unit tests (Vitest) |
 | `npm run build` | Production build (standalone server in `.next/standalone`) |
+| `npm run dev:demo` | The static demo with fast refresh, at http://localhost:3000/pulse |
+| `npm run build:demo` | The static demo as plain files in `out/`, served from `/pulse` |
+
+## The static demo
+
+The demo at https://heek1.github.io/pulse/ is this dashboard, built as static
+files that need no API. In the browser, `lib/demo/simulator.ts` generates the
+traffic of a support assistant, and `lib/demo/demoApi.ts` answers the
+dashboard's API from it. Nothing can be changed there. Files that belong to
+only one build are named `*.app.tsx` (the real dashboard) or `*.demo.tsx` (the
+demo). See [decision 0021](../docs/decisions/0021-static-demo.md).
+
+Set `NEXT_PUBLIC_BASE_PATH` to serve the demo from another path (an empty value
+serves it from the root).
 
 ## Layout
 
@@ -35,7 +49,8 @@ paths, use `npx next dev --webpack`.
 app/            routes: /sign-in, and the signed-in pages under (app)/
 components/     brand (logo, dot-matrix ECG), shell, ui primitives, providers
 lib/            API client and types, formats, model colours, security rules
-proxy.ts        API forwarding, session gate, CSP nonce and security headers
+lib/demo/       the simulator and the in-browser API of the static demo
+proxy.app.ts    API forwarding, session gate, CSP nonce and security headers
 e2e/            end-to-end tests and the fake GitHub they sign in with
 ```
 

@@ -18,6 +18,7 @@ import {
   type Beat,
   type Run,
 } from "@/lib/heartbeat";
+import { withBasePath } from "@/lib/demo/mode";
 import { traceHref } from "@/lib/traceFilters";
 import styles from "./Heartbeat.module.css";
 
@@ -465,7 +466,7 @@ export function Heartbeat({ projectId, traces, at, live, ready, stale = false }:
 
     const href = traceHref(projectId, trace);
     if (newTab) {
-      window.open(href, "_blank", "noopener");
+      window.open(withBasePath(href), "_blank", "noopener");
     } else {
       router.push(href);
     }

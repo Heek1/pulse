@@ -25,6 +25,26 @@
   padding: 0 var(--gutter);
 }
 
+/* The static demo says what it is, above everything else. */
+.demoBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--gutter);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.demoBar a {
+  color: var(--pulse);
+  font-weight: 600;
+}
+
 .brand {
   grid-area: brand;
   display: inline-flex;

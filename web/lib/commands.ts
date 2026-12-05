@@ -5,6 +5,7 @@
  */
 import type { ProjectContext } from "@/components/providers/MeProvider";
 import type { Me } from "./api/types";
+import { DEMO } from "./demo/mode";
 import { tracesHref } from "./traceFilters";
 
 export type CommandGroup = "Pages" | "Traces" | "Projects" | "Organisations" | "Account";
@@ -108,8 +109,12 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
       keywords: ["create", "organization", "team"],
       href: "/organizations/new",
     },
-    { id: "account:sign-out", group: "Account", label: "Sign out", keywords: ["log out", "logout"], action: "sign-out" },
   );
+  if (!DEMO) {
+    // The static demo has no session to end.
+    commands.push({ id: "account:sign-out", group: "Account", label: "Sign out", keywords: ["log out", "logout"], action: "sign-out" });
+  }
+
   return commands;
 }
 

@@ -1,4 +1,5 @@
 import type { SpanStatus, Trace, TraceQuery } from "@/lib/api/types";
+import { DEMO } from "@/lib/demo/mode";
 
 /** Time windows the traces list offers, newest first. */
 export const RANGES = [
@@ -128,7 +129,21 @@ export function mergeTraces(shown: Trace[], fresh: Trace[]): { items: Trace[]; a
 
 /** Link to one trace; `at` lets the API read only the days around its start. */
 export function traceHref(projectId: string, trace: Pick<Trace, "traceId" | "startedAt">): string {
-  return `/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(trace.traceId)}?at=${encodeURIComponent(trace.startedAt)}`;
+  return traceIdHref(projectId, trace.traceId, trace.startedAt);
+}
+
+/**
+ * Link to a trace by its id, with its start when known. The static demo has one
+ * page for every trace, which reads the id from the address (decision 0021).
+ */
+export function traceIdHref(projectId: string, traceId: string, at?: string): string {
+  const project = `/projects/${encodeURIComponent(projectId)}/traces`;
+  const when = at === undefined ? "" : `at=${encodeURIComponent(at)}`;
+  if (DEMO) {
+    return `${project}/view?id=${encodeURIComponent(traceId)}${when ? `&${when}` : ""}`;
+  }
+
+  return `${project}/${encodeURIComponent(traceId)}${when ? `?${when}` : ""}`;
 }
 
 /** Link to the traces list with filters, for tags, users and sessions shown elsewhere. */

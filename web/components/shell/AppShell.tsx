@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from "react";
 import { Logo } from "@/components/brand/Logo";
 import { CommandPalette } from "@/components/palette/CommandPalette";
 import { findProject, useMe } from "@/components/providers/MeProvider";
+import { DEMO, REPOSITORY_URL } from "@/lib/demo/mode";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { UserMenu } from "./UserMenu";
 import styles from "./Shell.module.css";
@@ -61,6 +62,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
+      {DEMO && (
+        <p className={styles.demoBar}>
+          <span>Live demo: a simulated support assistant sends traces as you watch. Nothing you change here is saved.</span>{" "}
+          <a href={REPOSITORY_URL}>Run Pulse yourself</a>
+        </p>
+      )}
       <header className={styles.bar}>
         <div className={styles.barInner}>
           <Link href="/" className={styles.brand} aria-label="Pulse home">
