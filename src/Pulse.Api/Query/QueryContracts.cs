@@ -48,6 +48,30 @@ internal sealed record TraceView(
 
 internal sealed record TraceListView(IReadOnlyList<TraceView> Items, string? NextCursor);
 
+/// <summary>Totals over the traces a filter matches (docs/decisions/0023).</summary>
+internal sealed record TraceTotalsView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    long Traces,
+    long ErrorTraces,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd,
+    double? P50Ms,
+    double? P95Ms)
+{
+    public static TraceTotalsView Create(TimeWindow window, TraceTotals totals) => new(
+        window.From,
+        window.To,
+        totals.Traces,
+        totals.ErrorTraces,
+        totals.InputTokens,
+        totals.OutputTokens,
+        totals.CostUsd,
+        totals.P50Ms is { } p50 ? Math.Round(p50, 2) : null,
+        totals.P95Ms is { } p95 ? Math.Round(p95, 2) : null);
+}
+
 /// <summary>A span in waterfall order, without its content.</summary>
 internal sealed record SpanView(
     string SpanId,
@@ -193,7 +217,7 @@ internal sealed record ModelSwapView(
 internal sealed record ModelSwapRequest(TimeWindow Window, string TargetProvider, string TargetModel, (string Provider, string Model)? Source);
 
 /// <summary>A parsed trace-list request.</summary>
-internal sealed record TraceListRequest(TraceFilter Filter, TraceCursor? After, int Limit);
+internal sealed record TraceListRequest(TraceFilter Filter, TraceOrder Order, TraceCursor? After, int Limit);
 
 /// <summary>
 /// Query-string parameters of the query API. Each parser returns <c>null</c> when
@@ -208,12 +232,51 @@ internal static class QueryInput
     public const int MaxModelLength = 128;
     public const int MaxTagLength = 64;
 
+    /// <summary>The highest <c>minCostUsd</c>, far above any one trace.</summary>
+    public const decimal MaxCostUsd = 1_000_000m;
+
+    /// <summary>The highest <c>minDurationMs</c>: the longest window.</summary>
+    public static readonly long MaxDurationMs = (long)TimeWindow.MaxLength.TotalMilliseconds;
+
     private static readonly DateTimeOffset Earliest = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Latest = new(9000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     public static IResult? TraceList(IQueryCollection query, DateTimeOffset now, out TraceListRequest request)
     {
         request = null!;
+        if (Traces(query, now, out var filter) is { } filterError)
+        {
+            return filterError;
+        }
+
+        if (Order(query, out var order) is { } orderError)
+        {
+            return orderError;
+        }
+
+        if (Limit(query, out var limit) is { } limitError)
+        {
+            return limitError;
+        }
+
+        if (Cursor(query, out var after) is { } cursorError)
+        {
+            return cursorError;
+        }
+
+        if (after is not null && order != TraceOrder.Newest)
+        {
+            return Invalid("cursor", "Only the newest-first order has further pages; a sorted list is the top of its window.");
+        }
+
+        request = new TraceListRequest(filter, order, after, limit);
+        return null;
+    }
+
+    /// <summary>The filter parameters that the trace list and the trace totals share.</summary>
+    public static IResult? Traces(IQueryCollection query, DateTimeOffset now, out TraceFilter filter)
+    {
+        filter = null!;
         if (Window(query, now, out var window) is { } windowError)
         {
             return windowError;
@@ -254,30 +317,29 @@ internal static class QueryInput
             return tagError;
         }
 
-        if (Limit(query, out var limit) is { } limitError)
+        if (MinDuration(query, out var minDuration) is { } durationError)
         {
-            return limitError;
+            return durationError;
         }
 
-        if (Cursor(query, out var after) is { } cursorError)
+        if (MinCost(query, out var minCost) is { } costError)
         {
-            return cursorError;
+            return costError;
         }
 
-        request = new TraceListRequest(
-            new TraceFilter
-            {
-                Window = window,
-                Status = status,
-                Provider = provider?.ToLowerInvariant(),
-                Model = model,
-                Tags = tags,
-                UserRef = userRef,
-                SessionRef = sessionRef,
-                NameContains = name,
-            },
-            after,
-            limit);
+        filter = new TraceFilter
+        {
+            Window = window,
+            Status = status,
+            Provider = provider?.ToLowerInvariant(),
+            Model = model,
+            Tags = tags,
+            UserRef = userRef,
+            SessionRef = sessionRef,
+            NameContains = name,
+            MinDuration = minDuration,
+            MinCostUsd = minCost,
+        };
         return null;
     }
 
@@ -432,6 +494,73 @@ internal static class QueryInput
         }
 
         status = parsed;
+        return null;
+    }
+
+    private static IResult? Order(IQueryCollection query, out TraceOrder order)
+    {
+        order = TraceOrder.Newest;
+        if (Single(query, "sort", out var text) is { } error)
+        {
+            return error;
+        }
+
+        switch (text)
+        {
+            case null or "newest":
+                return null;
+            case "slowest":
+                order = TraceOrder.Slowest;
+                return null;
+            case "costliest":
+                order = TraceOrder.Costliest;
+                return null;
+            default:
+                return Invalid("sort", "Use newest, slowest or costliest.");
+        }
+    }
+
+    private static IResult? MinDuration(IQueryCollection query, out TimeSpan? minDuration)
+    {
+        minDuration = null;
+        if (Single(query, "minDurationMs", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var milliseconds) || milliseconds > MaxDurationMs)
+        {
+            return Invalid("minDurationMs", $"A whole number of milliseconds from 0 to {MaxDurationMs}.");
+        }
+
+        minDuration = TimeSpan.FromMilliseconds(milliseconds);
+        return null;
+    }
+
+    private static IResult? MinCost(IQueryCollection query, out decimal? minCost)
+    {
+        minCost = null;
+        if (Single(query, "minCostUsd", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var usd) || usd > MaxCostUsd)
+        {
+            return Invalid("minCostUsd", "US dollars from 0 to 1000000, such as 0.05.");
+        }
+
+        minCost = usd;
         return null;
     }
 

@@ -135,6 +135,88 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
     }
 
     [Fact]
+    public async Task SortedLists_PutTheSlowestOrCostliestFirst_AndThresholdsNarrowThem()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var (quick, slow, pricey) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await SeedAsync(projectId,
+        [
+            Root(quick, Now.AddMinutes(-1), "quick"), // 1 s, $0.00028
+            Llm(quick, 2, 1, Now.AddMinutes(-1), 400, "openai", "gpt-4.1"),
+            Root(slow, Now.AddMinutes(-2), "slow") with { EndedAt = Now.AddMinutes(-2).AddSeconds(5) }, // 5 s, $0.0028
+            Llm(slow, 2, 1, Now.AddMinutes(-2), 400, "openai", "gpt-4.1", 1_000, 100),
+            Root(pricey, Now.AddMinutes(-3), "pricey") with { EndedAt = Now.AddMinutes(-3).AddSeconds(2) }, // 2 s, $0.28
+            Llm(pricey, 2, 1, Now.AddMinutes(-3), 400, "openai", "gpt-4.1", 100_000, 10_000),
+        ]);
+
+        Task<JsonElement> PageAsync(string query) => octocat.GetJsonAsync($"/v1/projects/{projectId}/traces?{query}", Ct);
+        async Task<List<string>> ListAsync(string query) => Ids(await PageAsync(query));
+
+        var (q, s, p) = (quick.ToString("N"), slow.ToString("N"), pricey.ToString("N"));
+        (await ListAsync("")).ShouldBe([q, s, p]);
+        (await ListAsync("sort=newest")).ShouldBe([q, s, p]);
+        (await ListAsync("sort=slowest")).ShouldBe([s, p, q]);
+        (await ListAsync("sort=costliest")).ShouldBe([p, s, q]);
+        (await ListAsync("minDurationMs=2000")).ShouldBe([s, p]);
+        (await ListAsync("minDurationMs=2001")).ShouldBe([s]);
+        (await ListAsync("minCostUsd=0.0028")).ShouldBe([s, p]);
+        (await ListAsync("minCostUsd=0.01&sort=slowest")).ShouldBe([p]);
+        (await ListAsync("sort=costliest&minDurationMs=3000")).ShouldBe([s]);
+
+        // A sorted list is the top of its window: one page, no cursor.
+        var top = await PageAsync("sort=slowest&limit=1");
+        Ids(top).ShouldBe([s]);
+        top.GetProperty("nextCursor").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        // A newest-first cursor does not carry over to another order.
+        var cursor = (await PageAsync("limit=1")).GetProperty("nextCursor").GetString();
+        var problem = await ShouldBeProblemAsync(
+            await octocat.GetAsync($"/v1/projects/{projectId}/traces?sort=costliest&cursor={cursor}", Ct), HttpStatusCode.BadRequest, "validation_failed");
+        problem.GetProperty("errors").TryGetProperty("cursor", out _).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task TheSummary_TotalsTheTracesAFilterMatches()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var (agent, quick, slow) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var lookup = new IngestTrace("lookup", "user-7", null, [], null);
+        await SeedAsync(projectId,
+        [
+            .. AgentTrace(agent, Now.AddSeconds(-10)), // 3 s, failed, user-42, 1600 + 700 tokens, $0.0088
+            Root(quick, Now.AddMinutes(-1), "lookup", lookup), // 1 s, $0.00028
+            Llm(quick, 2, 1, Now.AddMinutes(-1), 400, "openai", "gpt-4.1"),
+            Root(slow, Now.AddMinutes(-2), "lookup", lookup) with { EndedAt = Now.AddMinutes(-2).AddSeconds(6) }, // 6 s, $0.0028
+            Llm(slow, 2, 1, Now.AddMinutes(-2), 400, "openai", "gpt-4.1", 1_000, 100),
+        ]);
+
+        Task<JsonElement> SummaryAsync(string query) => octocat.GetJsonAsync($"/v1/projects/{projectId}/traces/summary?{query}", Ct);
+
+        var all = await SummaryAsync("");
+        (all.GetProperty("traces").GetInt64(), all.GetProperty("errorTraces").GetInt64()).ShouldBe((3L, 1L));
+        (all.GetProperty("inputTokens").GetInt64(), all.GetProperty("outputTokens").GetInt64()).ShouldBe((2_700L, 810L));
+        all.GetProperty("costUsd").GetDecimal().ShouldBe(0.01188m);
+        (all.GetProperty("p50Ms").GetDouble(), all.GetProperty("p95Ms").GetDouble()).ShouldBe((3_000d, 5_700d));
+        all.GetProperty("to").GetDateTimeOffset().ShouldBe(Now);
+        all.GetProperty("from").GetDateTimeOffset().ShouldBe(Now.AddDays(-1));
+
+        var user = await SummaryAsync("user=user-7");
+        (user.GetProperty("traces").GetInt64(), user.GetProperty("errorTraces").GetInt64()).ShouldBe((2L, 0L));
+        user.GetProperty("costUsd").GetDecimal().ShouldBe(0.00308m);
+        (user.GetProperty("p50Ms").GetDouble(), user.GetProperty("p95Ms").GetDouble()).ShouldBe((3_500d, 5_750d));
+
+        (await SummaryAsync("status=error")).GetProperty("traces").GetInt64().ShouldBe(1);
+        (await SummaryAsync("minCostUsd=0.001")).GetProperty("traces").GetInt64().ShouldBe(2);
+        (await SummaryAsync("provider=openai&minDurationMs=2000")).GetProperty("traces").GetInt64().ShouldBe(2);
+
+        var none = await SummaryAsync("user=nobody");
+        (none.GetProperty("traces").GetInt64(), none.GetProperty("costUsd").GetDecimal()).ShouldBe((0L, 0m));
+        none.GetProperty("p50Ms").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
     public async Task ATrace_HasItsSpanTree_AndSpanContentComesSeparately()
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);
@@ -329,6 +411,8 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
         [
             $"/v1/projects/{projectId}/traces",
             $"/v1/projects/{projectId}/traces?status=bogus",
+            $"/v1/projects/{projectId}/traces/summary",
+            $"/v1/projects/{projectId}/traces/summary?minCostUsd=bogus",
             $"/v1/projects/{projectId}/traces/{trace:N}",
             $"/v1/projects/{projectId}/traces/{trace:N}/spans/0000000000000002",
             $"/v1/projects/{projectId}/metrics/models",
@@ -373,6 +457,17 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
     [InlineData("traces?from=2026-01-01T00:00:00Z&to=2026-12-01T00:00:00Z", "from")]
     [InlineData("traces?user=a%01b", "user")]
     [InlineData("traces?tag=1&tag=2&tag=3&tag=4&tag=5&tag=6&tag=7&tag=8&tag=9&tag=10&tag=11", "tag")]
+    [InlineData("traces?sort=random", "sort")]
+    [InlineData("traces?sort=slowest&sort=newest", "sort")]
+    [InlineData("traces?minDurationMs=-1", "minDurationMs")]
+    [InlineData("traces?minDurationMs=1.5", "minDurationMs")]
+    [InlineData("traces?minDurationMs=7948800001", "minDurationMs")]
+    [InlineData("traces?minCostUsd=-0.1", "minCostUsd")]
+    [InlineData("traces?minCostUsd=1e3", "minCostUsd")]
+    [InlineData("traces?minCostUsd=1000000.01", "minCostUsd")]
+    [InlineData("traces/summary?status=maybe", "status")]
+    [InlineData("traces/summary?minDurationMs=soon", "minDurationMs")]
+    [InlineData("traces/summary?from=2026-01-01T00:00:00Z&to=2026-12-01T00:00:00Z", "from")]
     [InlineData("traces/4bf92f3577b34da6a3ce929d0e0e4736?at=soon", "at")]
     [InlineData("metrics/models?interval=2m", "interval")]
     [InlineData("metrics/models?interval=1m&from=2026-11-01T00:00:00Z", "interval")]
