@@ -1,0 +1,161 @@
+import type { SpanStatus, Trace, TraceQuery } from "@/lib/api/types";
+
+/** Time windows the traces list offers, newest first. */
+export const RANGES = [
+  { value: "1h", label: "1 hour", ms: 3_600_000 },
+  { value: "24h", label: "24 hours", ms: 86_400_000 },
+  { value: "7d", label: "7 days", ms: 7 * 86_400_000 },
+  { value: "30d", label: "30 days", ms: 30 * 86_400_000 },
+] as const;
+
+export type TraceRange = (typeof RANGES)[number]["value"];
+
+export const DEFAULT_RANGE: TraceRange = "24h";
+
+/** The API accepts up to 10 tags; longer values are not names anyone typed. */
+const MAX_TAGS = 10;
+const MAX_TEXT = 200;
+
+export interface TraceFilters {
+  range: TraceRange;
+  status?: SpanStatus;
+  model?: string;
+  name?: string;
+  user?: string;
+  session?: string;
+  tags: string[];
+}
+
+function text(value: string | null): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed.slice(0, MAX_TEXT) : undefined;
+}
+
+/** Reads filters from the page's query string; anything unknown is ignored. */
+export function filtersFromParams(params: Pick<URLSearchParams, "get" | "getAll">): TraceFilters {
+  const range = RANGES.find((r) => r.value === params.get("range"))?.value ?? DEFAULT_RANGE;
+  const status = params.get("status");
+  const tags = [...new Set(params.getAll("tag").map((tag) => text(tag)).filter((tag) => tag !== undefined))];
+  return {
+    range,
+    status: status === "ok" || status === "error" ? status : undefined,
+    model: text(params.get("model")),
+    name: text(params.get("name")),
+    user: text(params.get("user")),
+    session: text(params.get("session")),
+    tags: tags.slice(0, MAX_TAGS),
+  };
+}
+
+/** The query string for a set of filters, without defaults, so links stay short. */
+export function filtersToParams(filters: TraceFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters.range !== DEFAULT_RANGE) {
+    params.set("range", filters.range);
+  }
+
+  for (const key of ["status", "model", "name", "user", "session"] as const) {
+    const value = filters[key];
+    if (value) {
+      params.set(key, value);
+    }
+  }
+
+  for (const tag of filters.tags) {
+    params.append("tag", tag);
+  }
+
+  return params;
+}
+
+/** A stable key for a set of filters: equal filters give equal keys. */
+export function filtersKey(filters: TraceFilters): string {
+  return filtersToParams(filters).toString();
+}
+
+export function hasNarrowingFilters(filters: TraceFilters): boolean {
+  return Boolean(filters.status || filters.model || filters.name || filters.user || filters.session || filters.tags.length);
+}
+
+/** The window `[now - range, now)`, frozen so every page of one list reads the same window. */
+export function windowFor(range: TraceRange, now: number): { from: string; to: string } {
+  const ms = RANGES.find((r) => r.value === range)?.ms ?? RANGES[1].ms;
+  return { from: new Date(now - ms).toISOString(), to: new Date(now).toISOString() };
+}
+
+export function traceQuery(filters: TraceFilters, window: { from: string; to: string }, cursor?: string): TraceQuery {
+  return {
+    from: window.from,
+    to: window.to,
+    status: filters.status,
+    model: filters.model,
+    name: filters.name,
+    user: filters.user,
+    session: filters.session,
+    tags: filters.tags.length > 0 ? filters.tags : undefined,
+    limit: 50,
+    cursor,
+  };
+}
+
+/** Newest first, then by id: the order the API pages in. */
+export function compareTraces(a: Trace, b: Trace): number {
+  if (a.startedAt !== b.startedAt) {
+    return Date.parse(b.startedAt) - Date.parse(a.startedAt);
+  }
+
+  return a.traceId < b.traceId ? 1 : a.traceId > b.traceId ? -1 : 0;
+}
+
+/**
+ * Merges a fresh first page into the list already shown: new traces are added,
+ * traces seen before are replaced (a trace still receiving spans changes), and
+ * the order stays newest first. Returns the ids that were not there before.
+ */
+export function mergeTraces(shown: Trace[], fresh: Trace[]): { items: Trace[]; added: string[] } {
+  const byId = new Map(shown.map((trace) => [trace.traceId, trace]));
+  const added: string[] = [];
+  for (const trace of fresh) {
+    if (!byId.has(trace.traceId)) {
+      added.push(trace.traceId);
+    }
+
+    byId.set(trace.traceId, trace);
+  }
+
+  return { items: [...byId.values()].sort(compareTraces), added };
+}
+
+/** Link to one trace; `at` lets the API read only the days around its start. */
+export function traceHref(projectId: string, trace: Pick<Trace, "traceId" | "startedAt">): string {
+  return `/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(trace.traceId)}?at=${encodeURIComponent(trace.startedAt)}`;
+}
+
+/** Link to the traces list with filters, for tags, users and sessions shown elsewhere. */
+export function tracesHref(projectId: string, filters: Partial<TraceFilters> = {}): string {
+  const params = filtersToParams({ range: DEFAULT_RANGE, tags: [], ...filters });
+  const query = params.toString();
+  return `/projects/${encodeURIComponent(projectId)}/traces${query ? `?${query}` : ""}`;
+}
+
+const LIST_KEY = "pulse:traces-list";
+
+/** Remembers the list a trace was opened from, filters included, for the way back. */
+export function rememberListHref(href: string): void {
+  try {
+    sessionStorage.setItem(LIST_KEY, href);
+  } catch {
+    // Storage can be unavailable (private mode, quotas); the plain list is fine.
+  }
+}
+
+/** The remembered list for this project, or the plain list. */
+export function listHrefFor(projectId: string): string {
+  const plain = tracesHref(projectId);
+  try {
+    const saved = sessionStorage.getItem(LIST_KEY);
+    return saved !== null && (saved === plain || saved.startsWith(`${plain}?`)) ? saved : plain;
+  } catch {
+    return plain;
+  }
+}
