@@ -141,6 +141,7 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `GET /v1/projects/{id}/traces/{traceId}?at=` | One trace and its spans in waterfall order, without their content |
 | `GET /v1/projects/{id}/traces/{traceId}/spans/{spanId}?at=` | One span's `input`, `output` and `attributes` |
 | `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
+| `GET /v1/projects/{id}/metrics/privacy` | What the SDK's Privacy Shield masked, by kind, over time and by span name: counts only |
 | `GET /v1/projects/{id}/simulations/model-swap` | The window's model calls re-priced at another model's price |
 | `GET /v1/prices` | Every model Pulse can price, with its price now |
 
@@ -260,6 +261,49 @@ are aligned to UTC and only buckets with calls are listed. `models` holds the
 100 costliest models; only the 8 costliest have a `series` (the others an empty
 one). `p50Ms` and `p95Ms` come from latency histograms and are within about 9 %
 of the exact value; `avgMs` is exact; they are `null` without calls.
+
+### Privacy Shield metrics
+
+What the SDK's Privacy Shield masked before the spans were sent
+([decision 0025](../decisions/0025-privacy-shield-rollups.md)), read from hourly
+counts. No value, placeholder, trace or user is stored with them, so none can
+be returned.
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | As for traces, but the default is the 7 days before `to`; the window applies to the hour each span started |
+| `interval` | `1h`, `6h` or `1d`; default: the finest with at most 200 points; at most 500 points |
+
+```json
+GET /v1/projects/0193…/metrics/privacy
+{
+  "from": "2026-11-25T12:00:00Z", "to": "2026-12-02T12:00:00Z", "interval": "1h",
+  "masked": 9,
+  "kinds": [
+    { "kind": "phone", "masked": 4, "spans": 1 },
+    { "kind": "email", "masked": 3, "spans": 2 },
+    { "kind": "card", "masked": 1, "spans": 1 },
+    { "kind": "redact_failed", "masked": 1, "spans": 1 }
+  ],
+  "series": [
+    { "at": "2026-12-02T10:00:00Z", "masked": 4, "kinds": { "card": 1, "email": 3 } },
+    { "at": "2026-12-02T11:00:00Z", "masked": 5, "kinds": { "phone": 4, "redact_failed": 1 } }
+  ],
+  "spanNames": [
+    { "name": "refund", "masked": 5, "kinds": { "phone": 4, "redact_failed": 1 } },
+    { "name": "answer_ticket", "masked": 4, "kinds": { "email": 3, "card": 1 } }
+  ]
+}
+```
+
+`masked` counts values the SDK replaced and `spans` the spans in which it
+replaced at least one. A kind is a built-in detector (`email`, `phone`, `card`,
+`iban`, `secret`, `jwt`), the name of a custom pattern, or `redact_failed`:
+strings the SDK dropped because the app's `redact` hook raised. `kinds` lists
+the 64 most masked kinds. The series breaks out only the 8 most masked kinds,
+and its `masked` is the bucket's total. `spanNames` lists the 10 span names
+with the most masked values. Buckets are aligned to UTC, and only buckets
+with masked values are listed.
 
 ### Model swap simulation
 

@@ -87,6 +87,7 @@ model_prices   (provider, model, valid_from, input_per_mtok, output_per_mtok)
 rollups_minute (project_id, bucket, provider, model, calls, errors,
                 input_tokens, output_tokens, cost_usd, duration_ms_sum,
                 latency_histogram int[])
+privacy_rollups_hour (project_id, bucket, kind, span_name, masked, spans)   -- counts only, decision 0025
 alert_rules    (id, project_id, metric, window, op, threshold, channel, enabled)
 alert_events   (id, rule_id, fired_at, value, resolved_at)
 scores         (project_id, trace_id, span_id, name, value, source: rule|judge|human, created_at)   -- v1.0
@@ -122,7 +123,7 @@ sequenceDiagram
     W->>R: XREADGROUP (count 50, block 1 s)
     W->>W: price spans, build trace updates
     W->>DB: COPY into staging → INSERT … ON CONFLICT DO NOTHING
-    W->>DB: upsert traces, rollups_minute
+    W->>DB: upsert traces, rollups_minute, privacy_rollups_hour
     W->>R: XACK
     W-->>W: evaluate alert rules, PUBLISH live events
 ```

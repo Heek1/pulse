@@ -18,7 +18,9 @@ public sealed record StoredSpan(
     string? Model,
     int? InputTokens,
     int? OutputTokens,
-    decimal? CostUsd);
+    decimal? CostUsd,
+    string Name = "",
+    IReadOnlyDictionary<string, int>? Masked = null);
 
 /// <summary>Identifies a trace row (its partition columns included).</summary>
 public sealed record TraceKey(Guid ProjectId, Guid TraceId, DateOnly Day, short RetentionDays);
@@ -48,6 +50,15 @@ public sealed record RollupIncrement(
     decimal CostUsd,
     double DurationMsSum,
     IReadOnlyList<int> LatencyHistogram);
+
+/// <summary>Identifies an hourly Privacy Shield rollup row: one kind of masked value in spans of one name.</summary>
+public sealed record PrivacyKey(Guid ProjectId, DateTimeOffset Bucket, string Kind, string SpanName);
+
+/// <summary>What one batch adds to an hourly Privacy Shield rollup row.</summary>
+/// <param name="Key">The row: project, hour, kind and span name.</param>
+/// <param name="Masked">Values of the kind the SDK replaced.</param>
+/// <param name="Spans">Spans in which it replaced at least one.</param>
+public sealed record PrivacyIncrement(PrivacyKey Key, long Masked, int Spans);
 
 /// <summary>
 /// Turns the spans a batch actually inserted into increments for the trace and
@@ -95,6 +106,30 @@ public static class IngestAggregator
                     g.Sum(s => s.DurationMs),
                     LatencyHistogram.Create(g.Select(s => s.DurationMs)))),
         ];
+    }
+
+    /// <summary>
+    /// Hourly counts of what the SDK's Privacy Shield masked, by kind and span name
+    /// (docs/decisions/0025). Only the counts the span carries are used; values never reach Pulse.
+    /// </summary>
+    public static IReadOnlyList<PrivacyIncrement> Privacy(IEnumerable<StoredSpan> inserted)
+    {
+        ArgumentNullException.ThrowIfNull(inserted);
+        return
+        [
+            .. inserted
+                .Where(s => s.Masked is { Count: > 0 })
+                .SelectMany(s => s.Masked!.Select(m => (Key: new PrivacyKey(s.ProjectId, HourOf(s.StartedAt), m.Key, s.Name), Count: m.Value)))
+                .GroupBy(m => m.Key)
+                .Select(g => new PrivacyIncrement(g.Key, g.Sum(m => (long)m.Count), g.Count())),
+        ];
+    }
+
+    /// <summary>The UTC hour a span started in.</summary>
+    public static DateTimeOffset HourOf(DateTimeOffset value)
+    {
+        var utc = value.ToUniversalTime();
+        return new DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, TimeSpan.Zero);
     }
 
     /// <summary>The UTC minute a span started in.</summary>

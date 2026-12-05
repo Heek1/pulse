@@ -54,9 +54,13 @@ public sealed class DatabaseMigrationTests(InfrastructureFixture infrastructure)
         await MigrateAsync();
 
         var tables = await QueryListAsync(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name NOT LIKE '%\\_r%'");
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name !~ '_r[0-9]'");
 
-        string[] expected = ["organizations", "users", "memberships", "projects", "api_keys", "model_prices", "audit_entries", "audit_heads", "traces", "spans", "rollups_minute"];
+        string[] expected =
+        [
+            "organizations", "users", "memberships", "projects", "api_keys", "model_prices", "audit_entries", "audit_heads",
+            "traces", "spans", "rollups_minute", "privacy_rollups_hour",
+        ];
         expected.ShouldBeSubsetOf(tables);
     }
 

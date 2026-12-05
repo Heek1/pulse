@@ -68,6 +68,33 @@ public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) :
     }
 
     [Fact]
+    public async Task MaskedCounts_AreRolledUpPerHour_OnceEvenWhenTheBatchIsRedelivered()
+    {
+        var spans = AgentTrace();
+        using var masked = JsonDocument.Parse("""{"pulse.privacy.email": 2, "pulse.privacy.card": 1, "pulse.privacy.Nope": 5, "temperature": 0.2}""");
+        using var more = JsonDocument.Parse("""{"pulse.privacy.email": 1}""");
+        spans[1] = spans[1] with { Attributes = masked.RootElement.Clone() };
+        spans[2] = spans[2] with { Attributes = more.RootElement.Clone() };
+        var envelope = Envelope(spans);
+
+        await Writer.WriteAsync([envelope], Ct);
+        await Writer.WriteAsync([envelope], Ct);
+
+        var rows = new List<(DateTime Bucket, string Kind, string Name, long Masked, int Spans)>();
+        await using (var command = DataSource.CreateCommand("SELECT bucket, kind, span_name, masked, spans FROM privacy_rollups_hour ORDER BY kind"))
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                rows.Add((reader.GetFieldValue<DateTime>(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetInt32(4)));
+            }
+        }
+
+        var hour = IngestAggregator.HourOf(spans[1].StartedAt).UtcDateTime;
+        rows.ShouldBe([(hour, "card", "chat.completions", 1L, 1), (hour, "email", "chat.completions", 3L, 2)]);
+    }
+
+    [Fact]
     public async Task SpansOfOneTrace_ArrivingOnDifferentDays_ShareOneTraceRowAndPartition()
     {
         var spans = AgentTrace();

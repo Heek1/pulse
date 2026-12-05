@@ -12,8 +12,8 @@ namespace Pulse.Data.Ingest;
 /// <summary>
 /// Stores accepted batches. In one transaction it binary-<c>COPY</c>s the spans into
 /// a staging table, inserts them with <c>ON CONFLICT DO NOTHING … RETURNING</c>,
-/// and upserts trace and per-minute rollup rows computed <em>only from the rows
-/// that were actually inserted</em>. Writing the same batch twice therefore
+/// and upserts trace, per-minute model and hourly Privacy Shield rollup rows
+/// computed <em>only from the rows that were actually inserted</em>. Writing the same batch twice therefore
 /// changes nothing — no duplicate spans, no double-counted tokens or cost.
 /// </summary>
 public sealed partial class SpanBatchWriter(
@@ -86,6 +86,7 @@ public sealed partial class SpanBatchWriter(
 
         await UpsertTracesAsync(connection, IngestAggregator.Traces(inserted), traceInfo, cancellationToken);
         await UpsertRollupsAsync(connection, IngestAggregator.Rollups(inserted), cancellationToken);
+        await UpsertPrivacyAsync(connection, IngestAggregator.Privacy(inserted), cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
         LogWritten(logger, received, inserted.Count, expired);
@@ -133,7 +134,11 @@ public sealed partial class SpanBatchWriter(
             SELECT {SpanColumns} FROM {StagingTable}
             ON CONFLICT DO NOTHING
             RETURNING project_id, retention_days, day, trace_id, span_id, kind, started_at, ended_at, duration_ms,
-                      status, provider, model, input_tokens, output_tokens, cost_usd
+                      status, provider, model, input_tokens, output_tokens, cost_usd, name,
+                      CASE WHEN jsonb_typeof(attributes) = 'object' THEN
+                          (SELECT jsonb_object_agg(a.key, a.value) FROM jsonb_each(attributes) AS a
+                           WHERE starts_with(a.key, '{PrivacyCounts.Prefix}'))
+                      END
             """,
             connection);
 
@@ -156,7 +161,9 @@ public sealed partial class SpanBatchWriter(
                 reader.IsDBNull(11) ? null : reader.GetString(11),
                 reader.IsDBNull(12) ? null : reader.GetInt32(12),
                 reader.IsDBNull(13) ? null : reader.GetInt32(13),
-                reader.IsDBNull(14) ? null : reader.GetDecimal(14)));
+                reader.IsDBNull(14) ? null : reader.GetDecimal(14),
+                reader.GetString(15),
+                PrivacyCounts.Read(reader.IsDBNull(16) ? null : reader.GetString(16))));
         }
 
         return inserted;
@@ -266,6 +273,32 @@ public sealed partial class SpanBatchWriter(
             "histogram",
             rollups.Select(r => "{" + string.Join(',', r.LatencyHistogram.Select(c => c.ToString(CultureInfo.InvariantCulture))) + "}"),
             NpgsqlDbType.Text));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task UpsertPrivacyAsync(NpgsqlConnection connection, IReadOnlyList<PrivacyIncrement> rows, CancellationToken cancellationToken)
+    {
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO privacy_rollups_hour (project_id, bucket, kind, span_name, masked, spans)
+            SELECT * FROM unnest(@project, @bucket, @kind, @name, @masked, @spans)
+            ON CONFLICT (project_id, bucket, kind, span_name) DO UPDATE SET
+                masked = privacy_rollups_hour.masked + EXCLUDED.masked,
+                spans  = privacy_rollups_hour.spans + EXCLUDED.spans
+            """,
+            connection);
+
+        command.Parameters.Add(Array("project", rows.Select(r => r.Key.ProjectId), NpgsqlDbType.Uuid));
+        command.Parameters.Add(Array("bucket", rows.Select(r => r.Key.Bucket.UtcDateTime), NpgsqlDbType.TimestampTz));
+        command.Parameters.Add(Array("kind", rows.Select(r => r.Key.Kind), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("name", rows.Select(r => r.Key.SpanName), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("masked", rows.Select(r => r.Masked), NpgsqlDbType.Bigint));
+        command.Parameters.Add(Array("spans", rows.Select(r => r.Spans), NpgsqlDbType.Integer));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
