@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Heartbeat } from "@/components/heartbeat/Heartbeat";
 import { FirstTrace } from "@/components/onboarding/FirstTrace";
 import { useApi } from "@/components/providers/ApiProvider";
@@ -38,13 +38,36 @@ function useModelOptions(projectId: string | null, range: Filters["range"]): str
   return useMemo(() => [...new Set(data?.models.map((m) => m.model) ?? [])].sort(), [data]);
 }
 
+/**
+ * The header stays outside the part that reads the filters from the address.
+ * The static demo builds this page before any address exists: from the
+ * Suspense boundary down it shows the default traces view until the scripts
+ * run, while the header is ready in the HTML and never redrawn.
+ */
 export default function TracesPage() {
   const context = useCurrentProject();
-  const projectId = context?.project.id ?? null;
+  if (!context) {
+    return <NotFoundState what="project" />;
+  }
+
+  const projectId = context.project.id;
+  return (
+    <>
+      <PageHeader title="Traces" description={`Requests to ${context.project.name}, newest first.`} />
+      <Suspense fallback={<Traces projectId={projectId} query="" />}>
+        <TracesFromAddress projectId={projectId} />
+      </Suspense>
+    </>
+  );
+}
+
+function TracesFromAddress({ projectId }: { projectId: string }) {
+  return <Traces projectId={projectId} query={useSearchParams().toString()} />;
+}
+
+function Traces({ projectId, query }: { projectId: string; query: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const params = useSearchParams();
-  const query = params.toString();
   const filters = useMemo(() => filtersFromParams(new URLSearchParams(query)), [query]);
   const [live, setLive] = useState(true);
   const feed = useTraceFeed(projectId, filters, live);
@@ -68,10 +91,6 @@ export default function TracesPage() {
     },
   });
 
-  if (!context) {
-    return <NotFoundState what="project" />;
-  }
-
   const rangeIndex = RANGES.findIndex((r) => r.value === filters.range);
   const rangeLabel = RANGES[rangeIndex]?.label ?? "24 hours";
   const longer = RANGES[rangeIndex + 1];
@@ -79,9 +98,8 @@ export default function TracesPage() {
 
   return (
     <>
-      <PageHeader title="Traces" description={`Requests to ${context.project.name} in the last ${rangeLabel}, newest first.`} />
       <Heartbeat
-        projectId={context.project.id}
+        projectId={projectId}
         traces={feed.items}
         at={feed.at}
         live={live}
@@ -107,7 +125,7 @@ export default function TracesPage() {
       ) : feed.items.length > 0 ? (
         <>
           {feed.error !== undefined && <Notice tone="error">{errorMessage(feed.error)}</Notice>}
-          <TraceTable projectId={context.project.id} traces={feed.items} now={feed.at} added={feed.added} stale={feed.stale} />
+          <TraceTable projectId={projectId} traces={feed.items} now={feed.at} added={feed.added} stale={feed.stale} />
           <div className={styles.footer}>
             <p className={styles.count} aria-live="polite">
               {plural(feed.items.length, "trace")}
@@ -136,7 +154,7 @@ export default function TracesPage() {
       ) : (
         <EmptyState title={`No traces in the last ${rangeLabel}`}>
           <p>Send one from Python and it shows up here within seconds.</p>
-          <FirstTrace settingsHref={`/projects/${context.project.id}/settings`} />
+          <FirstTrace settingsHref={`/projects/${projectId}/settings`} />
         </EmptyState>
       )}
     </>

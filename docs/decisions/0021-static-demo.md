@@ -53,6 +53,17 @@ while you watch. The same data should also feed the real stack (`make demo`).
       demo.
   - The real dashboard's bundles therefore contain none of the simulator. The
     demo contains no proxy, cookies or per-request rendering.
+- **Pages are built as HTML, frame first.** The demo knows its visitor up
+  front (`KnownMeProvider`), so the static files already contain the shell and
+  each page's header, and the largest text on screen is painted before any
+  script runs.
+  - A page that reads its filters from the address renders that part under a
+    Suspense boundary. In the HTML, the boundary holds the default view (the
+    static build has no address yet), and the browser redraws it with the real
+    filters.
+  - The page header stays outside the boundary, so it is never redrawn. That
+    is also why the header does not name the time range: the range picker
+    below it shows it.
 - **Trace pages in the demo are `traces/view?id=`.** A static export must
   build every dynamic route ahead of time, which is impossible for trace ids.
   `traceHref` returns this form in the demo build; links opened in a new tab
@@ -76,6 +87,13 @@ while you watch. The same data should also feed the real stack (`make demo`).
 - Searching 30 days for something that does not exist takes a few seconds in
   the browser; the page stays responsive meanwhile. Other views answer in
   milliseconds once their hours are summarised.
+- Lighthouse on a throttled phone: 100 for the front page and the traces list,
+  99 for Models. A single trace (`traces/view?id=`) can only be drawn once the
+  scripts have run, because its content depends on the id; it scores about 76.
+- Next.js preloads fonts only for page files with one extension
+  (`get-preloadable-fonts.js` strips `.tsx`, not `.demo.tsx`), so the demo's
+  own pages load fonts from the stylesheet instead. The scores above include
+  that.
 - On Windows, `next build` writes the export's prefetch files into folders
   instead of the flat names the client asks for, so prefetching misses locally
   and pages load on click instead. CI and the Pages deployment build on Linux,

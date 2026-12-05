@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import { TimeChart } from "@/components/charts/TimeChart";
 import { ModelTable } from "@/components/models/ModelTable";
 import { useApi } from "@/components/providers/ApiProvider";
@@ -37,18 +37,41 @@ interface Kept {
   data: ModelMetrics;
 }
 
+/**
+ * The header stays outside the part that reads the filters from the address.
+ * The static demo builds this page before any address exists: from the
+ * Suspense boundary down it shows the default models view until the scripts
+ * run, while the header is ready in the HTML and never redrawn.
+ */
 export default function ModelsPage() {
   const context = useCurrentProject();
-  const projectId = context?.project.id ?? null;
+  if (!context) {
+    return <NotFoundState what="project" />;
+  }
+
+  const projectId = context.project.id;
+  return (
+    <>
+      <PageHeader title="Models" description={`Spend, speed and errors of the models ${context.project.name} called.`} />
+      <Suspense fallback={<ModelsBody projectId={projectId} query="" />}>
+        <ModelsBodyFromAddress projectId={projectId} />
+      </Suspense>
+    </>
+  );
+}
+
+function ModelsBodyFromAddress({ projectId }: { projectId: string }) {
+  return <ModelsBody projectId={projectId} query={useSearchParams().toString()} />;
+}
+
+function ModelsBody({ projectId, query }: { projectId: string; query: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const params = useSearchParams();
-  const query = params.toString();
   const view = useMemo(() => modelsViewFromParams(new URLSearchParams(query)), [query]);
   const api = useApi();
 
   const load = useCallback(
-    (signal: AbortSignal) => api.modelMetrics(projectId!, windowFor(view.range, Date.now()), signal),
+    (signal: AbortSignal) => api.modelMetrics(projectId, windowFor(view.range, Date.now()), signal),
     [api, projectId, view.range],
   );
   const metrics = useQuery(projectId ? `models:${projectId}:${view.range}` : null, load);
@@ -67,10 +90,6 @@ export default function ModelsPage() {
     [pathname, router],
   );
 
-  if (!context) {
-    return <NotFoundState what="project" />;
-  }
-
   const shown = metrics.data ?? (kept?.projectId === projectId ? kept.data : undefined);
   const stale = shown !== undefined && (metrics.data === undefined || (metrics.refreshing && !metrics.loading));
   const rangeIndex = RANGES.findIndex((r) => r.value === view.range);
@@ -81,11 +100,6 @@ export default function ModelsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Models"
-        description={`Spend, speed and errors of the models ${context.project.name} called in the last ${rangeLabel}.`}
-      />
-
       <div className={styles.toolbar}>
         <RangePicker value={view.range} onChange={(range) => setView({ ...view, range })} />
         <Select
@@ -134,12 +148,12 @@ export default function ModelsPage() {
           </p>
           <div className={styles.emptyActions}>
             {longer && <Button onClick={() => setView({ range: longer.value })}>Look at the last {longer.label}</Button>}
-            <ButtonLink href={tracesHref(context.project.id, { range: view.range })}>Open traces</ButtonLink>
+            <ButtonLink href={tracesHref(projectId, { range: view.range })}>Open traces</ButtonLink>
           </div>
         </EmptyState>
       ) : (
         <Models
-          projectId={context.project.id}
+          projectId={projectId}
           data={shown}
           view={view}
           stale={stale}
