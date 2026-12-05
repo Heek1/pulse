@@ -151,6 +151,32 @@ internal sealed record ModelMetricsView(
     private static PointView Point(MetricsPoint point) => new(point.At, StatsView.From(point.Stats));
 }
 
+internal sealed record PrivacyKindView(string Kind, long Masked, long Spans);
+
+internal sealed record PrivacyPointView(DateTimeOffset At, long Masked, IReadOnlyDictionary<string, long> Kinds);
+
+internal sealed record PrivacySpanNameView(string Name, long Masked, IReadOnlyDictionary<string, long> Kinds);
+
+/// <summary>What the SDK's Privacy Shield masked, by kind, over time and by span name: counts only (docs/decisions/0025).</summary>
+internal sealed record PrivacyMetricsView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    string Interval,
+    long Masked,
+    IReadOnlyList<PrivacyKindView> Kinds,
+    IReadOnlyList<PrivacyPointView> Series,
+    IReadOnlyList<PrivacySpanNameView> SpanNames)
+{
+    public static PrivacyMetricsView Create(PrivacyReport report) => new(
+        report.Window.From,
+        report.Window.To,
+        report.Interval.Name,
+        report.Masked,
+        [.. report.Kinds.Select(k => new PrivacyKindView(k.Kind, k.Masked, k.Spans))],
+        [.. report.Series.Select(p => new PrivacyPointView(p.At, p.Masked, p.Kinds))],
+        [.. report.SpanNames.Select(n => new PrivacySpanNameView(n.Name, n.Masked, n.Kinds))]);
+}
+
 /// <summary>A model's list price now.</summary>
 internal sealed record PriceView(string Provider, string Model, decimal InputPerMTok, decimal OutputPerMTok)
 {
@@ -381,6 +407,45 @@ internal static class QueryInput
         if (!MetricsInterval.TryParse(name, out interval))
         {
             return Invalid("interval", "Use " + string.Join(", ", MetricsInterval.All.Select(i => i.Name)) + ".");
+        }
+
+        return interval.Points(window) > MetricsInterval.MaxPoints
+            ? Invalid("interval", $"At most {MetricsInterval.MaxPoints} points per series; choose a longer interval.")
+            : null;
+    }
+
+    /// <summary>The window Privacy Shield metrics cover when none is given.</summary>
+    public static readonly TimeSpan PrivacyLength = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// The window and step of Privacy Shield metrics. Counts are kept per hour, so the
+    /// step is one hour or longer; without one, the finest that keeps the series short.
+    /// </summary>
+    public static IResult? Privacy(IQueryCollection query, DateTimeOffset now, out TimeWindow window, out MetricsInterval interval)
+    {
+        interval = null!;
+        if (Window(query, now, out window, PrivacyLength) is { } windowError)
+        {
+            return windowError;
+        }
+
+        if (Single(query, "interval", out var name) is { } intervalError)
+        {
+            return intervalError;
+        }
+
+        var hourly = MetricsInterval.All.Where(i => i.Step >= PrivacyMetricsReader.Resolution).ToList();
+        if (name is null)
+        {
+            var length = window;
+            interval = hourly.FirstOrDefault(i => i.Points(length) <= MetricsInterval.TargetPoints) ?? hourly[^1];
+            return null;
+        }
+
+        interval = hourly.FirstOrDefault(i => i.Name == name)!;
+        if (interval is null)
+        {
+            return Invalid("interval", "Privacy counts are kept per hour; use " + string.Join(", ", hourly.Select(i => i.Name)) + ".");
         }
 
         return interval.Points(window) > MetricsInterval.MaxPoints

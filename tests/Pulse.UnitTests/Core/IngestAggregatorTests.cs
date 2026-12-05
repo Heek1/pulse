@@ -58,6 +58,38 @@ public sealed class IngestAggregatorTests
     }
 
     [Fact]
+    public void Privacy_CountsMaskedValuesPerHourKindAndSpanName()
+    {
+        StoredSpan[] spans =
+        [
+            Masked(1, Noon.AddMinutes(5), "answer_ticket", ("email", 2), ("card", 1)),
+            Masked(2, Noon.AddMinutes(59), "answer_ticket", ("email", 3)),
+            Masked(3, Noon.AddMinutes(10), "refund", ("email", 1)),
+            Masked(4, Noon.AddMinutes(61), "answer_ticket", ("email", 4)),
+            Span(5, SpanKind.Llm, Noon, 100, SpanStatus.Ok, "openai", "gpt-4.1", 1, 1, null) with { Name = "plain" },
+        ];
+
+        var rows = IngestAggregator.Privacy(spans)
+            .OrderBy(r => r.Key.Bucket).ThenBy(r => r.Key.SpanName).ThenBy(r => r.Key.Kind)
+            .Select(r => (r.Key.Bucket, r.Key.SpanName, r.Key.Kind, r.Masked, r.Spans))
+            .ToList();
+
+        rows.ShouldBe(
+        [
+            (Noon, "answer_ticket", "card", 1L, 1),
+            (Noon, "answer_ticket", "email", 5L, 2),
+            (Noon, "refund", "email", 1L, 1),
+            (Noon.AddHours(1), "answer_ticket", "email", 4L, 1),
+        ]);
+        IngestAggregator.Privacy(spans).ShouldAllBe(r => r.Key.ProjectId == Project);
+    }
+
+    [Fact]
+    public void HourOf_TruncatesToTheUtcHour() =>
+        IngestAggregator.HourOf(new DateTimeOffset(2026, 12, 2, 14, 7, 59, 999, TimeSpan.FromHours(2)))
+            .ShouldBe(new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero));
+
+    [Fact]
     public void MinuteOf_TruncatesToTheUtcMinute() =>
         IngestAggregator.MinuteOf(new DateTimeOffset(2026, 12, 2, 14, 7, 59, 999, TimeSpan.FromHours(2)))
             .ShouldBe(new DateTimeOffset(2026, 12, 2, 12, 7, 0, TimeSpan.Zero));
@@ -67,4 +99,11 @@ public sealed class IngestAggregatorTests
         string? provider, string? model, int? input, int? output, decimal? cost) =>
         new(Project, 30, Day, Trace, id, kind, started, started.AddMilliseconds(durationMs), durationMs, status,
             provider, model, input, output, cost);
+
+    private static StoredSpan Masked(long id, DateTimeOffset started, string name, params (string Kind, int Count)[] counts) =>
+        Span(id, SpanKind.Chain, started, 10, SpanStatus.Ok, null, null, null, null, null) with
+        {
+            Name = name,
+            Masked = counts.ToDictionary(c => c.Kind, c => c.Count),
+        };
 }

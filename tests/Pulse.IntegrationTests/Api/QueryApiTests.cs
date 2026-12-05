@@ -398,6 +398,59 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
     }
 
     [Fact]
+    public async Task PrivacyMetrics_CountWhatTheSdkMasked_ByKindHourAndSpanName()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var ten = Now.AddHours(-2); // 10:00, a whole hour
+        await SeedAsync(projectId,
+        [
+            Masked(ten.AddMinutes(5), "answer_ticket", """{"pulse.privacy.email": 2, "pulse.privacy.card": 1, "temperature": 0.2}"""),
+            Masked(ten.AddMinutes(50), "answer_ticket", """{"pulse.privacy.email": 1, "pulse.privacy.Bogus": 7}"""),
+            Masked(ten.AddHours(1).AddMinutes(1), "refund", """{"pulse.privacy.phone": 4, "pulse.privacy.redact_failed": 1}"""),
+            Masked(Now.AddDays(-8), "answer_ticket", """{"pulse.privacy.email": 100}"""), // before the default week
+            Llm(Guid.NewGuid(), 1, null, ten.AddMinutes(7), 100, "openai", "gpt-4.1"),
+        ]);
+
+        var week = await octocat.GetJsonAsync($"/v1/projects/{projectId}/metrics/privacy", Ct);
+
+        week.GetProperty("interval").GetString().ShouldBe("1h");
+        (week.GetProperty("to").GetDateTimeOffset() - week.GetProperty("from").GetDateTimeOffset()).ShouldBe(TimeSpan.FromDays(7));
+        week.GetProperty("masked").GetInt64().ShouldBe(9);
+        week.GetProperty("kinds").EnumerateArray()
+            .Select(k => (k.GetProperty("kind").GetString(), k.GetProperty("masked").GetInt64(), k.GetProperty("spans").GetInt64()))
+            .ShouldBe([("phone", 4L, 1L), ("email", 3L, 2L), ("card", 1L, 1L), ("redact_failed", 1L, 1L)]);
+        week.GetProperty("series").EnumerateArray()
+            .Select(p => (p.GetProperty("at").GetDateTimeOffset(), p.GetProperty("masked").GetInt64(), Counts(p.GetProperty("kinds"))))
+            .ShouldBe([(ten, 4L, "card=1,email=3"), (ten.AddHours(1), 5L, "phone=4,redact_failed=1")]);
+        week.GetProperty("spanNames").EnumerateArray()
+            .Select(n => (n.GetProperty("name").GetString(), n.GetProperty("masked").GetInt64(), Counts(n.GetProperty("kinds"))))
+            .ShouldBe([("refund", 5L, "phone=4,redact_failed=1"), ("answer_ticket", 4L, "card=1,email=3")]);
+
+        var from = Uri.EscapeDataString(Now.AddDays(-30).ToString("O"));
+        var month = await octocat.GetJsonAsync($"/v1/projects/{projectId}/metrics/privacy?from={from}&interval=1d", Ct);
+        month.GetProperty("masked").GetInt64().ShouldBe(109);
+        month.GetProperty("series").EnumerateArray().Select(p => p.GetProperty("masked").GetInt64()).ShouldBe([100L, 9L]);
+
+        static string Counts(JsonElement kinds) =>
+            string.Join(',', kinds.EnumerateObject().Select(k => $"{k.Name}={k.Value.GetInt64()}").Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task PrivacyMetrics_OfAQuietProject_AreEmpty()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+
+        var privacy = await octocat.GetJsonAsync($"/v1/projects/{projectId}/metrics/privacy", Ct);
+
+        privacy.GetProperty("masked").GetInt64().ShouldBe(0);
+        privacy.GetProperty("kinds").GetArrayLength().ShouldBe(0);
+        privacy.GetProperty("series").GetArrayLength().ShouldBe(0);
+        privacy.GetProperty("spanNames").GetArrayLength().ShouldBe(0);
+    }
+
+    [Fact]
     public async Task Outsiders_SeeNothing_AndMembersRead()
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);
@@ -417,6 +470,8 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
             $"/v1/projects/{projectId}/traces/{trace:N}/spans/0000000000000002",
             $"/v1/projects/{projectId}/metrics/models",
             $"/v1/projects/{projectId}/metrics/models?interval=bogus",
+            $"/v1/projects/{projectId}/metrics/privacy",
+            $"/v1/projects/{projectId}/metrics/privacy?interval=1m",
             $"/v1/projects/{Guid.NewGuid()}/traces",
         ];
         foreach (var path in paths)
@@ -472,6 +527,10 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
     [InlineData("metrics/models?interval=2m", "interval")]
     [InlineData("metrics/models?interval=1m&from=2026-11-01T00:00:00Z", "interval")]
     [InlineData("metrics/models?to=2026-11-01T00:00:00Z&from=2026-12-01T00:00:00Z", "to")]
+    [InlineData("metrics/privacy?interval=15m", "interval")]
+    [InlineData("metrics/privacy?interval=2h", "interval")]
+    [InlineData("metrics/privacy?interval=1h&from=2026-11-01T00:00:00Z", "interval")]
+    [InlineData("metrics/privacy?from=2026-01-01T00:00:00Z", "from")]
     public async Task InvalidParameters_AreRejected(string path, string field)
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);
@@ -496,6 +555,15 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
         int inputTokens = 100, int outputTokens = 10) =>
         new(trace, spanId, parent, SpanKind.Llm, "chat", start, start.AddMilliseconds(milliseconds), SpanStatus.Ok, null,
             provider, model, inputTokens, outputTokens, null, null, null, null);
+
+    /// <summary>A span whose attributes carry what the SDK's Privacy Shield masked in it.</summary>
+    private static IngestSpan Masked(DateTimeOffset start, string name, string attributes)
+    {
+        using var json = JsonDocument.Parse(attributes);
+        return new IngestSpan(
+            Guid.NewGuid(), 1, null, SpanKind.Chain, name, start, start.AddMilliseconds(20), SpanStatus.Ok, null,
+            null, null, null, null, null, null, json.RootElement.Clone(), null);
+    }
 
     /// <summary>An agent step with two model calls, one of which failed (as in the writer's tests).</summary>
     private static List<IngestSpan> AgentTrace(Guid trace, DateTimeOffset start)
