@@ -54,7 +54,8 @@ const PROJECT: Project = {
   createdAt: CREATED_AT,
 };
 
-const ME: Me = {
+/** The demo's visitor, also supplied up front so pages can be built as HTML (components/demo/DemoApiProvider.tsx). */
+export const DEMO_ME: Me = {
   user: { id: "demo-visitor", login: "visitor", name: "Demo visitor", avatarUrl: null },
   organizations: [
     {
@@ -469,7 +470,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   return {
     async me(signal) {
       begin(signal);
-      return ME;
+      return DEMO_ME;
     },
     async providers(signal) {
       begin(signal);
