@@ -45,6 +45,9 @@ The demo's front page (`app/page.demo.tsx`) says what Pulse is, next to live
 pieces of the demo: the Heartbeat, a recent trace's waterfall and the Models
 table, from `components/landing/`.
 
+The same simulator sends its traffic to a real Pulse with `make demo`
+([`examples/simulator`](../examples/simulator)).
+
 Set `NEXT_PUBLIC_BASE_PATH` to serve the demo from another path (an empty value
 serves it from the root).
 

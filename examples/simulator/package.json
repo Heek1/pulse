@@ -1,0 +1,13 @@
+{
+  "name": "pulse-simulator",
+  "private": true,
+  "description": "Sends the live demo's simulated support-assistant traffic to a Pulse API.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node main.ts"
+  }
+}

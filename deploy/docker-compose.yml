@@ -149,6 +149,31 @@ services:
       api:
         condition: service_healthy
 
+  # `make demo`: sends the live demo's simulated support-assistant traffic to the
+  # API (examples/simulator). Only the "demo" profile starts it:
+  #
+  #   PULSE_API_KEY=pk_... docker compose --profile demo run --rm simulator [--hours 24] [--no-live]
+  simulator:
+    image: node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+    profiles: [demo]
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    working_dir: /pulse
+    volumes:
+      - ../examples/simulator:/pulse/examples/simulator:ro
+      - ../web/package.json:/pulse/web/package.json:ro
+      - ../web/lib/demo/simulator.ts:/pulse/web/lib/demo/simulator.ts:ro
+    environment:
+      PULSE_API_URL: http://api:8080
+      PULSE_API_KEY: ${PULSE_API_KEY:-}
+    entrypoint: ["node", "examples/simulator/main.ts"]
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   postgres-data:
   redis-data:
