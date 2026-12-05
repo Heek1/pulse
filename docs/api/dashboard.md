@@ -85,7 +85,8 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 
 | Route | What it returns |
 |---|---|
-| `GET /v1/projects/{id}/traces` | Traces that started in a window, newest first, a page at a time |
+| `GET /v1/projects/{id}/traces` | Traces that started in a window: newest first a page at a time, or the slowest or costliest |
+| `GET /v1/projects/{id}/traces/summary` | Totals over the traces a filter matches: count, failures, tokens, cost and duration percentiles |
 | `GET /v1/projects/{id}/traces/{traceId}?at=` | One trace and its spans in waterfall order, without their content |
 | `GET /v1/projects/{id}/traces/{traceId}/spans/{spanId}?at=` | One span's `input`, `output` and `attributes` |
 | `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
@@ -102,8 +103,11 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `tag` | Repeat for traces carrying all of these tags (up to 10) |
 | `user`, `session` | The trace's `userRef` or `sessionRef`, exactly |
 | `name` | Case-insensitive part of the trace name; `%` and `_` are plain characters |
+| `minDurationMs` | Traces that took at least this many milliseconds, first span start to last span end |
+| `minCostUsd` | Traces whose model calls cost at least this many US dollars in total, such as `0.05` |
+| `sort` | `newest` (default), `slowest` or `costliest` |
 | `limit` | 1–100, default 50 |
-| `cursor` | `nextCursor` of the previous page, with the same other parameters |
+| `cursor` | `nextCursor` of the previous page, with the same other parameters; `newest` only |
 
 ```json
 GET /v1/projects/0193…/traces?status=error&limit=1
@@ -122,6 +126,30 @@ GET /v1/projects/0193…/traces?status=error&limit=1
 `nextCursor` is `null` on the last page. Pages are ordered by `startedAt`,
 then `traceId`, so they never repeat or skip a trace; a trace that is still
 receiving spans can move if an earlier span arrives.
+
+With `sort=slowest` or `sort=costliest` the list is the top `limit` traces of
+the window, longest or most expensive first (ties by `traceId`), and
+`nextCursor` is always `null`. A `cursor` with those orders gives
+`400 validation_failed` ([decision 0023](../decisions/0023-ask-pulse-typed-queries.md)).
+
+### Trace totals
+
+`GET /v1/projects/{id}/traces/summary` takes the list's filters (`from`, `to`,
+`status`, `provider`, `model`, `tag`, `user`, `session`, `name`,
+`minDurationMs`, `minCostUsd`) and totals every trace they match. Ask Pulse
+uses it to answer questions such as "what did user 42 cost this week".
+
+```json
+GET /v1/projects/0193…/traces/summary?user=user-42&from=2026-11-28T00:00:00Z
+{
+  "from": "2026-11-28T00:00:00Z", "to": "2026-12-05T12:00:00Z",
+  "traces": 18, "errorTraces": 2, "inputTokens": 41200, "outputTokens": 9300,
+  "costUsd": 0.1568, "p50Ms": 2840.5, "p95Ms": 7120
+}
+```
+
+`p50Ms` and `p95Ms` are exact percentiles of trace durations, `null` when
+nothing matched. A trace stored on two days counts once.
 
 ### One trace
 

@@ -10,7 +10,7 @@ using Pulse.Data.Query;
 namespace Pulse.Api.Query;
 
 /// <summary>
-/// Read endpoints for traces, model metrics and the Model Swap Simulator
+/// Read endpoints for traces and their totals, model metrics and the Model Swap Simulator
 /// (docs/api/dashboard.md). Every member of the project's organisation may
 /// read; anyone else gets <c>404 not_found</c> before any parameter is looked at.
 /// The price list is the same for every signed-in user.
@@ -20,6 +20,7 @@ internal static class QueryEndpoints
     public static void Map(RouteGroupBuilder v1)
     {
         v1.MapGet("/projects/{projectId:guid}/traces", ListTracesAsync);
+        v1.MapGet("/projects/{projectId:guid}/traces/summary", SummarizeTracesAsync);
         v1.MapGet("/projects/{projectId:guid}/traces/{traceId}", GetTraceAsync);
         v1.MapGet("/projects/{projectId:guid}/traces/{traceId}/spans/{spanId}", GetSpanContentAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/models", ModelMetricsAsync);
@@ -46,8 +47,31 @@ internal static class QueryEndpoints
             return invalid;
         }
 
-        var page = await traces.ListAsync(projectId, list.Filter, list.After, list.Limit, cancellationToken);
+        var page = await traces.ListAsync(projectId, list.Filter, list.Order, list.After, list.Limit, cancellationToken);
         return TypedResults.Ok(new TraceListView([.. page.Items.Select(TraceView.From)], page.Next?.Encode()));
+    }
+
+    private static async Task<IResult> SummarizeTracesAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        TraceReader traces,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.Traces(request.Query, time.GetUtcNow(), out var filter) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var totals = await traces.SummarizeAsync(projectId, filter, cancellationToken);
+        return TypedResults.Ok(TraceTotalsView.Create(filter.Window, totals));
     }
 
     private static async Task<IResult> GetTraceAsync(

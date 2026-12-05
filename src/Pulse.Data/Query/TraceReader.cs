@@ -24,8 +24,15 @@ public sealed record TraceSummary(
     decimal CostUsd,
     IReadOnlyList<string> Models);
 
-/// <summary>One page of traces, newest first.</summary>
+/// <summary>One page of traces in the order asked for.</summary>
 public sealed record TracePage(IReadOnlyList<TraceSummary> Items, TraceCursor? Next);
+
+/// <summary>
+/// Totals over every trace a filter matches; the percentiles are of trace
+/// durations in milliseconds, and <c>null</c> when nothing matched.
+/// </summary>
+public sealed record TraceTotals(
+    long Traces, long ErrorTraces, long InputTokens, long OutputTokens, decimal CostUsd, double? P50Ms, double? P95Ms);
 
 /// <summary>A span without its content.</summary>
 public sealed record SpanSummary(
@@ -70,32 +77,35 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         "t.span_count, t.error_count, t.input_tokens, t.output_tokens, t.total_cost_usd";
 
     public async Task<TracePage> ListAsync(
-        Guid projectId, TraceFilter filter, TraceCursor? after, int limit, CancellationToken cancellationToken)
+        Guid projectId, TraceFilter filter, TraceOrder order, TraceCursor? after, int limit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, MaxPageSize);
+        if (after is not null && order != TraceOrder.Newest)
+        {
+            throw new ArgumentException("Only the newest-first order has further pages.", nameof(after));
+        }
 
-        var days = filter.Window.StorageDays;
+        // One fixed fragment per order; nothing from the request is spliced in.
+        var orderBy = order switch
+        {
+            TraceOrder.Newest => "t.started_at DESC, t.trace_id DESC",
+            TraceOrder.Slowest => "t.ended_at - t.started_at DESC NULLS LAST, t.trace_id DESC",
+            TraceOrder.Costliest => "t.total_cost_usd DESC, t.trace_id DESC",
+            _ => throw new ArgumentOutOfRangeException(nameof(order), order, "Unknown order."),
+        };
+
+        await using var command = dataSource.CreateCommand();
+        command.CommandTimeout = CommandTimeoutSeconds;
         var sql = new StringBuilder(
             $"""
             WITH page AS (
                 SELECT t.project_id, t.retention_days, t.day, {SummaryColumns}
                 FROM traces t
-                WHERE t.project_id = @project
-                  AND t.day BETWEEN @first_day AND @last_day
-                  AND t.started_at >= @from AND t.started_at < @to
 
             """);
-        await using var command = dataSource.CreateCommand();
-        command.CommandTimeout = CommandTimeoutSeconds;
-        command.Parameters.Add(new NpgsqlParameter<Guid>("project", projectId));
-        command.Parameters.Add(new NpgsqlParameter<DateOnly>("first_day", days.First));
-        command.Parameters.Add(new NpgsqlParameter<DateOnly>("last_day", days.Last));
-        command.Parameters.Add(new NpgsqlParameter<DateTime>("from", filter.Window.From.UtcDateTime));
-        command.Parameters.Add(new NpgsqlParameter<DateTime>("to", filter.Window.To.UtcDateTime));
-
-        // Only fixed SQL fragments are appended; every value is a parameter.
+        AppendWhere(sql, command, projectId, filter);
         if (after is { } cursor)
         {
             sql.AppendLine("      AND (t.started_at, t.trace_id) < (@after_started, @after_trace)");
@@ -103,64 +113,11 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             command.Parameters.Add(new NpgsqlParameter<Guid>("after_trace", cursor.TraceId));
         }
 
-        if (filter.Status is { } status)
-        {
-            sql.AppendLine("      AND t.status = @status");
-            command.Parameters.Add(new NpgsqlParameter<short>("status", (short)status));
-        }
-
-        if (filter.UserRef is { } userRef)
-        {
-            sql.AppendLine("      AND t.user_ref = @user_ref");
-            command.Parameters.Add(new NpgsqlParameter<string>("user_ref", userRef));
-        }
-
-        if (filter.SessionRef is { } sessionRef)
-        {
-            sql.AppendLine("      AND t.session_ref = @session_ref");
-            command.Parameters.Add(new NpgsqlParameter<string>("session_ref", sessionRef));
-        }
-
-        if (filter.Tags.Count > 0)
-        {
-            sql.AppendLine("      AND t.tags @> @tags");
-            command.Parameters.Add(new NpgsqlParameter<string[]>("tags", [.. filter.Tags]) { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
-        }
-
-        if (filter.NameContains is { } name)
-        {
-            sql.AppendLine(@"      AND t.name ILIKE @name ESCAPE '\'");
-            command.Parameters.Add(new NpgsqlParameter<string>("name", "%" + EscapeLike(name) + "%"));
-        }
-
-        if (filter.Provider is not null || filter.Model is not null)
-        {
-            sql.AppendLine(
-                """
-                      AND EXISTS (
-                          SELECT 1 FROM spans s
-                          WHERE s.project_id = t.project_id AND s.trace_id = t.trace_id
-                            AND s.day = t.day AND s.retention_days = t.retention_days
-                """);
-            if (filter.Provider is { } provider)
-            {
-                sql.AppendLine("            AND s.provider = @provider");
-                command.Parameters.Add(new NpgsqlParameter<string>("provider", provider));
-            }
-
-            if (filter.Model is { } model)
-            {
-                sql.AppendLine("            AND s.model = @model");
-                command.Parameters.Add(new NpgsqlParameter<string>("model", model));
-            }
-
-            sql.AppendLine("      )");
-        }
-
-        // One extra row says whether there is a next page.
+        // A newest-first list reads one extra row to say whether there is a next page.
+        var paged = order == TraceOrder.Newest;
         sql.Append(
-            """
-                ORDER BY t.started_at DESC, t.trace_id DESC
+            $$"""
+                ORDER BY {{orderBy}}
                 LIMIT @limit
             )
             SELECT t.trace_id, t.name, t.started_at, t.ended_at, t.status, t.user_ref, t.session_ref, t.tags,
@@ -174,9 +131,9 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
                   AND s.day = t.day AND s.retention_days = t.retention_days
                   AND s.model IS NOT NULL
             ) m ON true
-            ORDER BY t.started_at DESC, t.trace_id DESC
+            ORDER BY {{orderBy}}
             """);
-        command.Parameters.Add(new NpgsqlParameter<int>("limit", limit + 1));
+        command.Parameters.Add(new NpgsqlParameter<int>("limit", paged ? limit + 1 : limit));
         command.CommandText = sql.ToString();
 
         var items = new List<TraceSummary>(limit + 1);
@@ -188,7 +145,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             }
         }
 
-        if (items.Count <= limit)
+        if (!paged || items.Count <= limit)
         {
             return new TracePage(items, null);
         }
@@ -196,6 +153,45 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         items.RemoveAt(limit);
         var last = items[^1];
         return new TracePage(items, new TraceCursor(last.StartedAt, last.TraceId));
+    }
+
+    /// <summary>
+    /// Totals over every trace the filter matches: how many, how many failed,
+    /// tokens, cost, and the median and p95 duration. A trace stored on two days
+    /// counts once.
+    /// </summary>
+    public async Task<TraceTotals> SummarizeAsync(Guid projectId, TraceFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        await using var command = dataSource.CreateCommand();
+        command.CommandTimeout = CommandTimeoutSeconds;
+        var sql = new StringBuilder(
+            """
+            SELECT count(DISTINCT t.trace_id),
+                   count(DISTINCT t.trace_id) FILTER (WHERE t.status = @error_status),
+                   coalesce(sum(t.input_tokens), 0)::bigint,
+                   coalesce(sum(t.output_tokens), 0)::bigint,
+                   coalesce(sum(t.total_cost_usd), 0),
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY (extract(epoch FROM t.ended_at - t.started_at) * 1000)::double precision),
+                   percentile_cont(0.95) WITHIN GROUP (ORDER BY (extract(epoch FROM t.ended_at - t.started_at) * 1000)::double precision)
+            FROM traces t
+
+            """);
+        AppendWhere(sql, command, projectId, filter);
+        command.Parameters.Add(new NpgsqlParameter<short>("error_status", (short)SpanStatus.Error));
+        command.CommandText = sql.ToString();
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new TraceTotals(
+            reader.GetInt64(0),
+            reader.GetInt64(1),
+            reader.GetInt64(2),
+            reader.GetInt64(3),
+            reader.GetDecimal(4),
+            reader.IsDBNull(5) ? null : reader.GetDouble(5),
+            reader.IsDBNull(6) ? null : reader.GetDouble(6));
     }
 
     /// <summary>
@@ -305,6 +301,93 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
 
         JsonElement? Json(int ordinal) => reader.IsDBNull(ordinal) ? null : ParseJson(reader.GetString(ordinal));
         return new SpanContent(spanId, Json(0), Json(1), Json(2));
+    }
+
+    /// <summary>
+    /// Appends the conditions of <paramref name="filter"/> on <c>traces t</c>, from
+    /// <c>WHERE</c> on. Only fixed SQL fragments are appended and every value is a
+    /// parameter; the storage days keep the scan to the window's partitions.
+    /// </summary>
+    private static void AppendWhere(StringBuilder sql, NpgsqlCommand command, Guid projectId, TraceFilter filter)
+    {
+        var days = filter.Window.StorageDays;
+        sql.AppendLine(
+            """
+                WHERE t.project_id = @project
+                  AND t.day BETWEEN @first_day AND @last_day
+                  AND t.started_at >= @from AND t.started_at < @to
+            """);
+        command.Parameters.Add(new NpgsqlParameter<Guid>("project", projectId));
+        command.Parameters.Add(new NpgsqlParameter<DateOnly>("first_day", days.First));
+        command.Parameters.Add(new NpgsqlParameter<DateOnly>("last_day", days.Last));
+        command.Parameters.Add(new NpgsqlParameter<DateTime>("from", filter.Window.From.UtcDateTime));
+        command.Parameters.Add(new NpgsqlParameter<DateTime>("to", filter.Window.To.UtcDateTime));
+
+        if (filter.Status is { } status)
+        {
+            sql.AppendLine("      AND t.status = @status");
+            command.Parameters.Add(new NpgsqlParameter<short>("status", (short)status));
+        }
+
+        if (filter.UserRef is { } userRef)
+        {
+            sql.AppendLine("      AND t.user_ref = @user_ref");
+            command.Parameters.Add(new NpgsqlParameter<string>("user_ref", userRef));
+        }
+
+        if (filter.SessionRef is { } sessionRef)
+        {
+            sql.AppendLine("      AND t.session_ref = @session_ref");
+            command.Parameters.Add(new NpgsqlParameter<string>("session_ref", sessionRef));
+        }
+
+        if (filter.Tags.Count > 0)
+        {
+            sql.AppendLine("      AND t.tags @> @tags");
+            command.Parameters.Add(new NpgsqlParameter<string[]>("tags", [.. filter.Tags]) { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+        }
+
+        if (filter.NameContains is { } name)
+        {
+            sql.AppendLine(@"      AND t.name ILIKE @name ESCAPE '\'");
+            command.Parameters.Add(new NpgsqlParameter<string>("name", "%" + EscapeLike(name) + "%"));
+        }
+
+        if (filter.MinDuration is { } minDuration)
+        {
+            sql.AppendLine("      AND t.ended_at - t.started_at >= @min_duration");
+            command.Parameters.Add(new NpgsqlParameter<TimeSpan>("min_duration", minDuration));
+        }
+
+        if (filter.MinCostUsd is { } minCost)
+        {
+            sql.AppendLine("      AND t.total_cost_usd >= @min_cost");
+            command.Parameters.Add(new NpgsqlParameter<decimal>("min_cost", minCost));
+        }
+
+        if (filter.Provider is not null || filter.Model is not null)
+        {
+            sql.AppendLine(
+                """
+                      AND EXISTS (
+                          SELECT 1 FROM spans s
+                          WHERE s.project_id = t.project_id AND s.trace_id = t.trace_id
+                            AND s.day = t.day AND s.retention_days = t.retention_days
+                """);
+            if (filter.Provider is { } provider)
+            {
+                sql.AppendLine("            AND s.provider = @provider");
+                command.Parameters.Add(new NpgsqlParameter<string>("provider", provider));
+            }
+
+            if (filter.Model is { } model)
+            {
+                sql.AppendLine("            AND s.model = @model");
+                command.Parameters.Add(new NpgsqlParameter<string>("model", model));
+            }
+
+            sql.AppendLine("      )");
+        }
     }
 
     /// <summary>Escapes <c>\</c>, <c>%</c> and <c>_</c> for <c>LIKE … ESCAPE '\'</c>.</summary>

@@ -125,7 +125,7 @@ flowchart LR
 | | Threat | Mitigation | Status |
 |---|---|---|---|
 | **I** | Cross-tenant reads | Every query takes `project_id` derived from key or membership; repository methods require it; an adversarial integration suite tries cross-tenant reads/writes and must fail closed | ✅ write path (M1, `TenantIsolationTests`), read path (M3, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) |
-| **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); Ask Pulse compiles to the same typed filter, never SQL | ✅ M1, M3; 🗓 Ask Pulse (M5) |
+| **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); sort orders are fixed fragments chosen from an enum; Ask Pulse compiles to the same typed filter, never SQL (decision 0023) | ✅ M1, M3; 🗓 Ask Pulse (M5) |
 | **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); export and delete endpoints | ✅ partitions (M1), 🗓 export/delete (M6) |
 | **D** | Unbounded queries | Every telemetry query is time-bounded (at most 92 days) with storage-day slack for partition pruning, keyset pages of at most 100 traces, at most 2 000 spans per trace response, span content one span at a time, metrics from per-minute rollups (at most 500 points per series), 15-second command timeouts (decision 0017) | ✅ M3 |
 | **R** | Admin changes cannot be attributed | Hash-chained audit log of keys, members, budgets, settings, replay | 🗓 M5 |
@@ -144,6 +144,7 @@ flowchart LR
 | **I** | Clickjacking, MIME sniffing, referrer leaks, cached personal data | API: `no-store`, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'; frame-ancestors 'none'`, `no-referrer`, HSTS on https. Dashboard pages: nonce CSP, `Permissions-Policy` | ✅ API (M3), 🗓 dashboard pages (M3) |
 | **D** | Live view floods the browser | Server-side rate cap per connection; client renders at a capped rate | 🗓 M5 |
 | **D** | Model swap simulations (a month of raw spans) tie up the database | Members only; at most 31 days, pruned to the window's storage days; one grouped pass with a 30-second statement timeout (decision 0022) | ✅ M5 |
+| **D** | Sorted trace lists and trace totals read every trace in the window | Members only; at most 92 days, pruned to the window's storage days; at most 100 rows; 15-second command timeout (decision 0023) | ✅ M5 |
 
 ### 4.7 Ask Pulse (natural-language queries)
 

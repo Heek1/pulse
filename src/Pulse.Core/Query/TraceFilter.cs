@@ -3,9 +3,9 @@ using Pulse.Core.Ingest;
 namespace Pulse.Core.Query;
 
 /// <summary>
-/// Which traces to list. Typed on purpose: request parameters (and, later, Ask
-/// Pulse) produce one of these, and the query layer turns it into parameterised
-/// SQL; no filter text ever becomes SQL.
+/// Which traces to list or total. Typed on purpose: request parameters (and so
+/// Ask Pulse questions) produce one of these, and the query layer turns it into
+/// parameterised SQL; no filter text ever becomes SQL.
 /// </summary>
 public sealed record TraceFilter
 {
@@ -30,4 +30,26 @@ public sealed record TraceFilter
 
     /// <summary>Case-insensitive substring of the trace name.</summary>
     public string? NameContains { get; init; }
+
+    /// <summary>Traces that took at least this long, first span start to last span end.</summary>
+    public TimeSpan? MinDuration { get; init; }
+
+    /// <summary>Traces whose model calls cost at least this much in total.</summary>
+    public decimal? MinCostUsd { get; init; }
+}
+
+/// <summary>
+/// The order of a trace list. Only <see cref="Newest"/> has further pages; the
+/// other orders return the top of the window (docs/decisions/0023).
+/// </summary>
+public enum TraceOrder
+{
+    /// <summary>By start time, newest first.</summary>
+    Newest = 0,
+
+    /// <summary>By duration, longest first.</summary>
+    Slowest = 1,
+
+    /// <summary>By total cost, highest first.</summary>
+    Costliest = 2,
 }
