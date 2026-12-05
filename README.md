@@ -2,115 +2,162 @@
 
 # Pulse
 
-**Observability for LLM applications that acts, predicts and protects.**
+**Open-source observability for LLM applications.**
 
 [![CI](https://github.com/Heek1/pulse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Heek1/pulse/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Heek1/pulse/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Heek1/pulse/actions/workflows/codeql.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHeek1%2Fpulse%2Fbadges%2Fcoverage-dotnet.json)](https://github.com/Heek1/pulse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30D158.svg)](LICENSE)
 
+**[Open the live demo](https://heek1.github.io/pulse/)** · [Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#security)
+
+<a href="https://heek1.github.io/pulse/projects/demo/traces/"><img src="docs/media/live.gif" width="880" alt="The Pulse Traces page. The Heartbeat, a line of green dots, beats every five seconds with the requests that arrived, and new requests appear at the top of the list."></a>
+
 </div>
 
 Pulse shows what the language models inside your product are doing: every model
-call and agent step, what it cost, how long it took, where it failed, and how
-quality and spend change over time. Apps send data with a two-line SDK; Pulse
-ingests it reliably and presents it in a fast, keyboard-first dashboard.
+call and agent step, what it was asked and what it answered, what it cost, how
+long it took and where it failed. Your app sends it spans with a two-line
+Python SDK that masks personal data before anything leaves the process. Pulse
+stores them reliably and shows them in a fast, keyboard-first dashboard.
 
-Most LLM observability tools only *show* data. Pulse also **acts on it**,
-**predicts** where it is heading and **protects** what flows through it.
-
-> **Status: early development.** Pulse is being built in public, milestone by
-> milestone; see the [pull requests](https://github.com/Heek1/pulse/pulls?q=is%3Apr) for what landed.
+The [live demo](https://heek1.github.io/pulse/) is the real dashboard, running
+in your browser on a simulated support assistant: six models from three
+providers, retries, failing tools, provider incidents and masked personal data.
+There is nothing to sign up for.
 
 ## Signature features
 
-| | Feature | What it does |
+| Feature | What it does | Status |
 |---|---|---|
-| 💓 | **Heartbeat** | An ECG of dots driven by real traffic: each beat is five seconds of requests, taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its trace. |
-| 🔁 | **Model Swap Simulator & Replay** | "What would the last 30 days have cost on model X?" — re-prices recorded token counts offline. With your own provider key, replays any recorded call on another model and diffs the result. |
-| 🛡️ | **Budget Guard** | Forecasts end-of-month spend and lets the SDK *warn*, *downgrade* to a cheaper model, or *block* when a budget is exceeded — recorded on every trace. |
-| ⌘ | **Ask Pulse** | Ask "slowest Gemini calls from yesterday that failed" — translated into a typed, validated filter DSL, never into SQL. Trace content is never sent to a model. |
-| 🔒 | **Privacy Shield & audit chain** | The SDK masks emails, phones, IBANs, card numbers, API keys and JWTs before data leaves your app. Admin actions go to a hash-chained, tamper-evident audit log. |
+| **Heartbeat** | An ECG of dots driven by real traffic. Each beat is five seconds of requests: taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its request. | In v0.1.0 |
+| **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. A dashboard view of what was masked and a tamper-evident audit log come next. | In the SDK |
+| **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls and, with your own provider key, replays them to compare the answers. | Next |
+| **Budget Guard** | A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out, recorded on every trace. | Next |
+| **Ask Pulse** | Search traces in plain words. The question becomes a validated filter, never SQL, and trace content is never sent to a model. | Next |
 
-## Architecture
+Privacy Shield, with what your app sends to the model and what Pulse receives:
 
-```mermaid
-flowchart LR
-    SDK["SDK<br/>Python · TypeScript"] -- "batched spans" --> API["Ingest API<br/>ASP.NET Core 10"]
-    API -- "XADD" --> RS[("Redis Stream")]
-    RS -- "consumer group" --> W["Workers<br/>.NET"]
-    W -- "binary COPY" --> PG[("PostgreSQL 17<br/>daily partitions")]
-    W -- "live events" --> PS[("Redis Pub/Sub")]
-    PS --> HUB["Query API + SignalR"]
-    PG --> HUB
-    HUB --> WEB["Dashboard<br/>Next.js"]
+```text
+Please refund order 1182 to card 4242 4242 4242 4242 and confirm to jane.doe@example.com or +1 202 555 0143.
+Please refund order 1182 to card <card:ffccijkmpd> and confirm to <email:onjkeoikol> or <phone:pcpcoccmao>.
 ```
 
-The ingest API never touches the database on the hot path: it authenticates,
-validates and enqueues, then answers `202`. Workers price spans, bulk-write them
-with idempotent `COPY`, maintain per-minute rollups and publish live events.
-Read the full design in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and the
-reasoning behind it in [`docs/decisions/`](docs/decisions/).
+## The dashboard
+
+<a href="https://heek1.github.io/pulse/projects/demo/traces/"><img src="docs/media/trace.gif" width="880" alt="Moving down the traces list with the J key, opening a request with Enter, and stepping through its waterfall: each step shows its duration, input and output."></a>
+
+- **Traces** lists requests as they arrive, filtered by time, status, model,
+  name, user, session or tag. A request opens as a waterfall of its steps, each
+  with its input, output, tokens and cost.
+- **Models** shows what each model costs, how fast it answers (median and p95)
+  and how often it fails, over the last hour, day, week or month.
+- **Keyboard first.** `Ctrl K` (`⌘K`) jumps to any page, project or pasted
+  trace id, `/` searches, `J` and `K` move through requests or steps, `Enter`
+  opens, `←` and `→` fold a step, and `Esc` goes back.
+- **Teams.** Sign in with GitHub. Organisations have owners and members, each
+  project has its own API keys, and a key is shown once.
 
 ## Quick start
 
+You need Docker. The first build takes a few minutes.
+
 ```bash
 git clone https://github.com/Heek1/pulse.git && cd pulse
-docker compose up -d --build
-export PULSE_API_KEY=$(docker compose exec -T worker /app/pulse create-key --project demo)
-curl http://localhost:8080/v1/spans \
-  -H "Authorization: Bearer $PULSE_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7",
-       "kind":"llm","name":"chat","startedAt":"2026-12-02T12:00:00Z","endedAt":"2026-12-02T12:00:01Z",
-       "status":"ok","provider":"openai","model":"gpt-4.1","inputTokens":1000,"outputTokens":500}]}'
+make up FAKE_GITHUB=1
 ```
 
-The worker stores the span — with its cost — within a second. Use a current
-timestamp: spans older than seven days are rejected.
+1. Open <http://localhost:3000>, choose **Sign in with GitHub** and pick a user.
+   `FAKE_GITHUB=1` signs you in with a fake GitHub that only your machine can
+   reach. For real accounts, put a GitHub OAuth App in `.env` (see
+   [`.env.example`](.env.example)) and run `make up`.
+2. Your first sign-in creates a project called `default`. Open its
+   **Settings**, create an API key and copy it.
+3. Send it traffic. `PULSE_API_KEY=pk_... make demo` sends the demo's support
+   assistant: the last 24 hours, then each new request as it finishes
+   ([simulator](examples/simulator)). From your own app:
 
-From Python, the [SDK](sdk/python) does this for you (`pip install ./sdk/python`
-until it is published). Any other client can use the
-[ingest API](docs/api/ingest.md) directly.
+   ```python
+   import pulse
+   from openai import OpenAI
 
-The dashboard runs at <http://localhost:3000>. Signing in needs a GitHub OAuth
-App (see [`.env.example`](.env.example)); to try it without one, start the stack
-with a fake GitHub that only your machine can reach:
+   pulse.init(api_key="pk_...")  # or set PULSE_API_KEY
+   client = pulse.wrap(OpenAI())  # every model call becomes a span
+   ```
 
-```bash
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build
+   Install the SDK with `pip install ./sdk/python` until it is published. It
+   also wraps Anthropic and Gemini clients and records your own steps; see the
+   [SDK guide](sdk/python). Any other language can post to the
+   [ingest API](docs/api/ingest.md).
+
+Without `make` (on Windows, for example), start the same stack with
+`docker compose -f compose.yaml -f deploy/docker-compose.fake-github.yml up -d --build --wait`.
+
+## How it works
+
+```mermaid
+flowchart LR
+    APP["Your app<br/>Python SDK"] -- "batches of spans" --> API["Ingest API<br/>ASP.NET Core 10"]
+    API -- "XADD" --> RS[("Redis Stream")]
+    RS -- "consumer group" --> W["Worker<br/>.NET 10"]
+    W -- "COPY, once per span" --> PG[("PostgreSQL 17<br/>daily partitions")]
+    PG --> Q["Query API"]
+    Q --> WEB["Dashboard<br/>Next.js"]
 ```
 
-**Traces** lists requests as they arrive, filtered by time, status, model, name,
-user, session or tag; a trace opens as a waterfall of its spans, with each
-step's input, output, tokens and cost. The dashboard is keyboard-first: `⌘K`
-(`Ctrl K`) jumps to any page, project or pasted trace id, `/` searches, `J` and
-`K` move through traces or spans, `Enter` opens, `←` and `→` fold a step, and
-`Esc` goes back. Above the list, the **Heartbeat** draws the
-same traffic as it happens, with requests a minute, failures and the median
-beside it. **Models** shows what each model costs, how fast it answers (median
-and p95) and how often it fails, over the same ranges.
+The ingest API never waits for the database. It checks the key, validates the
+batch, puts it on a Redis Stream and answers `202`. Workers read the stream in
+a consumer group and price each span from a model price table. They write
+batches with `COPY` through a staging table, so a span sent twice is stored
+once, and keep per-minute rollups for the charts. A batch that keeps failing is
+moved to a dead-letter stream, and messages from a worker that crashed are
+taken over by another. The dashboard reads through a query API that only ever
+returns the projects you belong to.
 
-## Repository layout
+The design is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and the
+reasoning behind each choice is in [`docs/decisions/`](docs/decisions/).
 
 ```
 src/        .NET services: Pulse.Api, Pulse.Worker, Pulse.Core, Pulse.Data
 tests/      unit tests and Testcontainers integration tests
-sdk/        Python and TypeScript SDKs
-web/        Next.js dashboard
-deploy/     Docker Compose and deployment files
-examples/   sample apps and the synthetic traffic simulator
-docs/       architecture, threat model, decision records
+sdk/        the Python SDK
+web/        the Next.js dashboard, the landing page and the static demo
+deploy/     Docker Compose files
+examples/   the traffic simulator
+docs/       architecture, threat model, API references and decision records
 ```
 
 ## Security
 
-Security is designed in, not bolted on: hashed API keys, strict tenant
-isolation tested by an adversarial integration suite, input limits, rate
-limiting, SSRF-safe outbound calls, client-side PII masking and a pinned,
-scanned supply chain. The [threat model](docs/THREAT-MODEL.md) maps every
-threat to its mitigation and status; see [`SECURITY.md`](SECURITY.md) to report
-a vulnerability.
+- **Keys are stored as Argon2id hashes.** Pulse keeps only a key's prefix and
+  its hash. A key is shown once and can be revoked at any time.
+- **Projects are kept apart.** The server works out which project a request
+  may read from the key or your membership, never from the request alone. An
+  adversarial test suite tries to cross that line on every change.
+- **Limits on everything that comes in:** strict schemas, batches of at most
+  1 MiB and 500 spans, and rate limits per key and per address.
+- **A locked-down dashboard:** a Content-Security-Policy with a new nonce for
+  every page, session cookies that scripts cannot read, and CSRF checks on every
+  change.
+- **Personal data is masked in the SDK**, before it leaves your app.
+- **A checked supply chain.** CodeQL, gitleaks and dependency review run on
+  every pull request. Actions and dependencies are pinned, and Dependabot keeps
+  them current. Containers are distroless, pinned by digest, and run as an
+  unprivileged user.
+
+The [threat model](docs/THREAT-MODEL.md) maps each threat to its mitigation and
+status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
+
+## Roadmap
+
+- **v0.1.0** (this release): the data path, the Python SDK with Privacy Shield,
+  the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
+  the live demo.
+- **Next:** live updates pushed over SignalR, the Model Swap Simulator, Budget
+  Guard, Ask Pulse, a Privacy Shield view, a tamper-evident audit log, and
+  alerts with signed webhooks.
+- **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
+  conventions, retention and export, and a published load test.
 
 ## Contributing
 
