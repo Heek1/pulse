@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { Logo } from "@/components/brand/Logo";
+import { CommandPalette } from "@/components/palette/CommandPalette";
 import { findProject, useMe } from "@/components/providers/MeProvider";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { UserMenu } from "./UserMenu";
@@ -67,6 +68,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
           <ProjectSwitcher me={me} current={current} organizationId={params.organizationId} />
           {current && <ProjectNav projectId={current.project.id} />}
+          <CommandPalette me={me} current={current} />
           <UserMenu user={me.user} />
         </div>
       </header>

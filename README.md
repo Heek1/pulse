@@ -83,9 +83,10 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github
 
 **Traces** lists requests as they arrive, filtered by time, status, model, name,
 user, session or tag; a trace opens as a waterfall of its spans, with each
-step's input, output, tokens and cost. The dashboard is keyboard-first: `/`
-searches, `J` and `K` move through traces or spans, `Enter` opens, `←` and `→`
-fold a step, and `Esc` goes back. Above the list, the **Heartbeat** draws the
+step's input, output, tokens and cost. The dashboard is keyboard-first: `⌘K`
+(`Ctrl K`) jumps to any page, project or pasted trace id, `/` searches, `J` and
+`K` move through traces or spans, `Enter` opens, `←` and `→` fold a step, and
+`Esc` goes back. Above the list, the **Heartbeat** draws the
 same traffic as it happens, with requests a minute, failures and the median
 beside it. **Models** shows what each model costs, how fast it answers (median
 and p95) and how often it fails, over the same ranges.

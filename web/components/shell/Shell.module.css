@@ -15,8 +15,8 @@
 
 .barInner {
   display: grid;
-  grid-template-columns: auto minmax(0, auto) 1fr auto;
-  grid-template-areas: "brand switcher nav user";
+  grid-template-columns: auto minmax(0, auto) 1fr auto auto;
+  grid-template-areas: "brand switcher nav search user";
   align-items: center;
   gap: var(--space-4);
   max-width: calc(var(--page-width) + 2 * var(--gutter));
@@ -317,10 +317,10 @@
 
 @media (max-width: 720px) {
   .barInner {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "brand switcher user"
-      "nav nav nav";
+      "brand switcher search user"
+      "nav nav nav nav";
     row-gap: 0;
     padding-bottom: var(--space-2);
   }
