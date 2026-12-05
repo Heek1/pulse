@@ -14,8 +14,10 @@ import type {
   Role,
   SpanContent,
   TraceDetail,
+  TraceFilterQuery,
   TraceList,
   TraceQuery,
+  TraceTotals,
 } from "./types";
 
 /**
@@ -45,6 +47,7 @@ export interface PulseApi {
   revokeKey(projectId: string, keyId: string): Promise<void>;
 
   traces(projectId: string, query: TraceQuery, signal?: AbortSignal): Promise<TraceList>;
+  traceTotals(projectId: string, query: TraceFilterQuery, signal?: AbortSignal): Promise<TraceTotals>;
   trace(projectId: string, traceId: string, at?: string, signal?: AbortSignal): Promise<TraceDetail>;
   spanContent(projectId: string, traceId: string, spanId: string, at?: string, signal?: AbortSignal): Promise<SpanContent>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;

@@ -151,7 +151,8 @@ flowchart LR
 | | Threat | Mitigation | Status |
 |---|---|---|---|
 | **T/E** | Prompt injection makes the model emit a harmful query | The model only ever sees field names and the user's question — **never trace content**; output is JSON validated against a strict schema and an allow-list of fields and operators, then executed through the normal parameterised query layer scoped to the user's project | 🗓 M5 |
-| **I** | Question text sent to a third-party model | Opt-in per project; deterministic rule-based parser works without any model | 🗓 M5 |
+| **T** | A crafted question widens the query beyond the project or the allow-list | The rule-based parser runs in the browser and can only produce the typed query; the dashboard validates it against the allow-list of fields and values, and the API validates every parameter again and scopes it to a project the caller belongs to (decision 0023) | ✅ M5 |
+| **I** | Question text sent to a third-party model | The rule-based parser runs in the browser with no model; a model-backed parser, if added, is opt-in per project | ✅ M5 (rules); 🗓 model |
 
 ### 4.8 Replay (re-running a recorded call on another model)
 

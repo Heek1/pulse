@@ -5,6 +5,8 @@
  */
 import type { ProjectContext } from "@/components/providers/MeProvider";
 import type { Me } from "./api/types";
+import { parseQuestion, type KnownModel } from "./ask/parse";
+import { askToParams, describeAsk } from "./ask/query";
 import { DEMO } from "./demo/mode";
 import { tracesHref } from "./traceFilters";
 
@@ -26,6 +28,8 @@ export interface Command {
   action?: "sign-out";
   /** Marks the page or project already open. */
   current?: boolean;
+  /** What a question was read as, shown under it before it runs. */
+  chips?: readonly string[];
 }
 
 /** Every command for this user, the current project's first. */
@@ -37,6 +41,7 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
       ["traces", "Traces", ["requests", "list", "waterfall", "live"]],
       ["models", "Models", ["cost", "spend", "latency", "charts"]],
       ["models/swap", "Model swap simulator", ["what if", "cheaper", "price", "compare", "switch model"]],
+      ["ask", "Ask Pulse", ["question", "query", "how much", "how many", "plain words"]],
       ["settings", "Settings", ["api keys", "members", "retention", "project"]],
     ];
     for (const [path, label, keywords] of pages) {
@@ -117,6 +122,31 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
   }
 
   return commands;
+}
+
+/**
+ * Asks Pulse a question typed into the palette (docs/decisions/0023). The
+ * command carries what the question was read as, so it shows before anything
+ * runs; null when nothing in the question was understood.
+ */
+export function askCommand(projectId: string, text: string, models: readonly KnownModel[] = []): Command | null {
+  const question = text.trim();
+  if (question === "" || traceIdFrom(question) !== null) {
+    return null;
+  }
+
+  const parsed = parseQuestion(question, models);
+  if (!parsed.understood) {
+    return null;
+  }
+
+  return {
+    id: "ask",
+    group: "Traces",
+    label: `Ask Pulse: ${question}`,
+    chips: describeAsk(parsed.query),
+    href: `/projects/${encodeURIComponent(projectId)}/ask?${askToParams(parsed.query, question).toString()}`,
+  };
 }
 
 const TRACE_ID = /^[0-9a-f]{32}$/i;

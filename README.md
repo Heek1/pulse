@@ -34,7 +34,7 @@ There is nothing to sign up for.
 | **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. A dashboard view of what was masked and a tamper-evident audit log come next. | In the SDK |
 | **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). Replaying calls with your own provider key comes later. | In the dashboard |
 | **Budget Guard** | A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out, recorded on every trace. | Next |
-| **Ask Pulse** | Search traces in plain words. The question becomes a validated filter, never SQL, and trace content is never sent to a model. | Next |
+| **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. It is read by rules in your browser, so no model key is needed and trace content is never sent to a model. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
 
 Privacy Shield, with what your app sends to the model and what Pulse receives:
 
@@ -153,8 +153,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **v0.1.0** (this release): the data path, the Python SDK with Privacy Shield,
   the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
   the live demo.
-- **Next:** live updates pushed over SignalR, Budget Guard, Ask Pulse, a
-  Privacy Shield view, a tamper-evident audit log, and alerts with signed
+- **Next:** live updates pushed over SignalR, Budget Guard, a Privacy Shield
+  view, a tamper-evident audit log, and alerts with signed
   webhooks.
 - **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
   conventions, retention and export, and a published load test.

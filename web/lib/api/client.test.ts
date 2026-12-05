@@ -142,6 +142,19 @@ describe("createHttpApi", () => {
     expect(calls[0]!.url).toBe("/v1/projects/p%2F1/traces?status=error&cursor=x&tag=a+b&tag=c");
   });
 
+  it("asks for sorted lists, thresholds and totals", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const api = createHttpApi({ fetch });
+
+    await api.traces("p1", { sort: "slowest", minDurationMs: 2000, minCostUsd: 0.05, limit: 20 });
+    await api.traceTotals("p1", { user: "user 42", tags: ["a"] });
+
+    expect(calls.map((c) => c.url)).toEqual([
+      "/v1/projects/p1/traces?sort=slowest&minDurationMs=2000&minCostUsd=0.05&limit=20",
+      "/v1/projects/p1/traces/summary?user=user+42&tag=a",
+    ]);
+  });
+
   it("passes the trace start to narrow the lookup", async () => {
     const { fetch, calls } = fakeFetch(() => json(200, {}));
     const api = createHttpApi({ fetch });

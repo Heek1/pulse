@@ -163,6 +163,34 @@
   white-space: nowrap;
 }
 
+/* A question, with the filters it was read as underneath, before it runs. */
+.question {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: var(--space-2) 0;
+}
+
+.previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.preview {
+  padding: 1px 8px;
+  border: 1px solid rgb(48 209 88 / 0.35);
+  border-radius: var(--radius-pill);
+  background: var(--pulse-dim);
+  color: var(--mint);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.question + .enter {
+  margin-left: auto;
+}
+
 .hint {
   min-width: 0;
   margin-left: auto;

@@ -1,5 +1,5 @@
 import type { PulseApi } from "./source";
-import type { MetricsQuery, ModelSwapQuery, TraceQuery } from "./types";
+import type { MetricsQuery, ModelSwapQuery, TraceFilterQuery, TraceQuery } from "./types";
 
 /** A failed API call, from the API's problem document (docs/api/dashboard.md, "Errors"). */
 export class ApiError extends Error {
@@ -183,6 +183,10 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     traces: (id, query: TraceQuery, signal) => {
       const { tags, ...rest } = query;
       return get(path`/v1/projects/${id}/traces` + queryString({ ...rest, tag: tags }), signal);
+    },
+    traceTotals: (id, query: TraceFilterQuery, signal) => {
+      const { tags, ...rest } = query;
+      return get(path`/v1/projects/${id}/traces/summary` + queryString({ ...rest, tag: tags }), signal);
     },
     trace: (id, traceId, at, signal) => get(path`/v1/projects/${id}/traces/${traceId}` + queryString({ at }), signal),
     spanContent: (id, traceId, spanId, at, signal) =>
