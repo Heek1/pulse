@@ -136,6 +136,36 @@ def test_without_a_key_spans_are_no_ops() -> None:
     assert pulse.flush(timeout=1)
 
 
+def test_a_pasted_key_is_sent_without_what_the_terminal_added() -> None:
+    fake = FakeTransport()
+    pulse.init(api_key="\x1b[200~pk_test\x1b[201~\r\n", transport=fake, flush_interval=0.05)
+    try:
+        with pulse.trace("pasted"):
+            pass
+        assert len(sent(fake)) == 1
+        _, _, headers = fake.requests[0]
+        assert headers["Authorization"] == "Bearer pk_test"
+    finally:
+        pulse.init(enabled=False)
+
+
+def test_a_key_with_invisible_characters_sends_nothing_and_says_why(caplog: pytest.LogCaptureFixture) -> None:
+    fake = FakeTransport()
+    key = "pk_secret\x1bvalue"
+    with caplog.at_level("WARNING", logger="pulse"):
+        client = pulse.init(api_key=key, transport=fake, flush_interval=0.05)
+    try:
+        with pulse.trace("unsent"):
+            pass
+        assert pulse.flush(timeout=1)
+        assert client.exporter is None
+        assert fake.requests == []
+        assert "invisible characters" in caplog.text
+        assert "secret" not in caplog.text
+    finally:
+        pulse.init(enabled=False)
+
+
 def test_unknown_kinds_are_rejected_early() -> None:
     with pytest.raises(ValueError, match="kind"):
         pulse.span("x", kind="robot")  # type: ignore[arg-type]

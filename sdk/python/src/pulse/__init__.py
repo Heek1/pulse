@@ -25,7 +25,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, TypeVar
 
 from pulse import _privacy, _wrap
-from pulse._config import Config, from_environment
+from pulse._config import Config, from_environment, is_sendable_api_key
 from pulse._exporter import BatchExporter, Transport
 from pulse._privacy import PrivacyShield
 from pulse._providers import SHAPES
@@ -59,7 +59,8 @@ class Client:
 
     def __init__(self, config: Config, transport: Transport | None = None) -> None:
         self.config = config
-        sending = config.enabled and bool(config.api_key)
+        # A key a server would refuse in a header is not sent at all; init() says why.
+        sending = config.enabled and config.api_key is not None and is_sendable_api_key(config.api_key)
         self.exporter = (BatchExporter(config, transport) if transport else BatchExporter(config)) if sending else None
         masker = _privacy.build(config.privacy, key=config.privacy_key, api_key=config.api_key)
         self.tracer = Tracer(
@@ -115,8 +116,14 @@ def init(
     )
     previous, _client = _client, Client(config, transport)
     previous.shutdown()
-    if config.enabled and not config.api_key:
+    if config.enabled and config.api_key is None:
         logger.warning("pulse: no API key (set PULSE_API_KEY); spans will not be sent")
+    elif config.enabled and config.api_key is not None and not is_sendable_api_key(config.api_key):
+        # Never log the key itself: it is a secret.
+        logger.warning(
+            "pulse: the API key contains spaces or invisible characters, often left by copying "
+            "and pasting; copy it again. Spans will not be sent"
+        )
     return _client
 
 
