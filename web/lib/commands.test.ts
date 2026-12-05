@@ -23,8 +23,9 @@ const current = { organization: me.organizations[0]!, project: me.organizations[
 describe("buildCommands", () => {
   it("lists the current project's pages and trace views first, then every project", () => {
     const commands = buildCommands(me, current, "/projects/p-shop/models");
-    expect(commands.slice(0, 3).map((c) => c.label)).toEqual(["Traces", "Models", "Settings"]);
+    expect(commands.slice(0, 4).map((c) => c.label)).toEqual(["Traces", "Models", "Model swap simulator", "Settings"]);
     expect(commands.find((c) => c.label === "Models")?.current).toBe(true);
+    expect(commands.find((c) => c.id === "page:models/swap")?.href).toBe("/projects/p-shop/models/swap");
     expect(commands.find((c) => c.id === "traces:failed-1h")?.href).toBe("/projects/p-shop/traces?range=1h&status=error");
     expect(commands.filter((c) => c.group === "Projects").map((c) => [c.label, c.hint, c.current])).toEqual([
       ["Shop", "Acme", true],

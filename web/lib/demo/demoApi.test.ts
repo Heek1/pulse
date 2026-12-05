@@ -275,3 +275,110 @@ describe("model metrics", () => {
     expect((await failure(api.modelMetrics(P, { ...week, interval: "2h" as never }))).field("interval")).toBeDefined();
   });
 });
+
+describe("the demo's model swap simulator", () => {
+  const day = Date.UTC(2026, 11, 1);
+  const window = { from: iso(day - 6 * HOUR_MS), to: iso(day + DAY_MS + 3 * HOUR_MS) };
+  const nano = { targetProvider: "openai", targetModel: "gpt-5-nano" };
+
+  it("prices the recorded tokens of every model call at the target's price", async () => {
+    const swap = await api.modelSwap(P, { ...window, ...nano });
+    const metrics = await api.modelMetrics(P, { ...window, interval: "1h" });
+
+    expect(swap.target).toEqual({ provider: "openai", model: "gpt-5-nano", inputPerMTok: 0.05, outputPerMTok: 0.4 });
+    expect(swap.source).toBeNull();
+    expect(swap.totals.calls).toBe(metrics.totals.calls);
+    expect(swap.totals.inputTokens).toBe(metrics.totals.inputTokens);
+    expect(swap.totals.recordedCostUsd).toBeCloseTo(metrics.totals.costUsd, 4);
+    expect(swap.totals.simulatedCostUsd).toBeCloseTo(
+      (swap.totals.inputTokens * 0.05 + swap.totals.outputTokens * 0.4) / 1_000_000,
+      6,
+    );
+    expect(swap.totals.simulatedCostUsd).toBeLessThan(swap.totals.recordedCostUsd / 5);
+    expect(swap.unpricedCalls).toBe(0);
+
+    // Every model, costliest first, as on the Models page.
+    expect(swap.models.map((m) => m.model)).toEqual(metrics.models.map((m) => m.model));
+    for (const model of swap.models) {
+      expect(model.calls).toBe(metrics.models.find((m) => m.model === model.model)!.totals.calls);
+    }
+  });
+
+  it("adds up per day, per feature and per user", async () => {
+    const swap = await api.modelSwap(P, { ...window, ...nano });
+    const sum = (rows: readonly { calls: number }[]) => rows.reduce((total, row) => total + row.calls, 0);
+
+    expect(swap.days.map((d) => d.day)).toEqual(["2026-11-30", "2026-12-01", "2026-12-02"]);
+    expect(sum(swap.days)).toBe(swap.totals.calls);
+    // Six flows, all listed.
+    expect(swap.features).toHaveLength(6);
+    expect(sum(swap.features)).toBe(swap.totals.calls);
+    expect(swap.features.reduce((total, f) => total + f.recordedCostUsd, 0)).toBeCloseTo(swap.totals.recordedCostUsd, 4);
+    // The ten costliest of 420 users.
+    expect(swap.users).toHaveLength(10);
+    const costs = swap.users.map((u) => u.recordedCostUsd);
+    expect(costs).toEqual([...costs].sort((a, b) => b - a));
+    expect(swap.users.every((u) => u.simulatedCostUsd < u.recordedCostUsd)).toBe(true);
+  });
+
+  it("counts whole days from their summaries like it counts the edges", async () => {
+    const whole = await createDemoApi({ now: () => NOW }).modelSwap(P, { ...window, ...nano });
+    const fresh = createDemoApi({ now: () => NOW });
+    const cuts = [day - 6 * HOUR_MS, day + 12 * HOUR_MS, day + DAY_MS + 3 * HOUR_MS];
+    const parts = [
+      await fresh.modelSwap(P, { from: iso(cuts[0]!), to: iso(cuts[1]!), ...nano }),
+      await fresh.modelSwap(P, { from: iso(cuts[1]!), to: iso(cuts[2]!), ...nano }),
+    ];
+
+    expect(parts[0]!.totals.calls + parts[1]!.totals.calls).toBe(whole.totals.calls);
+    expect(parts[0]!.totals.outputTokens + parts[1]!.totals.outputTokens).toBe(whole.totals.outputTokens);
+  });
+
+  it("swaps one model's calls, and estimates latency from the target's own calls", async () => {
+    const all = await api.modelSwap(P, { ...window, targetProvider: "OpenAI", targetModel: "GPT-4.1-2025-04-14" });
+    const one = await api.modelSwap(P, {
+      ...window,
+      targetProvider: "openai",
+      targetModel: "gpt-4.1",
+      sourceProvider: "Anthropic",
+      sourceModel: "claude-sonnet-5-5",
+    });
+    const unused = await api.modelSwap(P, { ...window, targetProvider: "openai", targetModel: "gpt-4o" });
+    const gpt41 = all.models.find((m) => m.model === "gpt-4.1")!;
+    const sonnet = all.models.find((m) => m.model === "claude-sonnet-5-5")!;
+
+    expect(all.target.model).toBe("gpt-4.1");
+    expect(all.latency.recorded.calls).toBe(all.totals.calls);
+    expect(all.latency.target.calls).toBe(gpt41.calls);
+    expect(all.latency.target.p50Ms!).toBeLessThanOrEqual(all.latency.target.p95Ms!);
+
+    expect(one.source).toEqual({ provider: "anthropic", model: "claude-sonnet-5-5" });
+    expect(one.models.map((m) => m.model)).toEqual(["claude-sonnet-5-5"]);
+    expect(one.totals.calls).toBe(sonnet.calls);
+    expect(one.latency.recorded.calls).toBe(sonnet.calls);
+    expect(one.latency.target.calls).toBe(gpt41.calls);
+
+    expect(unused.latency.target).toEqual({ calls: 0, p50Ms: null, p95Ms: null });
+  });
+
+  it("covers the last 30 days unless told otherwise", { timeout: 30_000 }, async () => {
+    const swap = await api.modelSwap(P, nano);
+
+    expect(Date.parse(swap.to)).toBe(NOW);
+    expect(Date.parse(swap.to) - Date.parse(swap.from)).toBe(30 * DAY_MS);
+    expect(swap.days).toHaveLength(31);
+  });
+
+  it("refuses what the API refuses", async () => {
+    expect((await failure(api.modelSwap("other", nano))).status).toBe(404);
+    expect((await failure(api.modelSwap(P, { targetProvider: "openai", targetModel: "" }))).field("targetModel")).toBeDefined();
+    expect((await failure(api.modelSwap(P, { targetProvider: "", targetModel: "gpt-5" }))).field("targetProvider")).toBeDefined();
+    expect((await failure(api.modelSwap(P, { targetProvider: "openai", targetModel: "gpt-9" }))).field("targetModel")).toMatch(
+      /no price/,
+    );
+    expect((await failure(api.modelSwap(P, { ...nano, sourceProvider: "openai" }))).field("sourceModel")).toBeDefined();
+    expect(
+      (await failure(api.modelSwap(P, { ...nano, from: iso(NOW - 32 * DAY_MS), to: iso(NOW) }))).field("from"),
+    ).toMatch(/31 days/);
+  });
+});

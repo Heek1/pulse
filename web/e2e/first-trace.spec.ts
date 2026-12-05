@@ -95,4 +95,14 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(spans.getByRole("listitem").filter({ hasText: "chat" })).toBeVisible();
     await expect(page.getByText("gpt-4.1").first()).toBeVisible();
   });
+
+  await test.step("the model swap simulator prices the call on another model", async () => {
+    await project.getByRole("link", { name: "Models" }).click();
+    await page.getByRole("link", { name: "Simulate a model swap" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Model swap" })).toBeVisible();
+    await page.getByLabel("For model").selectOption("openai/gpt-4.1-mini");
+    // 1,000 tokens in and 500 out cost $0.006 on gpt-4.1 and $0.0012 on gpt-4.1-mini.
+    await expect(page.getByText(/^Saves \$[\d.]+ over the last 30 days: 80% less than recorded\.$/)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Cost by model" }).getByText("gpt-4.1", { exact: true })).toBeVisible();
+  });
 });
