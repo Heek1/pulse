@@ -58,6 +58,10 @@ while you watch. The same data should also feed the real stack (`make demo`).
   `traceHref` returns this form in the demo build; links opened in a new tab
   add the base path themselves, because Next.js only adds it to its own
   navigation.
+- **Published by a workflow.** `.github/workflows/pages.yml` builds the demo
+  on Linux and deploys it with `actions/deploy-pages` whenever `main` changes
+  `web/`, or when it is run by hand. There is no `gh-pages` branch and no
+  Jekyll step.
 - **The demo says what it is**:
   - a line above the bar explains that the traffic is simulated and that
     nothing is saved, with a link to run Pulse yourself;
