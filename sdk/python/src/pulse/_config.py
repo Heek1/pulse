@@ -9,6 +9,28 @@ from pulse._privacy import PrivacyShield
 
 DEFAULT_ENDPOINT = "http://localhost:8080"
 
+# What a terminal wraps pasted text in when bracketed paste is on: invisible on
+# screen, but no HTTP server accepts a header that contains them.
+_PASTE_MARKERS = ("\x1b[200~", "\x1b[201~")
+
+
+def clean_api_key(value: str | None) -> str | None:
+    """
+    Removes what copying and pasting leaves around a key: surrounding whitespace and
+    line breaks, a byte order mark, and a terminal's bracketed-paste markers. Returns
+    ``None`` when nothing is left.
+    """
+    if value is None:
+        return None
+    for marker in _PASTE_MARKERS:
+        value = value.replace(marker, "")
+    return value.strip().strip("﻿").strip() or None
+
+
+def is_sendable_api_key(value: str) -> bool:
+    """True if the key fits in an HTTP header: printable ASCII, without spaces."""
+    return all("!" <= character <= "~" for character in value)
+
 
 @dataclass(frozen=True, slots=True)
 class Config:
@@ -29,6 +51,7 @@ class Config:
     shutdown_timeout: float = 5.0
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "api_key", clean_api_key(self.api_key))
         if not self.endpoint.startswith(("https://", "http://")):
             raise ValueError("endpoint must be an http:// or https:// URL")
         if not 0.0 <= self.sample_rate <= 1.0:

@@ -117,7 +117,7 @@ pulse.init(
 
 | Argument | Environment | Default |
 |---|---|---|
-| `api_key` | `PULSE_API_KEY` | — (nothing is sent without it) |
+| `api_key` | `PULSE_API_KEY` | — (nothing is sent without it; whitespace and paste leftovers around it are ignored) |
 | `endpoint` | `PULSE_ENDPOINT` | `http://localhost:8080` |
 | `sample_rate` | `PULSE_SAMPLE_RATE` | `1.0` (decided once per trace) |
 | `capture_content` | `PULSE_CAPTURE_CONTENT` | `true` — set `false` to send metadata only |
