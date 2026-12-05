@@ -59,8 +59,9 @@ organisation, and show when it has been changed after the fact.
 - Someone with full database access can still rewrite the whole chain and its
   head consistently. The chain makes that detectable only against a copy of
   the head hash kept elsewhere, so the dashboard shows the head hash to
-  record. Signing heads with a key outside the database is a possible later
-  step.
+  record. Each browser that verifies the chain also keeps the newest hash it
+  found intact, and the next check warns if that entry has changed or is gone.
+  Signing heads with a key outside the database is a possible later step.
 - Changes made before this log existed are not in it; a chain starts at the
   first audited action.
 - An organisation with an audit log cannot be deleted until deciding what

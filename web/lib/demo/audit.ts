@@ -1,0 +1,131 @@
+import type { AuditEntry } from "../api/types";
+import { AUDIT_GENESIS, auditHash, auditTime, type ChainEntry } from "../audit";
+
+/**
+ * The demo workspace's audit log: what its visitor and team did since it was
+ * set up, hashed into a chain in the browser exactly as the API does it, so the
+ * demo's "Verify the chain" really recomputes every link.
+ */
+
+interface DemoEvent {
+  at: string;
+  /** The visitor, or null for the command line. */
+  byVisitor: boolean;
+  action: string;
+  inProject?: boolean;
+  subject?: string;
+  /** Plain ASCII, so JSON.stringify writes it as the API's JSON writer does. */
+  details: Record<string, string>;
+}
+
+const VISITOR = { id: "demo-visitor", login: "visitor" };
+
+const EVENTS: readonly DemoEvent[] = [
+  { at: "2026-10-01T09:00:00.000Z", byVisitor: true, action: "organization.created", details: { name: "Demo workspace" } },
+  {
+    at: "2026-10-01T09:00:00.000Z",
+    byVisitor: true,
+    action: "project.created",
+    inProject: true,
+    details: { name: "Support assistant", retentionDays: "14", slug: "support-assistant" },
+  },
+  {
+    at: "2026-10-01T09:02:14.000Z",
+    byVisitor: true,
+    action: "key.created",
+    inProject: true,
+    subject: "key-production",
+    details: { name: "Production", prefix: "x7k2m4q6ab" },
+  },
+  {
+    at: "2026-10-01T09:05:40.000Z",
+    byVisitor: true,
+    action: "key.created",
+    inProject: true,
+    subject: "key-laptop",
+    details: { name: "Old laptop", prefix: "h6p4y2z7kf" },
+  },
+  {
+    at: "2026-10-02T10:30:00.000Z",
+    byVisitor: false,
+    action: "key.created",
+    inProject: true,
+    subject: "key-staging",
+    details: { name: "Staging", prefix: "c3n5w5t2rd" },
+  },
+  {
+    at: "2026-10-08T14:20:00.000Z",
+    byVisitor: true,
+    action: "member.added",
+    subject: "demo-lead",
+    details: { login: "support-lead", role: "member" },
+  },
+  { at: "2026-10-15T11:04:00.000Z", byVisitor: true, action: "project.updated", inProject: true, details: { retentionDays: "30" } },
+  {
+    at: "2026-11-03T08:10:00.000Z",
+    byVisitor: true,
+    action: "key.revoked",
+    inProject: true,
+    subject: "key-laptop",
+    details: { name: "Old laptop", prefix: "h6p4y2z7kf" },
+  },
+  {
+    at: "2026-11-18T16:42:00.000Z",
+    byVisitor: true,
+    action: "member.added",
+    subject: "demo-night-shift",
+    details: { login: "night-shift", role: "member" },
+  },
+  {
+    at: "2026-11-28T09:15:00.000Z",
+    byVisitor: true,
+    action: "member.removed",
+    subject: "demo-night-shift",
+    details: { login: "night-shift" },
+  },
+];
+
+/** Details as a JSON object with its keys in ordinal order, like the API's. */
+function detailsText(details: Record<string, string>): string {
+  const keys = Object.keys(details).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify(Object.fromEntries(keys.map((key) => [key, details[key]])));
+}
+
+/** The demo's chain, oldest first. */
+export async function buildDemoChain(organizationId: string, projectId: string): Promise<ChainEntry[]> {
+  const chain: ChainEntry[] = [];
+  let previousHash = AUDIT_GENESIS;
+  for (const [i, event] of EVENTS.entries()) {
+    const entry: Omit<ChainEntry, "hash"> = {
+      organizationId,
+      seq: i + 1,
+      at: auditTime(event.at),
+      actorId: event.byVisitor ? VISITOR.id : null,
+      actorLogin: event.byVisitor ? VISITOR.login : null,
+      action: event.action,
+      projectId: event.inProject ? projectId : null,
+      subject: event.subject ?? null,
+      details: detailsText(event.details),
+      previousHash,
+    };
+    const hash = await auditHash(entry);
+    chain.push({ ...entry, hash });
+    previousHash = hash;
+  }
+
+  return chain;
+}
+
+/** An entry as the API returns it. */
+export function auditEntryView(entry: ChainEntry): AuditEntry {
+  return {
+    seq: entry.seq,
+    at: `${entry.at.slice(0, 23)}Z`,
+    actor: entry.actorId === null ? null : { id: entry.actorId, login: entry.actorLogin },
+    action: entry.action,
+    projectId: entry.projectId,
+    subject: entry.subject,
+    details: JSON.parse(entry.details) as Record<string, string>,
+    hash: entry.hash,
+  };
+}

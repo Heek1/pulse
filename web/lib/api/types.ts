@@ -71,6 +71,56 @@ export interface ApiKey {
   revokedAt: string | null;
 }
 
+/** Who made an audited change, with the login they had then. */
+export interface AuditActor {
+  id: string;
+  login: string | null;
+}
+
+/** One administrative change, in the organisation's hash chain (docs/decisions/0024). */
+export interface AuditEntry {
+  seq: number;
+  at: string;
+  /** Null for the command line. */
+  actor: AuditActor | null;
+  action: string;
+  projectId: string | null;
+  /** The key or user the change was about. */
+  subject: string | null;
+  /** Names, roles, key prefixes and retention as strings; null if unreadable. */
+  details: Record<string, string> | null;
+  hash: string;
+}
+
+/** Entries newest first; `nextBefore` reads the next, older page. */
+export interface AuditPage {
+  items: AuditEntry[];
+  nextBefore: number | null;
+}
+
+export interface AuditQuery {
+  before?: number;
+  limit?: number;
+}
+
+/** The recorded end of a chain. */
+export interface AuditHead {
+  seq: number;
+  hash: string;
+}
+
+export type AuditBreakReason = "changed" | "unlinked" | "missing" | "head";
+
+/** A whole chain recomputed: intact, or its first broken link. */
+export interface AuditCheck {
+  intact: boolean;
+  /** Entries found intact before the first broken link. */
+  entries: number;
+  head: AuditHead | null;
+  broken: { seq: number; reason: AuditBreakReason; entry: AuditEntry | null } | null;
+  checkedAt: string;
+}
+
 /** The only response that ever holds a full key. */
 export interface CreatedApiKey {
   id: string;

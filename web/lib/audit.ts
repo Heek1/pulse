@@ -1,0 +1,269 @@
+import type { AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
+
+/**
+ * The audit log's hash chain as the API computes it (docs/decisions/0024): each
+ * entry's hash is SHA-256 over its fields, each written as a 4-byte big-endian
+ * length and its UTF-8 bytes (a missing value is the length 0xFFFFFFFF alone),
+ * ending with the previous entry's hash. The static demo builds and checks its
+ * chain with this; the dashboard reads entries as sentences and remembers the
+ * head it last saw intact.
+ */
+
+export const AUDIT_VERSION = "pulse.audit.v1";
+
+/** The previous hash of an organisation's first entry. */
+export const AUDIT_GENESIS = "0".repeat(64);
+
+/** An entry with every field that is hashed, as stored. */
+export interface ChainEntry {
+  organizationId: string;
+  seq: number;
+  /** The time as hashed: yyyy-MM-ddTHH:mm:ss.ffffffZ. */
+  at: string;
+  actorId: string | null;
+  actorLogin: string | null;
+  action: string;
+  projectId: string | null;
+  subject: string | null;
+  /** A JSON object of strings, as the exact text that was hashed. */
+  details: string;
+  previousHash: string;
+  hash: string;
+}
+
+/** An RFC 3339 time in UTC with milliseconds, written as the chain hashes it. */
+export function auditTime(iso: string): string {
+  const text = new Date(iso).toISOString();
+  return `${text.slice(0, -1)}000Z`;
+}
+
+const MISSING = new Uint8Array([0xff, 0xff, 0xff, 0xff]);
+
+function hex(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The hash of an entry, from its fields and the previous entry's hash. */
+export async function auditHash(entry: Omit<ChainEntry, "hash">): Promise<string> {
+  const encoder = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const fields: (string | null)[] = [
+    AUDIT_VERSION,
+    entry.organizationId,
+    String(entry.seq),
+    entry.at,
+    entry.actorId,
+    entry.actorLogin,
+    entry.action,
+    entry.projectId,
+    entry.subject,
+    entry.details,
+    entry.previousHash,
+  ];
+  for (const field of fields) {
+    if (field === null) {
+      parts.push(MISSING);
+      continue;
+    }
+
+    const bytes = encoder.encode(field);
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, bytes.length, false);
+    parts.push(length, bytes);
+  }
+
+  const data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    data.set(part, offset);
+    offset += part.length;
+  }
+
+  return hex(await crypto.subtle.digest("SHA-256", data));
+}
+
+/** The first broken link of a chain, as the API reports it. */
+export interface ChainBreak {
+  seq: number;
+  reason: AuditBreakReason;
+}
+
+/** Entries found intact before the first broken link, and that link, if any. */
+export interface ChainCheck {
+  entries: number;
+  broken: ChainBreak | null;
+}
+
+/**
+ * Checks a chain in sequence order against its recorded head, with the same
+ * rules as the API's verifier (src/Pulse.Core/Audit/AuditChain.cs).
+ */
+export async function verifyChain(entries: readonly ChainEntry[], head: AuditHead | null): Promise<ChainCheck> {
+  let last = AUDIT_GENESIS;
+  let checked = 0;
+  for (const entry of entries) {
+    const expected = checked + 1;
+    if (entry.seq !== expected) {
+      return { entries: checked, broken: { seq: expected, reason: "missing" } };
+    }
+
+    if (entry.previousHash !== last) {
+      return { entries: checked, broken: { seq: entry.seq, reason: "unlinked" } };
+    }
+
+    if ((await auditHash(entry)) !== entry.hash) {
+      return { entries: checked, broken: { seq: entry.seq, reason: "changed" } };
+    }
+
+    last = entry.hash;
+    checked = entry.seq;
+  }
+
+  const seq = head?.seq ?? 0;
+  if (seq > checked) {
+    return { entries: checked, broken: { seq: checked + 1, reason: "missing" } };
+  }
+
+  if (seq !== checked || (head?.hash ?? AUDIT_GENESIS) !== last) {
+    return { entries: checked, broken: { seq: checked, reason: "head" } };
+  }
+
+  return { entries: checked, broken: null };
+}
+
+// --- Reading entries ------------------------------------------------------------
+
+const days = (value: string | undefined) => (value === "1" ? "1 day" : `${value ?? "?"} days`);
+const roleOf = (value: string | undefined) => (value === "owner" ? "an owner" : "a member");
+
+/** What an entry did, in a sentence; `projectName` names projects the reader can see. */
+export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) => string | undefined): string {
+  const d = entry.details ?? {};
+  const project = entry.projectId === null ? undefined : projectName(entry.projectId);
+  const inProject = project === undefined ? "" : ` in ${project}`;
+  const key = `the key “${d.name ?? "unnamed"}”${d.prefix ? ` (pk_${d.prefix}_…)` : ""}`;
+
+  switch (entry.action) {
+    case "organization.created":
+      return `Created the organisation “${d.name ?? ""}”`;
+    case "organization.renamed":
+      return `Renamed the organisation from “${d.previousName ?? ""}” to “${d.name ?? ""}”`;
+    case "member.added":
+      return `Added @${d.login ?? "?"} as ${roleOf(d.role)}`;
+    case "member.role_changed":
+      return `Made @${d.login ?? "?"} ${roleOf(d.role)}`;
+    case "member.removed":
+      return entry.actor !== null && entry.actor.id === entry.subject
+        ? "Left the organisation"
+        : `Removed @${d.login ?? "?"}`;
+    case "project.created":
+      return `Created the project “${d.name ?? ""}”, keeping traces for ${days(d.retentionDays)}`;
+    case "project.updated": {
+      const what = project ?? "the project";
+      if (d.name !== undefined && d.retentionDays !== undefined) {
+        return `Renamed ${what} to “${d.name}” and set it to keep traces for ${days(d.retentionDays)}`;
+      }
+
+      return d.name !== undefined
+        ? `Renamed ${what} to “${d.name}”`
+        : `Set ${what} to keep traces for ${days(d.retentionDays)}`;
+    }
+    case "key.created":
+      return `Created ${key}${inProject}`;
+    case "key.revoked":
+      return `Revoked ${key}${inProject}`;
+    default:
+      return entry.action;
+  }
+}
+
+/** Why a chain is broken, in a sentence about entry `seq`. */
+export function describeBreak(seq: number, reason: AuditBreakReason): string {
+  switch (reason) {
+    case "changed":
+      return `Entry #${seq} was changed after it was written: its content no longer matches its hash.`;
+    case "unlinked":
+      return `Entry #${seq} no longer points to the entry before it: that entry was rewritten, or entries were reordered.`;
+    case "missing":
+      return `Entry #${seq} is missing: it was removed from the log.`;
+    case "head":
+      return seq === 0
+        ? "The log is empty, but a newest entry is on record: entries were removed."
+        : `The record of the newest entry does not match #${seq}: entries were removed or replaced.`;
+  }
+}
+
+// --- The head this browser last saw ---------------------------------------------
+
+/** The newest entry of an intact chain, as this browser saw it. */
+export interface AuditWitness {
+  seq: number;
+  hash: string;
+  checkedAt: string;
+}
+
+export type WitnessCheck =
+  /** This browser had not checked the chain before. */
+  | { kind: "first" }
+  /** The entry this browser saw last time is still there, unchanged. */
+  | { kind: "kept"; witness: AuditWitness }
+  /** The chain no longer has that entry as it was: history was rewritten. */
+  | { kind: "rewritten"; witness: AuditWitness; hash: string | null };
+
+const witnessKey = (organizationId: string) => `pulse.audit.witness.${organizationId}`;
+
+type WitnessStorage = Pick<Storage, "getItem" | "setItem">;
+
+/** The witness stored for an organisation, if there is a readable one. */
+export function readWitness(storage: WitnessStorage | undefined, organizationId: string): AuditWitness | null {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(witnessKey(organizationId)) ?? "null");
+    if (typeof value !== "object" || value === null) {
+      return null;
+    }
+
+    const { seq, hash, checkedAt } = value as Partial<Record<keyof AuditWitness, unknown>>;
+    if (
+      typeof seq === "number" &&
+      Number.isSafeInteger(seq) &&
+      seq >= 1 &&
+      typeof hash === "string" &&
+      /^[0-9a-f]{64}$/.test(hash) &&
+      typeof checkedAt === "string"
+    ) {
+      return { seq, hash, checkedAt };
+    }
+  } catch {
+    // Unreadable storage or text is the same as no witness.
+  }
+
+  return null;
+}
+
+/** Stores the witness; a browser that keeps nothing simply checks without one. */
+export function writeWitness(storage: WitnessStorage | undefined, organizationId: string, witness: AuditWitness): void {
+  try {
+    storage?.setItem(witnessKey(organizationId), JSON.stringify(witness));
+  } catch {
+    // Storage is full or turned off.
+  }
+}
+
+/**
+ * Compares an intact chain with the entry this browser saw last time. A chain
+ * rewritten from that entry back, with every hash recomputed, is still intact
+ * on its own; only a copy of an earlier hash shows the rewrite.
+ */
+export async function checkWitness(
+  witness: AuditWitness | null,
+  head: AuditHead | null,
+  hashAt: (seq: number) => Promise<string | null>,
+): Promise<WitnessCheck> {
+  if (witness === null) {
+    return { kind: "first" };
+  }
+
+  const hash =
+    head === null || witness.seq > head.seq ? null : witness.seq === head.seq ? head.hash : await hashAt(witness.seq);
+  return hash === witness.hash ? { kind: "kept", witness } : { kind: "rewritten", witness, hash };
+}

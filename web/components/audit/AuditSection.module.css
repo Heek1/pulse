@@ -1,0 +1,272 @@
+/* The chain: a rail of dots, one per entry, each linked to the entry before it. */
+
+.chain {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry,
+.genesis {
+  --node: var(--surface-raised);
+  --node-edge: var(--line-strong);
+  --link: var(--line);
+  display: grid;
+  grid-template-columns: 3.25rem 14px minmax(0, 1fr);
+  column-gap: var(--space-4);
+  align-items: start;
+}
+
+.seq {
+  padding-top: 3px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.node {
+  position: relative;
+  align-self: stretch;
+}
+
+/* The entry. */
+.node::before {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--node-edge);
+  border-radius: 50%;
+  background: var(--node);
+  content: "";
+  transition:
+    background-color 240ms var(--ease-out),
+    border-color 240ms var(--ease-out),
+    box-shadow 240ms var(--ease-out);
+  transition-delay: var(--delay, 0ms);
+}
+
+/* The link down to the entry before it. */
+.node::after {
+  position: absolute;
+  top: 20px;
+  bottom: -6px;
+  left: 6px;
+  width: 2px;
+  background: var(--link);
+  content: "";
+  transition: background-color 240ms var(--ease-out);
+  transition-delay: var(--delay, 0ms);
+}
+
+/* More entries below, not loaded yet: the link fades out. */
+.entry:last-child .node::after {
+  bottom: 0;
+  background: linear-gradient(to bottom, var(--link), transparent);
+}
+
+.chain[data-checking] .node::before,
+.chain[data-checking] .node::after {
+  transition: none;
+}
+
+.entry[data-state="intact"] {
+  --node: var(--pulse);
+  --node-edge: var(--pulse);
+  --link: color-mix(in srgb, var(--pulse) 55%, transparent);
+}
+
+.entry[data-state="intact"] .node::before {
+  box-shadow: 0 0 0 4px var(--pulse-dim);
+}
+
+.entry[data-state="broken"],
+.entry[data-state="missing"] {
+  --node: var(--ground);
+  --node-edge: var(--error);
+}
+
+.entry[data-state="missing"] .node::before {
+  border-style: dashed;
+}
+
+/* A link that does not hold: this entry does not point to the one before it. */
+.entry[data-link="broken"] .node::after,
+.entry[data-state="missing"] .node::after {
+  background: repeating-linear-gradient(to bottom, var(--error) 0 4px, transparent 4px 8px);
+}
+
+.entry[data-state="missing"] .what {
+  color: var(--error);
+}
+
+.body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-bottom: var(--space-5);
+}
+
+.what {
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.hash {
+  font-family: var(--font-mono);
+  font-size: inherit;
+}
+
+.breaks {
+  color: var(--error);
+  font-weight: 600;
+}
+
+/* Where the chain starts: entry #1 points to a hash of zeros. */
+.genesis .node::before {
+  top: 4px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: transparent;
+}
+
+.genesis .node::after {
+  display: none;
+}
+
+/* The outcome of a check. */
+
+.result {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.result > p {
+  max-width: 76ch;
+}
+
+.result[data-tone="intact"] {
+  border-color: color-mix(in srgb, var(--pulse) 45%, var(--line));
+}
+
+.result[data-tone="broken"] {
+  border-color: color-mix(in srgb, var(--error) 60%, var(--line));
+  background: linear-gradient(var(--error-dim), var(--error-dim)), var(--surface);
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Three linked dots, in the verdict's colour. */
+.verdict::before {
+  flex: none;
+  width: 34px;
+  height: 10px;
+  background:
+    linear-gradient(currentColor, currentColor) 50% 50% / 24px 2px no-repeat,
+    radial-gradient(circle, currentColor 3.5px, transparent 4px) 0 50% / 12px 10px repeat-x;
+  content: "";
+}
+
+.result[data-tone="intact"] .verdict {
+  color: var(--pulse);
+}
+
+.result[data-tone="broken"] .verdict {
+  color: var(--error);
+}
+
+.resultMeta {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--ground);
+}
+
+.headLabel {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.headHash {
+  flex: 1 1 26ch;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  word-break: break-all;
+}
+
+.hashes {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.hashes dt {
+  color: var(--text-muted);
+}
+
+.hashes dd {
+  margin: 0;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.hashes code {
+  font-family: var(--font-mono);
+  font-size: inherit;
+}
+
+@media (max-width: 560px) {
+  .entry,
+  .genesis {
+    grid-template-columns: 2.25rem 14px minmax(0, 1fr);
+    column-gap: var(--space-3);
+  }
+
+  .result {
+    padding: var(--space-4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node::before,
+  .node::after {
+    transition-delay: 0ms !important;
+  }
+}

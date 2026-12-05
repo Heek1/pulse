@@ -1,0 +1,223 @@
+import { describe, expect, it } from "vitest";
+import type { AuditEntry } from "./api/types";
+import {
+  AUDIT_GENESIS,
+  auditHash,
+  auditTime,
+  checkWitness,
+  describeAuditEntry,
+  describeBreak,
+  readWitness,
+  verifyChain,
+  writeWitness,
+  type AuditWitness,
+  type ChainEntry,
+} from "./audit";
+
+const ORG = "0195f5a4-6b1c-7a00-8000-000000000001";
+
+describe("auditHash", () => {
+  // The same vectors as tests/Pulse.UnitTests/Core/AuditChainTests.cs: the
+  // browser and the API hash an entry to the same bytes.
+  it("matches the API's encoding", async () => {
+    const first = {
+      organizationId: ORG,
+      seq: 1,
+      at: "2026-12-06T10:15:30.123456Z",
+      actorId: "0195f5a4-6b1c-7a00-8000-00000000000a",
+      actorLogin: "octocat",
+      action: "key.created",
+      projectId: "0195f5a4-6b1c-7a00-8000-0000000000b0",
+      subject: "0195f5a4-6b1c-7a00-8000-0000000000c0",
+      details: '{"name":"production","prefix":"abc123"}',
+      previousHash: AUDIT_GENESIS,
+    };
+    const firstHash = await auditHash(first);
+    expect(firstHash).toBe("654a3a67fd575b06b6fb08f3047367faa4269362e6ce24fe19b03805431f1fdf");
+
+    const second = {
+      organizationId: ORG,
+      seq: 2,
+      at: "2026-12-06T10:16:00.000000Z",
+      actorId: null,
+      actorLogin: null,
+      action: "project.created",
+      projectId: null,
+      subject: null,
+      details: '{"name":"Café"}',
+      previousHash: firstHash,
+    };
+    expect(await auditHash(second)).toBe("ae1e2c06dc2cc918975f712120b45aa4c28c52571563656b23a1f658c1450437");
+  });
+
+  it("writes times with whole microseconds", () => {
+    expect(auditTime("2026-12-06T10:16:00Z")).toBe("2026-12-06T10:16:00.000000Z");
+    expect(auditTime("2026-12-06T12:16:00.25+02:00")).toBe("2026-12-06T10:16:00.250000Z");
+  });
+});
+
+async function chainOf(length: number): Promise<ChainEntry[]> {
+  const chain: ChainEntry[] = [];
+  let previousHash = AUDIT_GENESIS;
+  for (let seq = 1; seq <= length; seq++) {
+    const entry = {
+      organizationId: ORG,
+      seq,
+      at: auditTime(new Date(Date.UTC(2026, 11, 6, 10, seq)).toISOString()),
+      actorId: "u1",
+      actorLogin: "octocat",
+      action: "key.created",
+      projectId: "p1",
+      subject: `k${seq}`,
+      details: `{"name":"key ${seq}"}`,
+      previousHash,
+    };
+    const hash = await auditHash(entry);
+    chain.push({ ...entry, hash });
+    previousHash = hash;
+  }
+
+  return chain;
+}
+
+const headOf = (entry: ChainEntry | undefined) => (entry === undefined ? null : { seq: entry.seq, hash: entry.hash });
+
+describe("verifyChain", () => {
+  it("finds an untouched chain intact, empty or not", async () => {
+    const chain = await chainOf(3);
+
+    expect(await verifyChain(chain, headOf(chain[2]))).toEqual({ entries: 3, broken: null });
+    expect(await verifyChain([], null)).toEqual({ entries: 0, broken: null });
+  });
+
+  it("finds the first broken link, as the API does", async () => {
+    const chain = await chainOf(3);
+    const head = headOf(chain[2]);
+    const changed = [chain[0]!, { ...chain[1]!, details: '{"name":"other"}' }, chain[2]!];
+    const rewritten = { ...chain[1]!, actorLogin: "mallory" };
+    const relinked = [chain[0]!, { ...rewritten, hash: await auditHash(rewritten) }, chain[2]!];
+
+    expect(await verifyChain(changed, head)).toEqual({ entries: 1, broken: { seq: 2, reason: "changed" } });
+    expect(await verifyChain(relinked, head)).toEqual({ entries: 2, broken: { seq: 3, reason: "unlinked" } });
+    expect(await verifyChain([chain[0]!, chain[2]!], head)).toEqual({ entries: 1, broken: { seq: 2, reason: "missing" } });
+    expect(await verifyChain(chain.slice(0, 2), head)).toEqual({ entries: 2, broken: { seq: 3, reason: "missing" } });
+    expect(await verifyChain(chain, headOf(chain[1]))).toEqual({ entries: 3, broken: { seq: 3, reason: "head" } });
+    expect(await verifyChain(chain, null)).toEqual({ entries: 3, broken: { seq: 3, reason: "head" } });
+  });
+});
+
+describe("describeAuditEntry", () => {
+  const entry = (action: string, details: Record<string, string> | null, extra: Partial<AuditEntry> = {}): AuditEntry => ({
+    seq: 1,
+    at: "2026-12-06T10:00:00Z",
+    actor: { id: "u1", login: "octocat" },
+    action,
+    projectId: null,
+    subject: null,
+    details,
+    hash: "0".repeat(64),
+    ...extra,
+  });
+  const names = (id: string) => (id === "p1" ? "Support bot" : undefined);
+  const say = (e: AuditEntry) => describeAuditEntry(e, names);
+
+  it("reads each action as a sentence", () => {
+    expect(say(entry("organization.created", { name: "Acme" }))).toBe("Created the organisation “Acme”");
+    expect(say(entry("organization.renamed", { name: "Acme", previousName: "octocat" }))).toBe(
+      "Renamed the organisation from “octocat” to “Acme”",
+    );
+    expect(say(entry("member.added", { login: "hubot", role: "owner" }))).toBe("Added @hubot as an owner");
+    expect(say(entry("member.role_changed", { login: "hubot", role: "member" }))).toBe("Made @hubot a member");
+    expect(say(entry("member.removed", { login: "hubot" }, { subject: "u2" }))).toBe("Removed @hubot");
+    expect(say(entry("member.removed", { login: "octocat" }, { subject: "u1" }))).toBe("Left the organisation");
+    expect(say(entry("project.created", { name: "Support bot", slug: "support-bot", retentionDays: "1" }))).toBe(
+      "Created the project “Support bot”, keeping traces for 1 day",
+    );
+    expect(say(entry("key.created", { name: "CI", prefix: "abcdefghij" }, { projectId: "p1" }))).toBe(
+      "Created the key “CI” (pk_abcdefghij_…) in Support bot",
+    );
+    expect(say(entry("key.revoked", { name: "CI", prefix: "abcdefghij" }, { projectId: "gone" }))).toBe(
+      "Revoked the key “CI” (pk_abcdefghij_…)",
+    );
+  });
+
+  it("names only what changed in a project", () => {
+    const update = (details: Record<string, string>) => say(entry("project.updated", details, { projectId: "p1" }));
+
+    expect(update({ retentionDays: "90" })).toBe("Set Support bot to keep traces for 90 days");
+    expect(update({ name: "Helpdesk" })).toBe("Renamed Support bot to “Helpdesk”");
+    expect(update({ name: "Helpdesk", retentionDays: "7" })).toBe(
+      "Renamed Support bot to “Helpdesk” and set it to keep traces for 7 days",
+    );
+  });
+
+  it("falls back to the action for what it does not know", () => {
+    expect(say(entry("budget.changed", { limit: "5" }))).toBe("budget.changed");
+    expect(say(entry("member.added", null))).toBe("Added @? as a member");
+  });
+});
+
+describe("describeBreak", () => {
+  it("says what happened at the broken link", () => {
+    expect(describeBreak(3, "changed")).toMatch(/^Entry #3 was changed/);
+    expect(describeBreak(4, "unlinked")).toMatch(/^Entry #4 no longer points/);
+    expect(describeBreak(2, "missing")).toMatch(/^Entry #2 is missing/);
+    expect(describeBreak(5, "head")).toMatch(/does not match #5/);
+    expect(describeBreak(0, "head")).toMatch(/^The log is empty/);
+  });
+});
+
+describe("the witness", () => {
+  function memory(initial: Record<string, string> = {}) {
+    const items = new Map(Object.entries(initial));
+    return {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+    };
+  }
+
+  const witness: AuditWitness = { seq: 2, hash: "a".repeat(64), checkedAt: "2026-12-01T10:00:00Z" };
+
+  it("is kept per organisation", () => {
+    const storage = memory();
+    writeWitness(storage, "o1", witness);
+
+    expect(readWitness(storage, "o1")).toEqual(witness);
+    expect(readWitness(storage, "o2")).toBeNull();
+    expect(readWitness(undefined, "o1")).toBeNull();
+  });
+
+  it("ignores what is not a witness", () => {
+    for (const text of ["{", "null", "[]", '{"seq":0,"hash":"aa","checkedAt":"x"}', '{"seq":2,"hash":"AA","checkedAt":"x"}']) {
+      expect(readWitness(memory({ "pulse.audit.witness.o1": text }), "o1")).toBeNull();
+    }
+
+    const broken = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("full");
+      },
+    };
+    expect(readWitness(broken, "o1")).toBeNull();
+    expect(() => writeWitness(broken, "o1", witness)).not.toThrow();
+  });
+
+  it("finds the entry this browser saw, or that history was rewritten", async () => {
+    const hashAt = async (seq: number) => (seq === 2 ? "a".repeat(64) : null);
+    const other = async () => "b".repeat(64);
+
+    expect(await checkWitness(null, { seq: 5, hash: "c".repeat(64) }, hashAt)).toEqual({ kind: "first" });
+    expect(await checkWitness(witness, { seq: 5, hash: "c".repeat(64) }, hashAt)).toEqual({ kind: "kept", witness });
+    expect(await checkWitness(witness, { seq: 2, hash: "a".repeat(64) }, other)).toEqual({ kind: "kept", witness });
+    expect(await checkWitness(witness, { seq: 5, hash: "c".repeat(64) }, other)).toEqual({
+      kind: "rewritten",
+      witness,
+      hash: "b".repeat(64),
+    });
+    // A chain that now ends before the entry this browser saw lost it.
+    expect(await checkWitness(witness, { seq: 1, hash: "c".repeat(64) }, hashAt)).toEqual({ kind: "rewritten", witness, hash: null });
+    expect(await checkWitness(witness, null, hashAt)).toEqual({ kind: "rewritten", witness, hash: null });
+  });
+});

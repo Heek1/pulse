@@ -1,5 +1,8 @@
 import type {
   ApiKey,
+  AuditCheck,
+  AuditPage,
+  AuditQuery,
   CreatedApiKey,
   Me,
   Member,
@@ -36,6 +39,8 @@ export interface PulseApi {
   addMember(organizationId: string, login: string, role: Role): Promise<Member>;
   changeRole(organizationId: string, userId: string, role: Role): Promise<Member>;
   removeMember(organizationId: string, userId: string): Promise<void>;
+  audit(organizationId: string, query: AuditQuery, signal?: AbortSignal): Promise<AuditPage>;
+  verifyAudit(organizationId: string, signal?: AbortSignal): Promise<AuditCheck>;
 
   projects(organizationId: string, signal?: AbortSignal): Promise<Project[]>;
   createProject(organizationId: string, input: { name: string; slug?: string; retentionDays?: number }): Promise<Project>;
