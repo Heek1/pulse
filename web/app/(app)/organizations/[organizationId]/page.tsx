@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useState, type FormEvent } from "react";
+import { AuditSection } from "@/components/audit/AuditSection";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useMe } from "@/components/providers/MeProvider";
 import { Avatar } from "@/components/shell/UserMenu";
@@ -255,7 +256,7 @@ function RemoveMemberForm({
   );
 }
 
-function MembersSection({ organization, me }: { organization: MeOrganization; me: Me }) {
+function MembersSection({ organization, me, onChanged }: { organization: MeOrganization; me: Me; onChanged: () => void }) {
   const api = useApi();
   const router = useRouter();
   const { reload: reloadMe } = useMe();
@@ -273,6 +274,7 @@ function MembersSection({ organization, me }: { organization: MeOrganization; me
       await api.changeRole(organization.id, member.userId, role);
       setMessage({ tone: "success", text: `@${member.login} is now ${role === "owner" ? "an owner" : "a member"}.` });
       reload();
+      onChanged();
       if (member.userId === me.user.id) {
         reloadMe();
       }
@@ -381,6 +383,7 @@ function MembersSection({ organization, me }: { organization: MeOrganization; me
               text: `@${member.login} added as ${member.role === "owner" ? "an owner" : "a member"}.`,
             });
             reload();
+            onChanged();
           }}
         />
       </Dialog>
@@ -413,6 +416,7 @@ function MembersSection({ organization, me }: { organization: MeOrganization; me
 
               setMessage({ tone: "success", text: `@${removed.login} removed.` });
               reload();
+              onChanged();
             }}
           />
         )}
@@ -421,7 +425,7 @@ function MembersSection({ organization, me }: { organization: MeOrganization; me
   );
 }
 
-function RenameSection({ organization }: { organization: MeOrganization }) {
+function RenameSection({ organization, onChanged }: { organization: MeOrganization; onChanged: () => void }) {
   const api = useApi();
   const { reload } = useMe();
   const [name, setName] = useState(organization.name);
@@ -438,6 +442,7 @@ function RenameSection({ organization }: { organization: MeOrganization }) {
       await api.renameOrganization(organization.id, name.trim());
       setSaved(true);
       reload();
+      onChanged();
     } catch (failure) {
       setError(failure);
     } finally {
@@ -481,6 +486,9 @@ function RenameSection({ organization }: { organization: MeOrganization }) {
 export default function OrganizationPage() {
   const { organizationId } = useParams<{ organizationId: string }>();
   const { me } = useMe();
+  // Changes made on this page, so the audit log shows them without a reload.
+  const [changes, setChanges] = useState(0);
+  const changed = useCallback(() => setChanges((n) => n + 1), []);
   const organization = me.organizations.find((o) => o.id === organizationId);
 
   if (!organization) {
@@ -495,8 +503,9 @@ export default function OrganizationPage() {
         description={owner ? "You are an owner of this organisation." : "You are a member of this organisation."}
       />
       <ProjectsSection organization={organization} />
-      <MembersSection organization={organization} me={me} />
-      {owner && <RenameSection key={organization.id} organization={organization} />}
+      <MembersSection organization={organization} me={me} onChanged={changed} />
+      {owner && <RenameSection key={organization.id} organization={organization} onChanged={changed} />}
+      <AuditSection key={`audit-${organization.id}`} organization={organization} changes={changes} />
     </>
   );
 }

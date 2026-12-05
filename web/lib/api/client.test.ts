@@ -167,6 +167,21 @@ describe("createHttpApi", () => {
       "/v1/projects/p1/traces/t1/spans/s1",
     ]);
   });
+
+  it("reads the audit log in pages and verifies it without a CSRF token", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const api = createHttpApi({ fetch });
+
+    await api.audit("o/1", {});
+    await api.audit("o1", { before: 51, limit: 50 });
+    await api.verifyAudit("o1");
+
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["GET", "/v1/organizations/o%2F1/audit"],
+      ["GET", "/v1/organizations/o1/audit?before=51&limit=50"],
+      ["GET", "/v1/organizations/o1/audit/verify"],
+    ]);
+  });
 });
 
 describe("errorMessage", () => {

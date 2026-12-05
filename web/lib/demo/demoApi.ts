@@ -9,6 +9,8 @@ import { ApiError } from "../api/client";
 import type { PulseApi } from "../api/source";
 import type {
   ApiKey,
+  AuditCheck,
+  AuditPage,
   CallStats,
   LatencyEstimate,
   Me,
@@ -43,6 +45,8 @@ import {
   type Step,
   type TracePlan,
 } from "./simulator";
+import { verifyChain, type ChainEntry } from "../audit";
+import { auditEntryView, buildDemoChain } from "./audit";
 import { simulateSwap, type SwapUsage } from "./modelSwap";
 import { DEMO_PRICES, findPrice } from "./prices";
 
@@ -600,6 +604,9 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const hours = new Map<number, Bucket>();
   // The same for whole days, for the Model Swap Simulator.
   const swapDays = new Map<number, SwapCalls>();
+  // The audit chain, hashed once.
+  let auditChain: Promise<ChainEntry[]> | null = null;
+  const chain = () => (auditChain ??= buildDemoChain(DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID));
 
   async function hourSummary(start: number, now: number, tick: () => Promise<void>): Promise<Bucket> {
     const cached = hours.get(start);
@@ -655,6 +662,51 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     addMember: async () => readOnly(),
     changeRole: async () => readOnly(),
     removeMember: async () => readOnly(),
+    async audit(organizationId, query, signal): Promise<AuditPage> {
+      begin(signal);
+      if (organizationId !== DEMO_ORGANIZATION_ID) {
+        notFound("organisation");
+      }
+
+      const before = query.before;
+      if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
+        invalid("before", "One whole number from 1 to 9223372036854775807.");
+      }
+
+      const limit = query.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        invalid("limit", "One whole number from 1 to 100.");
+      }
+
+      const entries = await chain();
+      signal?.throwIfAborted();
+      const items = entries.filter((e) => before === undefined || e.seq < before).reverse().slice(0, limit);
+      const last = items.at(-1);
+      return {
+        items: items.map(auditEntryView),
+        nextBefore: items.length === limit && last !== undefined && last.seq > 1 ? last.seq : null,
+      };
+    },
+    async verifyAudit(organizationId, signal): Promise<AuditCheck> {
+      const now = begin(signal);
+      if (organizationId !== DEMO_ORGANIZATION_ID) {
+        notFound("organisation");
+      }
+
+      const entries = await chain();
+      const last = entries.at(-1);
+      const head = last === undefined ? null : { seq: last.seq, hash: last.hash };
+      const { entries: intact, broken } = await verifyChain(entries, head);
+      signal?.throwIfAborted();
+      const brokenEntry = broken === null ? undefined : entries.find((e) => e.seq === broken.seq);
+      return {
+        intact: broken === null,
+        entries: intact,
+        head,
+        broken: broken === null ? null : { ...broken, entry: brokenEntry === undefined ? null : auditEntryView(brokenEntry) },
+        checkedAt: iso(now),
+      };
+    },
 
     async projects(organizationId, signal) {
       begin(signal);
@@ -676,9 +728,9 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       const now = begin(signal);
       checkProject(projectId);
       const keys: ApiKey[] = [
-        { id: "key-production", name: "Production", prefix: "x7k2m4q6ab", createdAt: CREATED_AT, lastUsedAt: iso(now - (now % 4_000)), revokedAt: null },
+        { id: "key-production", name: "Production", prefix: "x7k2m4q6ab", createdAt: "2026-10-01T09:02:14.000Z", lastUsedAt: iso(now - (now % 4_000)), revokedAt: null },
         { id: "key-staging", name: "Staging", prefix: "c3n5w5t2rd", createdAt: "2026-10-02T10:30:00.000Z", lastUsedAt: iso(now - (now % HOUR_MS)), revokedAt: null },
-        { id: "key-laptop", name: "Old laptop", prefix: "h6p4y2z7kf", createdAt: CREATED_AT, lastUsedAt: "2026-11-02T16:45:00.000Z", revokedAt: "2026-11-03T08:10:00.000Z" },
+        { id: "key-laptop", name: "Old laptop", prefix: "h6p4y2z7kf", createdAt: "2026-10-01T09:05:40.000Z", lastUsedAt: "2026-11-02T16:45:00.000Z", revokedAt: "2026-11-03T08:10:00.000Z" },
       ];
       return keys;
     },

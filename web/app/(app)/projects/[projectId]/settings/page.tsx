@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useState, type FormEvent } from "react";
 import { FirstTrace } from "@/components/onboarding/FirstTrace";
 import { useApi } from "@/components/providers/ApiProvider";
@@ -375,6 +376,11 @@ export default function ProjectSettingsPage() {
       <PageHeader title="Project settings" description={`${context.project.name}, in ${context.organization.name}.`} />
       <KeysSection projectId={context.project.id} owner={owner} />
       <ProjectSection key={context.project.id} context={context} owner={owner} onSaved={reload} />
+      <p className={styles.auditNote}>
+        Creating and revoking keys and changing these settings are recorded in the{" "}
+        <Link href={`/organizations/${context.organization.id}#audit`}>audit log of {context.organization.name}</Link>, where
+        anyone in the organisation can verify that nothing was changed or removed since.
+      </p>
     </>
   );
 }

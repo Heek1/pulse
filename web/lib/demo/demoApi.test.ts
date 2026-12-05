@@ -43,6 +43,31 @@ describe("the demo workspace", () => {
     expect((await api.keys(P)).every((key) => /^[a-z2-7]{10}$/.test(key.prefix))).toBe(true);
   });
 
+  it("keeps an audit log whose chain verifies", async () => {
+    const first = await api.audit(DEMO_ORGANIZATION_ID, { limit: 4 });
+    expect(first.items.map((e) => e.seq)).toEqual([10, 9, 8, 7]);
+    expect(first.nextBefore).toBe(7);
+    const rest = await api.audit(DEMO_ORGANIZATION_ID, { before: 7 });
+    expect(rest.items.map((e) => e.seq)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(rest.nextBefore).toBeNull();
+    expect(rest.items.at(-1)).toMatchObject({ action: "organization.created", actor: { id: "demo-visitor", login: "visitor" } });
+    // Every key the demo shows was created in the log, by its own name.
+    const created = [...first.items, ...rest.items].filter((e) => e.action === "key.created").map((e) => e.details?.name);
+    expect(created.sort()).toEqual((await api.keys(P)).map((k) => k.name).sort());
+
+    const check = await api.verifyAudit(DEMO_ORGANIZATION_ID);
+    expect(check).toEqual({
+      intact: true,
+      entries: 10,
+      head: { seq: 10, hash: first.items[0]!.hash },
+      broken: null,
+      checkedAt: iso(NOW),
+    });
+    expect((await failure(api.audit(DEMO_ORGANIZATION_ID, { limit: 101 }))).field("limit")).toBeDefined();
+    expect((await failure(api.audit(DEMO_ORGANIZATION_ID, { before: 0 }))).field("before")).toBeDefined();
+    expect((await failure(api.verifyAudit("other"))).code).toBe("not_found");
+  });
+
   it("knows no other project or organisation", async () => {
     expect((await failure(api.project("0193abcd"))).code).toBe("not_found");
     expect((await failure(api.traces("other", {}))).status).toBe(404);

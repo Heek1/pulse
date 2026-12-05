@@ -1,5 +1,5 @@
 import type { PulseApi } from "./source";
-import type { MetricsQuery, ModelSwapQuery, TraceFilterQuery, TraceQuery } from "./types";
+import type { AuditQuery, MetricsQuery, ModelSwapQuery, TraceFilterQuery, TraceQuery } from "./types";
 
 /** A failed API call, from the API's problem document (docs/api/dashboard.md, "Errors"). */
 export class ApiError extends Error {
@@ -170,6 +170,8 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     addMember: (id, login, role) => request("POST", path`/v1/organizations/${id}/members`, { login, role }),
     changeRole: (id, userId, role) => request("PATCH", path`/v1/organizations/${id}/members/${userId}`, { role }),
     removeMember: (id, userId) => request("DELETE", path`/v1/organizations/${id}/members/${userId}`),
+    audit: (id, query: AuditQuery, signal) => get(path`/v1/organizations/${id}/audit` + queryString({ ...query }), signal),
+    verifyAudit: (id, signal) => get(path`/v1/organizations/${id}/audit/verify`, signal),
 
     projects: (id, signal) => get(path`/v1/organizations/${id}/projects`, signal),
     createProject: (id, input) => request("POST", path`/v1/organizations/${id}/projects`, input),
