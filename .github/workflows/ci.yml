@@ -142,6 +142,9 @@ jobs:
       - name: Static demo build (docs/decisions/0021)
         run: npm run build:demo
 
+      - name: Type-check the traffic simulator (examples/simulator, as Node.js runs it)
+        run: npx tsc -p ../examples/simulator/tsconfig.json
+
   compose:
     name: Docker Compose smoke test
     runs-on: ubuntu-24.04
@@ -192,6 +195,26 @@ jobs:
           test "$(psql "SELECT count(*) FROM traces")" = 1
           # gpt-4.1 seed price: 1 000 × $2/M + 500 × $8/M = $0.006
           test "$(psql "SELECT total_cost_usd FROM traces")" = "0.00600000"
+
+      - name: make demo sends the simulator's traffic, and every request is stored and priced
+        env:
+          SIMULATOR_ARGS: --hours 1 --no-live
+        run: |
+          set -o pipefail
+          PULSE_API_KEY=$(docker compose exec -T worker /app/pulse create-key --project simulator)
+          export PULSE_API_KEY
+          sent=$(make demo | tee /dev/stderr | sed -n 's/^Sent \([0-9,]*\) requests.*/\1/p' | tr -d ,)
+          test "${sent:-0}" -gt 100
+          psql() { docker compose exec -T postgres psql --username=pulse --dbname=pulse --tuples-only --no-align --command="$1"; }
+          stored() { psql "SELECT count(*) FROM traces t JOIN projects p ON p.id = t.project_id WHERE p.slug = 'simulator'"; }
+          for _ in $(seq 1 60); do
+            [ "$(stored)" = "$sent" ] && break
+            sleep 1
+          done
+          test "$(stored)" = "$sent"
+          # The simulator's models are all in the seed price table (web/lib/demo/simulator.test.ts).
+          test "$(psql "SELECT count(*) FROM spans s JOIN projects p ON p.id = s.project_id
+            WHERE p.slug = 'simulator' AND s.input_tokens > 0 AND coalesce(s.cost_usd, 0) = 0")" = 0
 
       - name: Containers are hardened
         run: |

@@ -1,0 +1,18 @@
+{
+  // Type-checks the CLI as Node.js runs it: types are stripped, never compiled
+  // (erasableSyntaxOnly). CI runs `tsc -p` with the dashboard's TypeScript.
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "typeRoots": ["../../web/node_modules/@types"],
+    "types": ["node"]
+  },
+  "files": ["main.ts"]
+}
