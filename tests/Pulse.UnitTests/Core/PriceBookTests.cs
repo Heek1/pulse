@@ -58,4 +58,24 @@ public sealed class PriceBookTests
         Book.Cost("openai", "gpt-4.1", null, null, Jun2026).ShouldBeNull();
         PriceBook.Empty.Cost("openai", "gpt-4.1", 1, 1, Jun2026).ShouldBeNull();
     }
+
+    [Fact]
+    public void Current_ListsEachModelOnceWithThePriceInForce()
+    {
+        var current = Book.Current(Jun2026);
+
+        current.Select(p => $"{p.Provider}/{p.Model}").ShouldBe(["anthropic/claude-sonnet-4-5", "google/gemini-2.5-pro", "openai/gpt-4.1"]);
+        current.Single(p => p.Model == "gpt-4.1").InputPerMTok.ShouldBe(1.00m);
+        Book.Current(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)).Single(p => p.Model == "gpt-4.1").InputPerMTok.ShouldBe(2.00m);
+        Book.Current(Jan2025.AddTicks(-1)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void CostOf_TakesLargeTokenCounts()
+    {
+        var price = new ModelPricePoint("openai", "gpt-4.1", Jan2025, 2.00m, 8.00m);
+
+        price.CostOf(3_000_000_000L, 1_000_000_000L).ShouldBe(14_000m);
+        price.CostOf(0, 0).ShouldBe(0m);
+    }
 }

@@ -3,7 +3,9 @@ using System.Text.Json;
 using Microsoft.Extensions.Primitives;
 using Pulse.Api.Auth;
 using Pulse.Core.Ingest;
+using Pulse.Core.Pricing;
 using Pulse.Core.Query;
+using Pulse.Core.Simulation;
 using Pulse.Data.Query;
 
 namespace Pulse.Api.Query;
@@ -124,6 +126,71 @@ internal sealed record ModelMetricsView(
 
     private static PointView Point(MetricsPoint point) => new(point.At, StatsView.From(point.Stats));
 }
+
+/// <summary>A model's list price now.</summary>
+internal sealed record PriceView(string Provider, string Model, decimal InputPerMTok, decimal OutputPerMTok)
+{
+    public static PriceView From(ModelPricePoint price) => new(price.Provider, price.Model, price.InputPerMTok, price.OutputPerMTok);
+}
+
+/// <summary>Every model Pulse can price, with its price at <see cref="At"/>.</summary>
+internal sealed record PriceListView(DateTimeOffset At, IReadOnlyList<PriceView> Models);
+
+internal sealed record ModelRefView(string Provider, string Model);
+
+internal sealed record SwapTotalsView(long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
+
+internal sealed record SwapDayView(string Day, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
+
+internal sealed record SwapFeatureView(string? Name, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
+
+internal sealed record SwapUserView(string UserRef, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
+
+internal sealed record SwapModelView(
+    string Provider, string Model, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd, long UnpricedCalls);
+
+internal sealed record LatencyView(long Calls, double? P50Ms, double? P95Ms)
+{
+    public static LatencyView From(LatencyEstimate estimate) => new(
+        estimate.Calls,
+        estimate.P50Ms is { } p50 ? Math.Round(p50, 2) : null,
+        estimate.P95Ms is { } p95 ? Math.Round(p95, 2) : null);
+}
+
+internal sealed record SwapLatencyView(LatencyView Recorded, LatencyView Target);
+
+/// <summary>The window's recorded model calls next to the same calls on the target model (docs/decisions/0022).</summary>
+internal sealed record ModelSwapView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    PriceView Target,
+    ModelRefView? Source,
+    SwapTotalsView Totals,
+    long UnpricedCalls,
+    SwapLatencyView Latency,
+    IReadOnlyList<SwapDayView> Days,
+    IReadOnlyList<SwapFeatureView> Features,
+    IReadOnlyList<SwapUserView> Users,
+    IReadOnlyList<SwapModelView> Models)
+{
+    public static ModelSwapView Create(TimeWindow window, (string Provider, string Model)? source, ModelSwapResult result) => new(
+        window.From,
+        window.To,
+        PriceView.From(result.Target),
+        source is { } s ? new ModelRefView(s.Provider, s.Model) : null,
+        new SwapTotalsView(
+            result.Totals.Calls, result.Totals.InputTokens, result.Totals.OutputTokens, result.Totals.RecordedCostUsd, result.Totals.SimulatedCostUsd),
+        result.UnpricedCalls,
+        new SwapLatencyView(LatencyView.From(result.RecordedLatency), LatencyView.From(result.TargetLatency)),
+        [.. result.Days.Select(l => new SwapDayView(l.Key!, l.Calls, l.InputTokens, l.OutputTokens, l.RecordedCostUsd, l.SimulatedCostUsd))],
+        [.. result.Features.Select(l => new SwapFeatureView(l.Key, l.Calls, l.InputTokens, l.OutputTokens, l.RecordedCostUsd, l.SimulatedCostUsd))],
+        [.. result.Users.Select(l => new SwapUserView(l.Key!, l.Calls, l.InputTokens, l.OutputTokens, l.RecordedCostUsd, l.SimulatedCostUsd))],
+        [.. result.Models.Select(m => new SwapModelView(
+            m.Provider, m.Model, m.Calls, m.InputTokens, m.OutputTokens, m.RecordedCostUsd, m.SimulatedCostUsd, m.UnpricedCalls))]);
+}
+
+/// <summary>A parsed model swap request: the target is looked up in the price table afterwards.</summary>
+internal sealed record ModelSwapRequest(TimeWindow Window, string TargetProvider, string TargetModel, (string Provider, string Model)? Source);
 
 /// <summary>A parsed trace-list request.</summary>
 internal sealed record TraceListRequest(TraceFilter Filter, TraceCursor? After, int Limit);
@@ -259,7 +326,65 @@ internal static class QueryInput
             : null;
     }
 
-    private static IResult? Window(IQueryCollection query, DateTimeOffset now, out TimeWindow window)
+    /// <summary>The longest window a model swap simulation covers, and its default.</summary>
+    public static readonly TimeSpan SimulationLength = TimeSpan.FromDays(30);
+
+    public static IResult? ModelSwap(IQueryCollection query, DateTimeOffset now, out ModelSwapRequest request)
+    {
+        request = null!;
+        if (Window(query, now, out var window, SimulationLength) is { } windowError)
+        {
+            return windowError;
+        }
+
+        if (window.Length > ModelSwapReader.MaxWindow)
+        {
+            return Invalid("from", $"A simulation covers at most {ModelSwapReader.MaxWindow.TotalDays:0} days.");
+        }
+
+        if (Text(query, "targetProvider", MaxProviderLength, out var targetProvider) is { } targetProviderError)
+        {
+            return targetProviderError;
+        }
+
+        if (Text(query, "targetModel", MaxModelLength, out var targetModel) is { } targetModelError)
+        {
+            return targetModelError;
+        }
+
+        if (targetProvider is null || targetModel is null)
+        {
+            return Invalid(targetProvider is null ? "targetProvider" : "targetModel", "Name the model to simulate: targetProvider and targetModel.");
+        }
+
+        if (Text(query, "sourceProvider", MaxProviderLength, out var sourceProvider) is { } sourceProviderError)
+        {
+            return sourceProviderError;
+        }
+
+        if (Text(query, "sourceModel", MaxModelLength, out var sourceModel) is { } sourceModelError)
+        {
+            return sourceModelError;
+        }
+
+        if ((sourceProvider is null) != (sourceModel is null))
+        {
+            return Invalid(sourceProvider is null ? "sourceProvider" : "sourceModel", "Give sourceProvider and sourceModel together, or neither for every model call.");
+        }
+
+        request = new ModelSwapRequest(
+            window,
+            targetProvider,
+            targetModel,
+            sourceProvider is null ? null : (sourceProvider.ToLowerInvariant(), sourceModel!));
+        return null;
+    }
+
+    /// <summary>The target model has no price, so the simulation cannot run.</summary>
+    public static IResult UnknownModel() =>
+        Invalid("targetModel", "Pulse has no price for this model; GET /v1/prices lists the models it can price.");
+
+    private static IResult? Window(IQueryCollection query, DateTimeOffset now, out TimeWindow window, TimeSpan? defaultLength = null)
     {
         window = default;
         if (Time(query, "from", out var from) is { } fromError)
@@ -273,7 +398,7 @@ internal static class QueryInput
         }
 
         var end = to ?? now;
-        var start = from ?? end - TimeWindow.DefaultLength;
+        var start = from ?? end - (defaultLength ?? TimeWindow.DefaultLength);
         if (end <= start)
         {
             return Invalid("to", "Must be later than from (which defaults to 24 hours before to).");

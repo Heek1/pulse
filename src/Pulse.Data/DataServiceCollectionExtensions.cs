@@ -89,6 +89,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<ISpanBatchWriter>(serviceProvider => serviceProvider.GetRequiredService<SpanBatchWriter>());
         services.TryAddSingleton<TraceReader>();
         services.TryAddSingleton<ModelMetricsReader>();
+        services.TryAddSingleton<ModelSwapReader>();
 
         services.TryAddSingleton<ApiKeyHasher>();
         services.TryAddSingleton<ApiKeyAuthenticator>();

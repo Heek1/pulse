@@ -89,6 +89,8 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `GET /v1/projects/{id}/traces/{traceId}?at=` | One trace and its spans in waterfall order, without their content |
 | `GET /v1/projects/{id}/traces/{traceId}/spans/{spanId}?at=` | One span's `input`, `output` and `attributes` |
 | `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
+| `GET /v1/projects/{id}/simulations/model-swap` | The window's model calls re-priced at another model's price |
+| `GET /v1/prices` | Every model Pulse can price, with its price now |
 
 ### Listing traces
 
@@ -179,6 +181,61 @@ are aligned to UTC and only buckets with calls are listed. `models` holds the
 100 costliest models; only the 8 costliest have a `series` (the others an empty
 one). `p50Ms` and `p95Ms` come from latency histograms and are within about 9 %
 of the exact value; `avgMs` is exact; they are `null` without calls.
+
+### Model swap simulation
+
+What the window's model calls would have cost on another model
+([decision 0022](../decisions/0022-model-swap-simulator.md)): their recorded
+token counts at the target's price today, next to what they cost.
+
+| Parameter | Meaning |
+|---|---|
+| `targetProvider`, `targetModel` | Required. A model from `GET /v1/prices`; dated or prefixed ids are matched like at ingest |
+| `sourceProvider`, `sourceModel` | Optional, together. Swap only this model's calls; without them, every model call |
+| `from`, `to` | Window on the call start. Default: the 30 days before `to`. At most 31 days. |
+
+```json
+GET /v1/projects/0193…/simulations/model-swap?targetProvider=openai&targetModel=gpt-4.1-mini
+{
+  "from": "2026-11-05T12:00:00Z", "to": "2026-12-05T12:00:00Z",
+  "target": { "provider": "openai", "model": "gpt-4.1-mini", "inputPerMTok": 0.4, "outputPerMTok": 1.6 },
+  "source": null,
+  "totals": { "calls": 4, "inputTokens": 6500, "outputTokens": 1650, "recordedCostUsd": 0.02528, "simulatedCostUsd": 0.00524 },
+  "unpricedCalls": 1,
+  "latency": {
+    "recorded": { "calls": 5, "p50Ms": 1131.37, "p95Ms": 2000 },
+    "target": { "calls": 1, "p50Ms": 304.44, "p95Ms": 304.44 }
+  },
+  "days": [ { "day": "2026-12-04", "calls": 2, "inputTokens": 3000, "outputTokens": 600, "recordedCostUsd": 0.011, "simulatedCostUsd": 0.00216 } ],
+  "features": [ { "name": "summarize", "calls": 1, "…": "…" } ],
+  "users": [ { "userRef": "user-2", "calls": 1, "…": "…" } ],
+  "models": [ { "provider": "openai", "model": "gpt-4.1", "calls": 2, "…": "…", "unpricedCalls": 0 } ]
+}
+```
+
+- **Only calls with a recorded cost are compared.** Calls to models without a
+  price are counted in `unpricedCalls`, overall and per model, and left out of
+  both costs.
+- **Days** are UTC days with calls, oldest first. `features` (trace names,
+  `null` for unnamed traces) and `users` are the 10 costliest; calls without a
+  user are not listed as one.
+- **Latency:** `latency.recorded` covers the swapped calls (every model call,
+  or the source model's). `latency.target` is what the target model took in
+  this project and window, from latency histograms. Without such calls, its
+  percentiles are `null`.
+- **Errors:** a target without a price gives `400 validation_failed` on
+  `targetModel`.
+
+### Prices
+
+```json
+GET /v1/prices
+{ "at": "2026-12-05T12:00:00Z",
+  "models": [ { "provider": "anthropic", "model": "claude-haiku-5-5", "inputPerMTok": 0.1, "outputPerMTok": 0.5 }, … ] }
+```
+
+USD per million tokens, ordered by provider and model; any signed-in user may
+read it.
 
 ## Sessions and cookies
 
