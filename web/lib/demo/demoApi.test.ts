@@ -1,0 +1,277 @@
+import { describe, expect, it } from "vitest";
+import { ApiError } from "../api/client";
+import type { Trace } from "../api/types";
+import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID, defaultInterval } from "./demoApi";
+import { DAY_MS, HOUR_MS, MINUTE_MS, PRICES } from "./simulator";
+
+/** Wednesday 2 December 2026, 15:30:12.345 UTC. */
+const NOW = Date.UTC(2026, 11, 2, 15, 30, 12, 345);
+const api = createDemoApi({ now: () => NOW });
+const P = DEMO_PROJECT_ID;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+async function failure(promise: Promise<unknown>): Promise<ApiError> {
+  const error = await promise.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  return error as ApiError;
+}
+
+async function allPages(query: Parameters<typeof api.traces>[1]): Promise<Trace[]> {
+  const items: Trace[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await api.traces(P, { ...query, cursor });
+    items.push(...page.items);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return items;
+}
+
+describe("the demo workspace", () => {
+  it("has one project the visitor owns", async () => {
+    const me = await api.me();
+
+    expect(me.organizations).toHaveLength(1);
+    expect(me.organizations[0]).toMatchObject({ id: DEMO_ORGANIZATION_ID, role: "owner" });
+    expect(me.organizations[0]!.projects.map((p) => p.id)).toEqual([P]);
+    expect(await api.project(P)).toMatchObject({ id: P, retentionDays: 30 });
+    expect(await api.projects(DEMO_ORGANIZATION_ID)).toHaveLength(1);
+    expect((await api.members(DEMO_ORGANIZATION_ID)).length).toBeGreaterThan(1);
+    expect((await api.keys(P)).every((key) => /^[a-z2-7]{10}$/.test(key.prefix))).toBe(true);
+  });
+
+  it("knows no other project or organisation", async () => {
+    expect((await failure(api.project("0193abcd"))).code).toBe("not_found");
+    expect((await failure(api.traces("other", {}))).status).toBe(404);
+    expect((await failure(api.members("other"))).code).toBe("not_found");
+  });
+
+  it("is read-only", async () => {
+    const writes = [
+      api.createOrganization("Acme"),
+      api.renameOrganization(DEMO_ORGANIZATION_ID, "Acme"),
+      api.addMember(DEMO_ORGANIZATION_ID, "someone", "member"),
+      api.changeRole(DEMO_ORGANIZATION_ID, "demo-lead", "owner"),
+      api.removeMember(DEMO_ORGANIZATION_ID, "demo-lead"),
+      api.createProject(DEMO_ORGANIZATION_ID, { name: "New" }),
+      api.updateProject(P, { name: "Renamed" }),
+      api.createKey(P, "New key"),
+      api.revokeKey(P, "key-production"),
+    ];
+
+    for (const write of writes) {
+      const error = await failure(write);
+      expect(error.status).toBe(403);
+      expect(error.code).toBe("demo_read_only");
+      expect(error.message).toMatch(/read-only/);
+    }
+  });
+
+  it("stops when the request is aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(api.traces(P, {}, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(api.modelMetrics(P, {}, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("listing traces", () => {
+  it("returns the newest finished traces of the last 24 hours, 50 at a time", async () => {
+    const page = await api.traces(P, {});
+
+    expect(page.items).toHaveLength(50);
+    expect(page.nextCursor).not.toBeNull();
+    for (const [i, trace] of page.items.entries()) {
+      const start = Date.parse(trace.startedAt);
+      expect(start).toBeGreaterThanOrEqual(NOW - DAY_MS);
+      expect(Date.parse(trace.endedAt!)).toBeLessThanOrEqual(NOW);
+      expect(trace.durationMs).toBe(Date.parse(trace.endedAt!) - start);
+      expect(trace.status).toBe(trace.errorCount > 0 ? "error" : "ok");
+      if (i > 0) {
+        const previous = page.items[i - 1]!;
+        expect(Date.parse(previous.startedAt) > start || (previous.startedAt === trace.startedAt && previous.traceId > trace.traceId)).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it("pages through a window without repeating or skipping a trace", async () => {
+    const window = { from: iso(NOW - 4 * MINUTE_MS), to: iso(NOW - 2 * MINUTE_MS) };
+    const paged = await allPages({ ...window, limit: 7 });
+    const whole = await api.traces(P, { ...window, limit: 100 });
+
+    expect(whole.nextCursor).toBeNull();
+    expect(paged.map((t) => t.traceId)).toEqual(whole.items.map((t) => t.traceId));
+    expect(new Set(paged.map((t) => t.traceId)).size).toBe(paged.length);
+    expect(paged.length).toBeGreaterThan(30);
+  });
+
+  it("filters by status, provider, model, tags, user, session and name", async () => {
+    const window = { from: iso(NOW - 3 * HOUR_MS), to: iso(NOW), limit: 100 };
+    const sample = (await api.traces(P, window)).items;
+    const withSession = sample.find((t) => t.sessionRef !== null)!;
+
+    const cases: [Parameters<typeof api.traces>[1], (t: Trace) => boolean][] = [
+      [{ status: "error" }, (t) => t.status === "error"],
+      [{ status: "ok" }, (t) => t.errorCount === 0],
+      [{ provider: "Google" }, (t) => t.models.some((m) => PRICES[m]?.provider === "google")],
+      [{ model: "gpt-4.1" }, (t) => t.models.includes("gpt-4.1")],
+      [{ tags: ["support", "beta"] }, (t) => t.tags.includes("support") && t.tags.includes("beta")],
+      [{ user: sample[0]!.userRef! }, (t) => t.userRef === sample[0]!.userRef],
+      [{ session: withSession.sessionRef! }, (t) => t.sessionRef === withSession.sessionRef],
+      [{ name: "REFUND" }, (t) => t.name === "refund_request"],
+    ];
+
+    for (const [filter, holds] of cases) {
+      const items = (await api.traces(P, { ...window, ...filter })).items;
+      expect(items.length, JSON.stringify(filter)).toBeGreaterThan(0);
+      expect(items.every(holds), JSON.stringify(filter)).toBe(true);
+    }
+
+    expect((await api.traces(P, { ...window, name: "no such flow" })).items).toEqual([]);
+  });
+
+  it("shows a trace once it has finished", async () => {
+    const recent = { from: iso(NOW - 2 * MINUTE_MS), to: iso(NOW + MINUTE_MS), limit: 100 };
+    const before = await api.traces(P, recent);
+    const later = createDemoApi({ now: () => NOW + 90_000 });
+    const after = await later.traces(P, recent);
+
+    expect(after.items.length).toBeGreaterThan(before.items.length);
+    const ids = new Set(after.items.map((t) => t.traceId));
+    expect(before.items.every((t) => ids.has(t.traceId))).toBe(true);
+  });
+
+  it("keeps 30 days", async () => {
+    const old = await api.traces(P, { from: iso(NOW - 40 * DAY_MS), to: iso(NOW - 31 * DAY_MS) });
+
+    expect(old.items).toEqual([]);
+  });
+
+  it("refuses queries the API refuses", async () => {
+    expect((await failure(api.traces(P, { limit: 0 }))).field("limit")).toBeDefined();
+    expect((await failure(api.traces(P, { limit: 101 }))).code).toBe("validation_failed");
+    expect((await failure(api.traces(P, { cursor: "nope" }))).field("cursor")).toBeDefined();
+    expect((await failure(api.traces(P, { from: iso(NOW), to: iso(NOW - 1) }))).field("from")).toBeDefined();
+    expect((await failure(api.traces(P, { from: iso(NOW - 93 * DAY_MS), to: iso(NOW) }))).field("from")).toBeDefined();
+    expect((await failure(api.traces(P, { to: "yesterday" }))).field("to")).toBeDefined();
+    expect((await failure(api.traces(P, { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) }))).field("tag")).toBeDefined();
+  });
+});
+
+describe("one trace", () => {
+  it("has its spans depth-first, children by start time, and matches the list", async () => {
+    const listed = (await api.traces(P, { name: "answer_ticket", limit: 5 })).items;
+    for (const item of listed) {
+      const detail = await api.trace(P, item.traceId, item.startedAt);
+
+      expect(detail.trace).toEqual(item);
+      expect(detail.truncated).toBe(false);
+      expect(detail.spans).toHaveLength(item.spanCount);
+      expect(detail.spans[0]).toMatchObject({ parentSpanId: null, depth: 0, name: "answer_ticket" });
+      expect(detail.spans.some((span) => span.depth === 2)).toBe(true);
+
+      const depth = new Map<string, number>();
+      for (const span of detail.spans) {
+        if (span.parentSpanId !== null) {
+          expect(depth.has(span.parentSpanId)).toBe(true); // parents come first
+          expect(span.depth).toBe(depth.get(span.parentSpanId)! + 1);
+        }
+        depth.set(span.spanId, span.depth);
+      }
+
+      const cost = detail.spans.reduce((sum, span) => sum + (span.costUsd ?? 0), 0);
+      expect(cost).toBeCloseTo(item.costUsd, 6);
+    }
+  });
+
+  it("returns what a span received and returned, with personal data masked", async () => {
+    const [item] = (await api.traces(P, { name: "answer_ticket", limit: 1 })).items;
+    const detail = await api.trace(P, item!.traceId);
+    const root = await api.spanContent(P, item!.traceId, detail.spans[0]!.spanId);
+    const llm = detail.spans.find((span) => span.kind === "llm" && span.status === "ok")!;
+    const call = await api.spanContent(P, item!.traceId, llm.spanId, item!.startedAt);
+
+    expect(root.spanId).toBe(detail.spans[0]!.spanId);
+    expect(JSON.stringify(call.input)).toContain("messages");
+    expect(call.output).not.toBeNull();
+    expect(JSON.stringify([root.input, root.output, call.input, call.output])).not.toMatch(/@|\d{6,}/);
+  });
+
+  it("does not exist before it has finished, after retention, or with a malformed id", async () => {
+    const page = await createDemoApi({ now: () => NOW + 5 * MINUTE_MS }).traces(P, { from: iso(NOW), limit: 1 });
+    const future = page.items[0]!;
+
+    expect((await failure(api.trace(P, future.traceId))).code).toBe("not_found");
+    expect((await failure(createDemoApi({ now: () => NOW + 31 * DAY_MS }).trace(P, future.traceId))).status).toBe(404);
+    expect((await failure(api.trace(P, "not-a-trace"))).code).toBe("not_found");
+    expect((await failure(api.trace(P, "4bf92f3577b34da6a3ce929d0e0e4736"))).code).toBe("not_found");
+
+    const [item] = (await api.traces(P, { limit: 1 })).items;
+    expect((await failure(api.spanContent(P, item!.traceId, "0000000000000001"))).code).toBe("not_found");
+  });
+});
+
+describe("model metrics", () => {
+  it("picks the finest interval with at most 200 points", () => {
+    expect(defaultInterval(HOUR_MS)).toBe("1m");
+    expect(defaultInterval(DAY_MS)).toBe("15m");
+    expect(defaultInterval(7 * DAY_MS)).toBe("1h");
+    expect(defaultInterval(30 * DAY_MS)).toBe("6h");
+    expect(defaultInterval(92 * DAY_MS)).toBe("1d");
+  });
+
+  it("adds up: series, models and totals agree", async () => {
+    const metrics = await api.modelMetrics(P, { from: iso(NOW - HOUR_MS), to: iso(NOW) });
+
+    expect(metrics.interval).toBe("1m");
+    expect(metrics.totals.calls).toBeGreaterThan(500);
+    expect(metrics.series.reduce((sum, p) => sum + p.stats.calls, 0)).toBe(metrics.totals.calls);
+    expect(metrics.models.reduce((sum, m) => sum + m.totals.calls, 0)).toBe(metrics.totals.calls);
+    expect(metrics.models.reduce((sum, m) => sum + m.totals.costUsd, 0)).toBeCloseTo(metrics.totals.costUsd, 4);
+
+    const costs = metrics.models.map((m) => m.totals.costUsd);
+    expect(costs).toEqual([...costs].sort((a, b) => b - a));
+    expect(new Set(metrics.models.map((m) => m.model))).toEqual(new Set(Object.keys(PRICES)));
+    for (const model of metrics.models) {
+      expect(model.provider).toBe(PRICES[model.model]!.provider);
+      expect(model.series.every((p) => p.stats.calls > 0)).toBe(true);
+      expect(model.totals.p50Ms!).toBeLessThanOrEqual(model.totals.p95Ms!);
+    }
+
+    for (const point of metrics.series) {
+      expect(Date.parse(point.at) % MINUTE_MS).toBe(0);
+      expect(point.stats.calls).toBeGreaterThan(0);
+    }
+  });
+
+  it("gives the same totals from hourly summaries and from minutes", async () => {
+    const window = { from: iso(Date.UTC(2026, 11, 2, 6)), to: iso(Date.UTC(2026, 11, 2, 12)) };
+    const hourly = await api.modelMetrics(P, { ...window, interval: "1h" });
+    const fine = await api.modelMetrics(P, { ...window, interval: "15m" });
+    const again = await api.modelMetrics(P, { ...window, interval: "6h" });
+
+    expect(hourly.series).toHaveLength(6);
+    expect(again.series).toHaveLength(1);
+    for (const other of [fine, again]) {
+      expect(other.totals.calls).toBe(hourly.totals.calls);
+      expect(other.totals.errors).toBe(hourly.totals.errors);
+      expect(other.totals.inputTokens).toBe(hourly.totals.inputTokens);
+      expect(other.totals.costUsd).toBeCloseTo(hourly.totals.costUsd, 4);
+      expect(other.totals.avgMs).toBeCloseTo(hourly.totals.avgMs!, 1);
+      expect(other.totals.p95Ms).toBe(hourly.totals.p95Ms);
+    }
+  });
+
+  it("refuses more than 500 points or an unknown interval", async () => {
+    const week = { from: iso(NOW - 7 * DAY_MS), to: iso(NOW) };
+
+    expect((await failure(api.modelMetrics(P, { ...week, interval: "1m" }))).field("interval")).toBeDefined();
+    expect((await failure(api.modelMetrics(P, { ...week, interval: "2h" as never }))).field("interval")).toBeDefined();
+  });
+});
