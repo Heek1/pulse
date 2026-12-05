@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/Button";
-import { hasNarrowingFilters, RANGES, type TraceFilters as Filters } from "@/lib/traceFilters";
+import { RangePicker, Select } from "@/components/ui/Controls";
+import { hasNarrowingFilters, type TraceFilters as Filters } from "@/lib/traceFilters";
 import styles from "./TraceFilters.module.css";
 
 interface TraceFiltersProps {
@@ -80,28 +81,6 @@ function NameSearch({ filters, onChange, searchRef }: Pick<TraceFiltersProps, "f
   );
 }
 
-function RangePicker({ filters, onChange }: Pick<TraceFiltersProps, "filters" | "onChange">) {
-  const name = useId();
-  return (
-    <fieldset className={styles.range}>
-      <legend className="visually-hidden">Time range</legend>
-      {RANGES.map((range) => (
-        <label key={range.value} className={styles.rangeOption}>
-          <input
-            type="radio"
-            name={name}
-            value={range.value}
-            checked={filters.range === range.value}
-            onChange={() => onChange({ ...filters, range: range.value })}
-          />
-          <span aria-hidden="true">{range.value}</span>
-          <span className="visually-hidden">Last {range.label}</span>
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
 function Chips({ filters, onChange }: Pick<TraceFiltersProps, "filters" | "onChange">) {
   const chips = [
     ...(filters.user ? [{ label: "User", value: filters.user, clear: () => onChange({ ...filters, user: undefined }) }] : []),
@@ -151,9 +130,9 @@ export function TraceFilters(props: TraceFiltersProps) {
     <div className={styles.bar}>
       <div className={styles.row}>
         <NameSearch filters={filters} onChange={onChange} searchRef={searchRef} />
-        <RangePicker filters={filters} onChange={onChange} />
-        <select
-          className={styles.select}
+        <RangePicker value={filters.range} onChange={(range) => onChange({ ...filters, range })} />
+        <Select
+          className={styles.grow}
           aria-label="Status"
           value={filters.status ?? ""}
           onChange={(event) => {
@@ -164,9 +143,9 @@ export function TraceFilters(props: TraceFiltersProps) {
           <option value="">Any status</option>
           <option value="ok">OK</option>
           <option value="error">Errors</option>
-        </select>
-        <select
-          className={styles.select}
+        </Select>
+        <Select
+          className={styles.grow}
           aria-label="Model"
           value={filters.model ?? ""}
           onChange={(event) => onChange({ ...filters, model: event.target.value || undefined })}
@@ -177,7 +156,7 @@ export function TraceFilters(props: TraceFiltersProps) {
               {model}
             </option>
           ))}
-        </select>
+        </Select>
         <div className={styles.end}>
           <button
             type="button"

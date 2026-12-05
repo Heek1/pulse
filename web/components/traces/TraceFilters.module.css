@@ -73,78 +73,6 @@
   display: none;
 }
 
-/* Time range: a segmented control built from radio buttons. */
-.range {
-  display: inline-flex;
-  margin: 0;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-}
-
-.rangeOption {
-  position: relative;
-}
-
-.rangeOption input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.rangeOption span[aria-hidden] {
-  display: block;
-  padding: 4px 10px;
-  border-radius: 7px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 20px;
-}
-
-.rangeOption:hover span[aria-hidden] {
-  color: var(--text);
-}
-
-.rangeOption input:checked + span {
-  background: var(--surface-raised);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  color: var(--text);
-}
-
-.rangeOption input:focus-visible + span {
-  outline: 2px solid var(--mint);
-  outline-offset: 1px;
-}
-
-.select {
-  height: 36px;
-  max-width: 220px;
-  padding: 0 32px 0 var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background-color: var(--ground);
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
-    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 16px) 50%,
-    calc(100% - 11px) 50%;
-  background-size: 5px 5px;
-  background-repeat: no-repeat;
-  color: var(--text);
-  font-size: var(--text-sm);
-  text-overflow: ellipsis;
-  appearance: none;
-}
-
-.select:focus-visible {
-  border-color: var(--mint);
-  outline-offset: 1px;
-}
-
 .end {
   display: flex;
   align-items: center;
@@ -295,7 +223,7 @@
     max-width: none;
   }
 
-  .select {
+  .row .grow {
     flex: 1 1 140px;
     max-width: none;
   }

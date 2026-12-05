@@ -85,7 +85,8 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github
 user, session or tag; a trace opens as a waterfall of its spans, with each
 step's input, output, tokens and cost. The dashboard is keyboard-first: `/`
 searches, `J` and `K` move through traces or spans, `Enter` opens, `←` and `→`
-fold a step, and `Esc` goes back.
+fold a step, and `Esc` goes back. **Models** shows what each model costs, how
+fast it answers (median and p95) and how often it fails, over the same ranges.
 
 ## Repository layout
 
