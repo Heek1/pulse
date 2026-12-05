@@ -143,6 +143,7 @@ flowchart LR
 | **E/I** | Ids in URLs reach another tenant's organisation, project, key or member | Every request resolves the user's membership from the URL's organisation or project; non-members get `404` like unknown ids; keys and members are looked up inside that scope only (decision 0016, `ManagementApiTests.Outsiders_GetNotFoundForEverything`); trace and span ids are looked up only inside the project that passed the check, and a forged cursor only moves a position (decision 0017, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) | ✅ M3 |
 | **I** | Clickjacking, MIME sniffing, referrer leaks, cached personal data | API: `no-store`, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'; frame-ancestors 'none'`, `no-referrer`, HSTS on https. Dashboard pages: nonce CSP, `Permissions-Policy` | ✅ API (M3), 🗓 dashboard pages (M3) |
 | **D** | Live view floods the browser | Server-side rate cap per connection; client renders at a capped rate | 🗓 M5 |
+| **D** | Model swap simulations (a month of raw spans) tie up the database | Members only; at most 31 days, pruned to the window's storage days; one grouped pass with a 30-second statement timeout (decision 0022) | ✅ M5 |
 
 ### 4.7 Ask Pulse (natural-language queries)
 

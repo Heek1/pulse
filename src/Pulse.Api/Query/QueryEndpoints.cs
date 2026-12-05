@@ -2,15 +2,18 @@ using System.Security.Claims;
 using Pulse.Api.Auth;
 using Pulse.Api.Management;
 using Pulse.Core.Ingest;
+using Pulse.Core.Simulation;
 using Pulse.Data;
+using Pulse.Data.Ingest;
 using Pulse.Data.Query;
 
 namespace Pulse.Api.Query;
 
 /// <summary>
-/// Read endpoints for traces and model metrics (docs/api/dashboard.md). Every
-/// member of the project's organisation may read; anyone else gets
-/// <c>404 not_found</c> before any parameter is looked at.
+/// Read endpoints for traces, model metrics and the Model Swap Simulator
+/// (docs/api/dashboard.md). Every member of the project's organisation may
+/// read; anyone else gets <c>404 not_found</c> before any parameter is looked at.
+/// The price list is the same for every signed-in user.
 /// </summary>
 internal static class QueryEndpoints
 {
@@ -20,6 +23,8 @@ internal static class QueryEndpoints
         v1.MapGet("/projects/{projectId:guid}/traces/{traceId}", GetTraceAsync);
         v1.MapGet("/projects/{projectId:guid}/traces/{traceId}/spans/{spanId}", GetSpanContentAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/models", ModelMetricsAsync);
+        v1.MapGet("/projects/{projectId:guid}/simulations/model-swap", ModelSwapAsync);
+        v1.MapGet("/prices", PricesAsync);
     }
 
     private static async Task<IResult> ListTracesAsync(
@@ -130,6 +135,44 @@ internal static class QueryEndpoints
 
         var report = await metrics.ReadAsync(projectId, window, interval, cancellationToken);
         return TypedResults.Ok(ModelMetricsView.Create(report));
+    }
+
+    private static async Task<IResult> ModelSwapAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        ModelSwapReader reader,
+        PriceCatalog catalog,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        var now = time.GetUtcNow();
+        if (QueryInput.ModelSwap(request.Query, now, out var swap) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var prices = await catalog.GetAsync(cancellationToken);
+        if (prices.Find(swap.TargetProvider, swap.TargetModel, now) is not { } target)
+        {
+            return QueryInput.UnknownModel();
+        }
+
+        var usage = await reader.ReadAsync(projectId, swap.Window, swap.Source, cancellationToken);
+        return TypedResults.Ok(ModelSwapView.Create(swap.Window, swap.Source, ModelSwap.Simulate(target, swap.Source, usage, prices, now)));
+    }
+
+    private static async Task<IResult> PricesAsync(PriceCatalog catalog, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        var prices = await catalog.GetAsync(cancellationToken);
+        return TypedResults.Ok(new PriceListView(now, [.. prices.Current(now).Select(PriceView.From)]));
     }
 
     private static async Task<IResult?> DenyAsync(

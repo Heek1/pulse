@@ -3,7 +3,12 @@ using System.Text.RegularExpressions;
 namespace Pulse.Core.Pricing;
 
 /// <summary>A model's list price from <see cref="ValidFrom"/> on.</summary>
-public sealed record ModelPricePoint(string Provider, string Model, DateTimeOffset ValidFrom, decimal InputPerMTok, decimal OutputPerMTok);
+public sealed record ModelPricePoint(string Provider, string Model, DateTimeOffset ValidFrom, decimal InputPerMTok, decimal OutputPerMTok)
+{
+    /// <summary>What these token counts cost at this price, in USD rounded to 8 decimal places.</summary>
+    public decimal CostOf(long inputTokens, long outputTokens) =>
+        Math.Round(((inputTokens * InputPerMTok) + (outputTokens * OutputPerMTok)) / 1_000_000m, 8, MidpointRounding.AwayFromZero);
+}
 
 /// <summary>
 /// Answers "what did this call cost?" from the price table. The price in force
@@ -76,9 +81,21 @@ public sealed partial class PriceBook
             return null;
         }
 
-        var cost = (((inputTokens ?? 0) * price.InputPerMTok) + ((outputTokens ?? 0) * price.OutputPerMTok)) / 1_000_000m;
-        return Math.Round(cost, 8, MidpointRounding.AwayFromZero);
+        return price.CostOf(inputTokens ?? 0, outputTokens ?? 0);
     }
+
+    /// <summary>
+    /// Every model with a price in force at <paramref name="at"/>, with that price,
+    /// ordered by provider and model.
+    /// </summary>
+    public IReadOnlyList<ModelPricePoint> Current(DateTimeOffset at) =>
+    [
+        .. _prices.Values
+            .Select(history => history.LastOrDefault(p => p.ValidFrom <= at))
+            .OfType<ModelPricePoint>()
+            .OrderBy(p => p.Provider, StringComparer.Ordinal)
+            .ThenBy(p => p.Model, StringComparer.Ordinal),
+    ];
 
     private static IEnumerable<string> Candidates(string model)
     {
