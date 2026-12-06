@@ -55,7 +55,9 @@ For any other call, a `with pulse.span("...", kind="llm") as span:` block with
 ## Guarantees
 
 - **Never breaks your app.** SDK errors are caught and logged on the `pulse`
-  logger; if Pulse is down, your code runs exactly as before.
+  logger; if Pulse is down, your code runs exactly as before. The one exception
+  is the one you ask for: a Budget Guard `block` policy raises
+  `BudgetExceeded` once a budget is used up.
 - **Never blocks.** Spans are queued and sent from a background thread every
   2 seconds or 100 spans, gzip-compressed, with retries that honour
   `Retry-After`. The queue is bounded; when it is full the oldest spans are
@@ -113,6 +115,40 @@ pulse.init(
 )
 ```
 
+## Budget Guard
+
+Set a monthly or daily budget for the project in the dashboard and choose what
+happens once it is used up. The SDK applies that policy to every call made
+through a wrapped client:
+
+| Policy | What the call does | On the span |
+|---|---|---|
+| `warn` | Runs as asked; a warning is logged on the `pulse` logger (at most once a minute) | `pulse.guard.action = "warn"` |
+| `downgrade` | Goes to the cheaper model paired with it in the dashboard, such as `gpt-4.1` → `gpt-4.1-mini`; a model without a pair is only warned about | `"downgrade"`, and `pulse.guard.requested_model` |
+| `block` | Raises `pulse.BudgetExceeded` instead of calling the provider | `"block"`, recorded as a failed span |
+
+```python
+try:
+    reply = client.chat.completions.create(model="gpt-4.1", messages=messages)
+except pulse.BudgetExceeded as error:
+    # error.period is "day" or "month"; error.spent_usd and error.limit_usd say by how much
+    reply = cached_answer_or_apology(error)
+```
+
+- **It never waits for Pulse.** The budget's state is fetched in the background
+  at start-up and every 30 seconds after, and each call reads the last answer.
+- **It fails open.** Until the first answer, and whenever Pulse cannot be
+  reached for more than three refreshes, calls run as asked. Pass
+  `guard_on_error="closed"` to treat an unreachable Pulse as a used-up budget
+  instead: the last policy seen applies, or `block` if none was.
+- **It is a brake, not a quota.** Spend is evaluated every 30 seconds and the
+  SDK refreshes every 30 seconds, so a burst can overshoot a limit by up to
+  about a minute of calls.
+- Dated model ids (`gpt-4.1-2025-04-14`, `claude-sonnet-4-5-20250929`) and
+  Gemini's `models/` prefix match their pair. Every span the guard touched
+  carries `pulse.guard.action`, `pulse.guard.reason` (`exceeded`, or
+  `unreachable` with `guard_on_error="closed"`) and `pulse.guard.period`.
+
 ## Configuration
 
 | Argument | Environment | Default |
@@ -124,6 +160,8 @@ pulse.init(
 | `privacy` | `PULSE_PRIVACY` | `true` — Privacy Shield with every detector; `False` or a `PrivacyShield(...)` |
 | `privacy_key` | `PULSE_PRIVACY_KEY` | derived from the API key |
 | `enabled` | `PULSE_ENABLED` | `true` |
+| `guard` | `PULSE_GUARD` | `true` — fetch the budget's state and apply its policy |
+| `guard_on_error` | `PULSE_GUARD_ON_ERROR` | `"open"` — calls run as asked when Pulse cannot be reached; `"closed"` applies the policy instead |
 
 Call `pulse.flush()` before a short-lived process exits if you cannot wait for
 the automatic flush at interpreter shutdown.

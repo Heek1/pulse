@@ -49,6 +49,8 @@ class Config:
     max_retries: int = 5
     request_timeout: float = 10.0
     shutdown_timeout: float = 5.0
+    guard: bool = True
+    guard_on_error: str = "open"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "api_key", clean_api_key(self.api_key))
@@ -64,11 +66,18 @@ class Config:
             raise ValueError("max_queue_spans must be at least max_batch_spans")
         if self.max_retries < 0:
             raise ValueError("max_retries must not be negative")
+        if self.guard_on_error not in ("open", "closed"):
+            raise ValueError("guard_on_error must be 'open' or 'closed'")
 
     @property
     def spans_url(self) -> str:
         """Full URL of the ingest endpoint."""
         return self.endpoint.rstrip("/") + "/v1/spans"
+
+    @property
+    def guard_url(self) -> str:
+        """Full URL of the Budget Guard state."""
+        return self.endpoint.rstrip("/") + "/v1/guard"
 
 
 def _env_bool(name: str) -> bool | None:
@@ -100,5 +109,9 @@ def from_environment(**overrides: object) -> Config:
         values["privacy"] = privacy
     if privacy_key := os.environ.get("PULSE_PRIVACY_KEY"):
         values["privacy_key"] = privacy_key
+    if (guard := _env_bool("PULSE_GUARD")) is not None:
+        values["guard"] = guard
+    if guard_on_error := os.environ.get("PULSE_GUARD_ON_ERROR", "").strip().lower():
+        values["guard_on_error"] = guard_on_error
     values.update({key: value for key, value in overrides.items() if value is not None})
     return Config(**values)  # type: ignore[arg-type]
