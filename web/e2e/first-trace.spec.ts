@@ -89,6 +89,25 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(page.getByRole("link", { name, exact: true })).toBeVisible({ timeout: 45_000 });
   });
 
+  await test.step("the live stream brings the next trace without a reload", async () => {
+    const live = page.getByRole("button", { name: "Live" });
+    // Paused and resumed, so the next scheduled read is a full 30 seconds away:
+    // only the stream's announcement can bring the trace in sooner.
+    await live.click();
+    await expect(live).toHaveAttribute("data-state", "off");
+    await live.click();
+    await expect(live).toHaveAttribute("data-state", "on");
+    await expect(live).toHaveAttribute("title", "New traces appear as they arrive");
+
+    const next = `refund_${hex(4)}`;
+    const response = await request.post("/v1/spans", {
+      headers: { Authorization: `Bearer ${key}` },
+      data: traceBody(next).body,
+    });
+    expect(response.status()).toBe(202);
+    await expect(page.getByRole("link", { name: next, exact: true })).toBeVisible({ timeout: 10_000 });
+  });
+
   await test.step("the trace opens as a waterfall", async () => {
     await page.getByRole("link", { name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/traces/${traceId}`));

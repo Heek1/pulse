@@ -14,8 +14,9 @@ import {
 /**
  * Runs before every page and API request:
  *
- * - `/auth/*` and `/v1/*` go to the Pulse API (PULSE_API_URL, read at run time),
- *   so the browser talks to one origin and the session cookie never leaves it.
+ * - `/auth/*`, `/v1/*` and the live stream's `/hubs/*` (WebSockets included)
+ *   go to the Pulse API (PULSE_API_URL, read at run time), so the browser
+ *   talks to one origin and the session cookie never leaves it.
  * - Pages other than /sign-in need a session cookie; without one the browser is
  *   sent to sign in. The API still checks the session on every request.
  * - Every page gets a fresh CSP nonce and the security headers.

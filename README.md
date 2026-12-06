@@ -30,7 +30,7 @@ There is nothing to sign up for.
 
 | Feature | What it does | Status |
 |---|---|---|
-| **Heartbeat** | An ECG of dots driven by real traffic. Each beat is five seconds of requests: taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its request. | In v0.1.0 |
+| **Heartbeat** | An ECG of dots driven by real traffic. Each beat is five seconds of requests: taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its request. New requests are pushed to the open page over SignalR about a second after they are stored. | In the dashboard |
 | **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. The dashboard shows how many values of each kind were masked, hour by hour and by span name, and warns when your own redact hook failed. Pulse only ever receives the counts. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/privacy/). | In the SDK and the dashboard |
 | **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). Replaying calls with your own provider key comes later. | In the dashboard |
 | **Audit log** | Every change to members, projects and keys goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
@@ -193,7 +193,9 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **v0.1.0** (this release): the data path, the Python SDK with Privacy Shield,
   the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
   the live demo.
-- **Next:** live updates pushed over SignalR, and alerts with signed webhooks.
+- **Since then:** the Privacy Shield page, the Model Swap Simulator, the audit
+  log, Budget Guard, Ask Pulse, and live updates pushed over SignalR.
+- **Next:** alerts with signed webhooks.
 - **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
   conventions, retention and export, and a published load test.
 

@@ -12,13 +12,21 @@ import {
 } from "./security";
 
 describe("isApiPath", () => {
-  it.each(["/v1", "/v1/me", "/v1/projects/x/traces", "/auth", "/auth/github", "/auth/github/callback", "/auth/csrf"])(
-    "sends %s to the API",
-    (path) => expect(isApiPath(path)).toBe(true),
-  );
+  it.each([
+    "/v1",
+    "/v1/me",
+    "/v1/projects/x/traces",
+    "/auth",
+    "/auth/github",
+    "/auth/github/callback",
+    "/auth/csrf",
+    "/hubs/live",
+    "/hubs/live/negotiate",
+  ])("sends %s to the API", (path) => expect(isApiPath(path)).toBe(true));
 
-  it.each(["/", "/sign-in", "/v1x", "/v10/me", "/authors", "/projects/v1/traces"])("serves %s itself", (path) =>
-    expect(isApiPath(path)).toBe(false),
+  it.each(["/", "/sign-in", "/v1x", "/v10/me", "/authors", "/hubsy", "/projects/v1/traces", "/projects/x/hubs/live"])(
+    "serves %s itself",
+    (path) => expect(isApiPath(path)).toBe(false),
   );
 });
 
