@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any, ParamSpec, Protocol, TypeVar, cast
 
+from pulse._guard import Guard
 from pulse._ids import new_span_id, new_trace_id
 from pulse._privacy import Masker
 from pulse._span import KINDS, Span, TraceInfo
@@ -44,11 +45,14 @@ class Tracer:
         sample_rate: float,
         capture_content: bool,
         privacy: Masker | None = None,
+        guard: Guard | None = None,
     ) -> None:
         self._sink = sink
         self._sample_rate = sample_rate
         self._capture_content = capture_content
         self._privacy = privacy
+        self.guard = guard
+        """Budget Guard, when Pulse is configured to send and the guard is on."""
 
     @property
     def recording(self) -> bool:

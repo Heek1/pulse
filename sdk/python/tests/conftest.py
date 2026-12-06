@@ -33,6 +33,15 @@ class FakeTransport:
         return [span for _, body, _ in self.requests for span in body["spans"]]
 
 
+INACTIVE_GUARD = b'{"active":false,"state":"ok","downgrades":[],"refreshSeconds":30}'
+
+
+@pytest.fixture(autouse=True)
+def _no_guard_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Budget Guard fetches from a background thread: in tests it never reaches the network."""
+    monkeypatch.setattr("pulse._guard.urllib_fetch", lambda url, headers, timeout: (200, INACTIVE_GUARD))
+
+
 @pytest.fixture
 def transport() -> Iterator[FakeTransport]:
     fake = FakeTransport()

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Protocol, TypeVar, cast
 
+from pulse._guard import Decision
 from pulse._span import Span
 from pulse._tracer import Tracer
 
@@ -178,7 +179,16 @@ class _Call:
 def _instrument(method: Callable[..., Any], operation: Operation, router: _Router) -> Callable[..., Any]:
     @functools.wraps(method)
     def call(*args: Any, **kwargs: Any) -> Any:
-        record = _start(operation, router, kwargs)
+        decision = _decide(router, kwargs)
+        if decision is not None and decision.model is not None:
+            kwargs = {**kwargs, "model": decision.model}
+        record = _start(operation, router, kwargs, decision)
+        if decision is not None and decision.error is not None:
+            if record is not None:
+                _end(record, decision.error)
+            if inspect.iscoroutinefunction(method):
+                return _raise(decision.error)
+            raise decision.error
         try:
             result = method(*args, **kwargs)
         except BaseException as error:
@@ -196,7 +206,26 @@ def _instrument(method: Callable[..., Any], operation: Operation, router: _Route
     return call
 
 
-def _start(operation: Operation, router: _Router, kwargs: Mapping[str, Any]) -> _Call | None:
+def _decide(router: _Router, kwargs: Mapping[str, Any]) -> Decision | None:
+    """What Budget Guard does to this call; ``None`` when it runs as asked (or the guard fails)."""
+    try:
+        guard = router.tracer().guard
+        if guard is None:
+            return None
+        model = kwargs.get("model")
+        return guard.decide(router.provider, model if isinstance(model, str) else None)
+    except Exception:
+        logger.exception("pulse: Budget Guard could not decide on a call; it runs as asked")
+        return None
+
+
+async def _raise(error: BaseException) -> Any:
+    raise error
+
+
+def _start(
+    operation: Operation, router: _Router, kwargs: Mapping[str, Any], decision: Decision | None = None
+) -> _Call | None:
     try:
         tracer = router.tracer()
         if not tracer.recording:
@@ -208,6 +237,8 @@ def _start(operation: Operation, router: _Router, kwargs: Mapping[str, Any]) -> 
         operation.request(span, kwargs)
         if span.model:
             span.name = f"{operation.name} {span.model}"
+        if decision is not None:
+            decision.annotate(span.set_attribute)
         return _Call(tracer, span, operation, time.perf_counter())
     except Exception:
         logger.exception("pulse: could not record a %s call", operation.name)

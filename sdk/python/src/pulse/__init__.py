@@ -27,6 +27,7 @@ from typing import Any, TypeVar
 from pulse import _privacy, _wrap
 from pulse._config import Config, from_environment, is_sendable_api_key
 from pulse._exporter import BatchExporter, Transport
+from pulse._guard import BudgetExceeded, Guard, GuardFetch
 from pulse._privacy import PrivacyShield
 from pulse._providers import SHAPES
 from pulse._span import Span, SpanKind, TraceInfo
@@ -34,6 +35,7 @@ from pulse._tracer import SpanScope, Tracer, current_span
 from pulse._version import __version__
 
 __all__ = [
+    "BudgetExceeded",
     "Client",
     "Config",
     "PrivacyShield",
@@ -57,18 +59,34 @@ T = TypeVar("T")
 class Client:
     """One configured connection to Pulse. Most applications use the module-level functions instead."""
 
-    def __init__(self, config: Config, transport: Transport | None = None) -> None:
+    def __init__(
+        self, config: Config, transport: Transport | None = None, guard_fetch: GuardFetch | None = None
+    ) -> None:
         self.config = config
         # A key a server would refuse in a header is not sent at all; init() says why.
         sending = config.enabled and config.api_key is not None and is_sendable_api_key(config.api_key)
         self.exporter = (BatchExporter(config, transport) if transport else BatchExporter(config)) if sending else None
+        self.guard = (
+            Guard(
+                config.guard_url,
+                config.api_key or "",
+                on_error="closed" if config.guard_on_error == "closed" else "open",
+                timeout=min(config.request_timeout, 5.0),
+                fetch=guard_fetch,
+            )
+            if sending and config.guard
+            else None
+        )
         masker = _privacy.build(config.privacy, key=config.privacy_key, api_key=config.api_key)
         self.tracer = Tracer(
             self.exporter,
             sample_rate=config.sample_rate,
             capture_content=config.capture_content,
             privacy=masker,
+            guard=self.guard,
         )
+        if self.guard is not None:
+            self.guard.start()
         if self.exporter is not None:
             atexit.register(self.shutdown)
 
@@ -77,7 +95,9 @@ class Client:
         return self.exporter.flush(timeout) if self.exporter is not None else True
 
     def shutdown(self) -> None:
-        """Flushes and stops the background sender."""
+        """Flushes and stops the background sender and the guard's refresh."""
+        if self.guard is not None:
+            self.guard.stop()
         if self.exporter is not None:
             self.exporter.shutdown()
 
@@ -93,7 +113,10 @@ def init(
     capture_content: bool | None = None,
     privacy: bool | PrivacyShield | None = None,
     enabled: bool | None = None,
+    guard: bool | None = None,
+    guard_on_error: str | None = None,
     transport: Transport | None = None,
+    guard_fetch: GuardFetch | None = None,
     **advanced: Any,
 ) -> Client:
     """
@@ -103,6 +126,12 @@ def init(
     Privacy Shield is on by default: emails, phone numbers, IBANs, card numbers, API
     keys and JWTs in captured content are replaced by stable placeholders before they
     leave the process. Pass ``privacy=PrivacyShield(...)`` to tune it, or ``False``.
+
+    Budget Guard is on too: the project's budget state is fetched in the background
+    every 30 seconds, and once a budget is used up, wrapped clients apply the policy
+    chosen in the dashboard (warn, switch to a cheaper model, or raise
+    :class:`BudgetExceeded`). If Pulse cannot be reached, calls run as usual unless
+    ``guard_on_error="closed"``. ``guard=False`` turns it off.
     """
     global _client
     config = from_environment(
@@ -112,9 +141,11 @@ def init(
         capture_content=capture_content,
         privacy=privacy,
         enabled=enabled,
+        guard=guard,
+        guard_on_error=guard_on_error,
         **advanced,
     )
-    previous, _client = _client, Client(config, transport)
+    previous, _client = _client, Client(config, transport, guard_fetch)
     previous.shutdown()
     if config.enabled and config.api_key is None:
         logger.warning("pulse: no API key (set PULSE_API_KEY); spans will not be sent")

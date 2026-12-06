@@ -70,8 +70,9 @@ Three constraints shape it:
   cannot be reached, it fails open. `guard_on_error="closed"` makes an
   unreachable Pulse count as an exceeded budget instead.
 - **On the trace:** every call the guard touched carries
-  `pulse.guard.action` (`warn`, `downgrade` or `block`), `pulse.guard.period`,
-  and, for a downgrade, `pulse.guard.requested_model`. A blocked call is
+  `pulse.guard.action` (`warn`, `downgrade` or `block`), `pulse.guard.reason`
+  (`exceeded`, or `unreachable` when an unreachable Pulse counts as exceeded),
+  `pulse.guard.period`, and, for a downgrade, `pulse.guard.requested_model`. A blocked call is
   recorded as a failed span with the `BudgetExceeded` message.
 - **Audited:** saving or removing a budget appends `budget.updated` or
   `budget.removed` to the organisation's chain (decision 0024), with the
