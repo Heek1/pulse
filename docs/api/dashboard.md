@@ -584,6 +584,56 @@ GET /v1/prices
 USD per million tokens, ordered by provider and model; any signed-in user may
 read it.
 
+### Ask Pulse with a model
+
+With `Pulse:Ask:AnthropicApiKey` set, Claude turns an Ask Pulse question into
+a query ([decision 0029](../decisions/0029-model-backed-ask.md)). The dashboard
+then runs the query through the traces API like any other. Without a key,
+questions are read by the dashboard's own rules.
+
+```json
+GET /v1/ask
+{ "model": "claude-opus-5-5" }
+
+POST /v1/projects/0193…/ask
+{ "question": "slowest failed gpt-4.1-mini calls this week, by weekday" }
+200
+{
+  "query": {
+    "window": "7d", "status": "error", "provider": "openai", "model": "gpt-4.1-mini",
+    "user": null, "session": null, "tags": [], "name": null,
+    "minDurationMs": null, "minCostUsd": null,
+    "sort": "slowest", "answer": "list", "limit": 20
+  },
+  "unsupported": "by weekday",
+  "model": "claude-opus-5-5"
+}
+```
+
+- `GET /v1/ask` gives the model that reads questions, or `null`. Any
+  signed-in user may read it.
+- `POST` takes a `question` of 1 to 300 characters, without control
+  characters. Members of the project's organisation may ask.
+- Only the question and the provider/model names Pulse has prices for are
+  sent to Anthropic, never trace content.
+- `query` has the fields of an Ask Pulse query
+  ([decision 0023](../decisions/0023-ask-pulse-typed-queries.md)), with their
+  defaults filled in. `window` is `<n>m`, `<n>h` or `<n>d` back from now, up
+  to 92 days, or `today`, `yesterday`, `this-week` or `last-week`. `answer`
+  is `list` or `total`. `limit` is 1 to 100.
+- `unsupported` names the part of the question no field can express, or is
+  `null`.
+- **Errors:**
+  - `404 ask_model_off` when there is no key.
+  - `429 rate_limited`, with `Retry-After`, past a user's or the instance's
+    questions a minute.
+  - `422 ask_model_declined` when the model declines the question.
+  - `502 ask_model_failed` when the call fails or takes too long.
+  - `502 ask_model_invalid` when the model's answer does not pass the
+    allow-list of fields and limits.
+  - In each of these cases the dashboard reads the question with its own
+    rules instead.
+
 ## Live updates
 
 A SignalR hub at `/hubs/live` tells the dashboard which traces just got new
@@ -658,6 +708,11 @@ Every `POST`, `PUT`, `PATCH` and `DELETE` must:
 | `Pulse:Auth:GitHub:ClientSecret` | `Pulse__Auth__GitHub__ClientSecret` | Never commit it. |
 | `Pulse:Auth:GitHub:AuthorizationEndpoint`, `TokenEndpoint`, `UserInformationEndpoint` | `Pulse__Auth__GitHub__…` | Defaults to github.com; set for GitHub Enterprise Server |
 | `Pulse:Auth:AllowedLogins` | `Pulse__Auth__AllowedLogins__0`, `__1`, … | Optional allow-list of GitHub logins |
+| `Pulse:Ask:AnthropicApiKey` | `Pulse__Ask__AnthropicApiKey` | An Anthropic API key: Ask Pulse then reads questions with Claude. Questions (never trace content) are sent to Anthropic. Empty by default. Never commit it. |
+| `Pulse:Ask:Model`, `Effort` | `Pulse__Ask__Model`, `Pulse__Ask__Effort` | `claude-opus-5-5` and `low` by default. Effort is `low`, `medium`, `high`, `xhigh` or `max`. |
+| `Pulse:Ask:RefusalFallback` | `Pulse__Ask__RefusalFallback` | `true` by default: a question the model declines goes on to the API's default fallback model in the same request. |
+| `Pulse:Ask:QuestionsPerMinute`, `InstanceQuestionsPerMinute` | `Pulse__Ask__…` | Questions a minute per user (10) and for the whole instance (120). |
+| `Pulse:Ask:TimeoutSeconds` | `Pulse__Ask__TimeoutSeconds` | How long a question may take, retry included (30). |
 | `Pulse:Alerts:AllowedNetworks` | `Pulse__Alerts__AllowedNetworks__0`, `__1`, … | Networks, in CIDR (`10.20.0.0/16`), that webhooks may reach although they are private, local or reserved: for receivers on your own network. Empty by default. Set the same list on the API and the workers. |
 
 Register the OAuth App at GitHub → Settings → Developer settings → OAuth Apps
@@ -727,8 +782,28 @@ alert rules, remove one first.
 
 ### rate_limited
 
-`429`: too many tests of one alert rule in the last hour. The deliveries list
-shows how the last ones went.
+`429`: too many tests of one alert rule in the last hour (the deliveries list
+shows how the last ones went), or too many Ask Pulse questions a minute, from
+the user or the whole instance (wait for `Retry-After`).
+
+### ask_model_off
+
+`404`: no model reads Ask Pulse questions on this instance. Set
+`Pulse:Ask:AnthropicApiKey`, or use the dashboard's own rules.
+
+### ask_model_declined
+
+`422`: the model declined the question. Ask about traces: their time, status,
+model, user, session, tags, name, duration or cost.
+
+### ask_model_failed
+
+`502`: the call to the model failed or took too long.
+
+### ask_model_invalid
+
+`502`: the model's answer did not pass the allow-list of fields and limits, so
+it was not used.
 
 ### github_sign_in_disabled
 

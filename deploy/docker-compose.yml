@@ -114,6 +114,9 @@ services:
       Pulse__Auth__PublicUrl: ${PULSE_PUBLIC_URL:-http://localhost:3000}
       Pulse__Auth__GitHub__ClientId: ${PULSE_GITHUB_CLIENT_ID:-}
       Pulse__Auth__GitHub__ClientSecret: ${PULSE_GITHUB_CLIENT_SECRET:-}
+      # Ask Pulse reads questions with Claude when set (docs/decisions/0029);
+      # without it the dashboard reads them with its own rules.
+      Pulse__Ask__AnthropicApiKey: ${PULSE_ANTHROPIC_API_KEY:-}
     ports:
       - "127.0.0.1:${PULSE_API_PORT:-8080}:8080"
 

@@ -6,6 +6,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Ask Pulse's model-backed reader (docs/decisions/0029); Apache-2.0. -->
+    <PackageReference Include="Anthropic" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Pulse.IntegrationTests" />
   </ItemGroup>
 </Project>

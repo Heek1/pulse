@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Pulse.Api.Ask;
 using Pulse.Api.Auth;
 using Pulse.Api.Query;
 using Pulse.Core.Tenancy;
@@ -30,6 +31,7 @@ internal static class ManagementEndpoints
         ProjectEndpoints.Map(v1);
         BudgetEndpoints.Map(v1);
         AlertEndpoints.Map(v1);
+        AskEndpoints.Map(v1);
         QueryEndpoints.Map(v1);
     }
 }
