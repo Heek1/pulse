@@ -468,3 +468,88 @@ export interface BudgetInput {
   policy: BudgetPolicy;
   downgrades: ModelDowngrade[];
 }
+
+// --- Alerts (docs/decisions/0028) ------------------------------------------------------
+
+export type AlertMetric = "error_rate" | "cost" | "p95_latency" | "calls";
+export const ALERT_METRICS: readonly AlertMetric[] = ["error_rate", "p95_latency", "cost", "calls"];
+
+export type AlertComparison = "above" | "below";
+
+export type AlertState = "ok" | "firing";
+
+/** A rule that watches a project's model calls and calls a webhook when its condition starts and stops holding. */
+export interface AlertRule {
+  id: string;
+  name: string;
+  metric: AlertMetric;
+  comparison: AlertComparison;
+  threshold: number;
+  windowMinutes: number;
+  /** The full URL for owners; null for members, because its path can hold a token. */
+  webhookUrl: string | null;
+  webhookHost: string;
+  enabled: boolean;
+  state: AlertState;
+  stateSince: string;
+  /** What the last evaluation saw; null with too few calls for a rate or a percentile, or before the first one. */
+  lastValue: number | null;
+  evaluatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A time a rule fired, and when it resolved (null while it still fires). */
+export interface AlertEvent {
+  id: string;
+  ruleId: string;
+  firedAt: string;
+  firedValue: number;
+  resolvedAt: string | null;
+  /** Null when the rule was turned off or changed while firing, or had too little data to say. */
+  resolvedValue: number | null;
+}
+
+export type AlertDeliveryKind = "firing" | "resolved" | "test";
+export type AlertDeliveryStatus = "pending" | "delivered" | "failed";
+
+/** One webhook request and its attempts so far. */
+export interface AlertDelivery {
+  id: string;
+  ruleId: string;
+  eventId: string | null;
+  kind: AlertDeliveryKind;
+  status: AlertDeliveryStatus;
+  attempts: number;
+  createdAt: string;
+  lastAttemptAt: string | null;
+  nextAttemptAt: string | null;
+  lastStatusCode: number | null;
+  /** invalid_url, blocked_address, dns, connect, tls, timeout, redirect, http_status or secret. */
+  lastError: string | null;
+}
+
+export interface AlertsResponse {
+  rules: AlertRule[];
+  /** The last 30 days, and any still firing. */
+  events: AlertEvent[];
+  /** The latest 100. */
+  deliveries: AlertDelivery[];
+  maxRules: number;
+}
+
+export interface AlertRuleInput {
+  name: string;
+  metric: AlertMetric;
+  comparison: AlertComparison;
+  threshold: number;
+  windowMinutes: number;
+  webhookUrl: string;
+  enabled: boolean;
+}
+
+/** A rule with its signing secret, which only this answer shows. */
+export interface AlertSecret {
+  rule: AlertRule;
+  secret: string;
+}

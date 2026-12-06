@@ -202,6 +202,12 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     budget: (id, signal) => get(path`/v1/projects/${id}/budget`, signal),
     saveBudget: (id, input) => request("PUT", path`/v1/projects/${id}/budget`, input),
     removeBudget: (id) => request("DELETE", path`/v1/projects/${id}/budget`),
+    alerts: (id, signal) => get(path`/v1/projects/${id}/alerts`, signal),
+    createAlert: (id, input) => request("POST", path`/v1/projects/${id}/alerts`, input),
+    updateAlert: (id, ruleId, input) => request("PUT", path`/v1/projects/${id}/alerts/${ruleId}`, input),
+    removeAlert: (id, ruleId) => request("DELETE", path`/v1/projects/${id}/alerts/${ruleId}`),
+    rotateAlertSecret: (id, ruleId) => request("POST", path`/v1/projects/${id}/alerts/${ruleId}/secret`),
+    testAlert: (id, ruleId) => request("POST", path`/v1/projects/${id}/alerts/${ruleId}/test`),
     prices: (signal) => get("/v1/prices", signal),
   };
 }

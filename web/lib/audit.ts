@@ -1,4 +1,5 @@
-import type { AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
+import { conditionText, formatAlertValue, listText, METRIC_TEXT, windowChoice } from "./alerts";
+import type { AlertMetric, AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
 import { formatCost } from "./format";
 
 /**
@@ -153,12 +154,61 @@ function budgetText(d: Readonly<Record<string, string>>): string {
   return `${limits || "no limit"}, ${policy}${pairs}`;
 }
 
+const isMetric = (value: string | undefined): value is AlertMetric => value !== undefined && Object.hasOwn(METRIC_TEXT, value);
+const isComparison = (value: string | undefined): value is "above" | "below" => value === "above" || value === "below";
+
+/** "error rate above 8% over the last 10 minutes" from a rule's details, or null when they do not say. */
+function alertCondition(d: Readonly<Record<string, string>>): string | null {
+  const threshold = Number(d.threshold);
+  const windowMinutes = Number(d.windowMinutes);
+  return isMetric(d.metric) && isComparison(d.comparison) && d.threshold !== "" && Number.isFinite(threshold) && Number.isInteger(windowMinutes)
+    ? conditionText({ metric: d.metric, comparison: d.comparison, threshold, windowMinutes })
+    : null;
+}
+
+/** What a change to a rule set, from the details that changed: "the threshold to 10%", "turned it off". */
+function alertChanges(d: Readonly<Record<string, string>>): string[] {
+  const condition = alertCondition(d);
+  const changes: string[] = [];
+  if (condition !== null) {
+    changes.push(`the condition to ${condition}`);
+  } else {
+    if (isMetric(d.metric)) {
+      changes.push(`the metric to ${METRIC_TEXT[d.metric].noun}`);
+    }
+
+    if (isComparison(d.comparison)) {
+      changes.push(`the comparison to ${d.comparison}`);
+    }
+
+    if (d.threshold !== undefined) {
+      const value = Number(d.threshold);
+      changes.push(`the threshold to ${isMetric(d.metric) && Number.isFinite(value) ? formatAlertValue(d.metric, value) : d.threshold}`);
+    }
+
+    if (d.windowMinutes !== undefined && Number.isInteger(Number(d.windowMinutes))) {
+      changes.push(`the window to ${windowChoice(Number(d.windowMinutes))}`);
+    }
+  }
+
+  if (d.webhookHost !== undefined) {
+    changes.push(`the webhook to ${d.webhookHost}`);
+  }
+
+  if (d.enabled !== undefined) {
+    changes.push(`turned it ${d.enabled === "true" ? "on" : "off"}`);
+  }
+
+  return changes;
+}
+
 /** What an entry did, in a sentence; `projectName` names projects the reader can see. */
 export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) => string | undefined): string {
   const d = entry.details ?? {};
   const project = entry.projectId === null ? undefined : projectName(entry.projectId);
   const inProject = project === undefined ? "" : ` in ${project}`;
   const key = `the key “${d.name ?? "unnamed"}”${d.prefix ? ` (pk_${d.prefix}_…)` : ""}`;
+  const alert = `“${d.name ?? "unnamed"}”`;
 
   switch (entry.action) {
     case "organization.created":
@@ -193,6 +243,24 @@ export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) 
       return `Set the budget${project === undefined ? "" : ` of ${project}`} to ${budgetText(d)}`;
     case "budget.removed":
       return `Removed the budget${project === undefined ? "" : ` of ${project}`}`;
+    case "alert.created": {
+      const condition = alertCondition(d);
+      const host = d.webhookHost ? `, sent to ${d.webhookHost}` : "";
+      const off = d.enabled === "false" ? ", turned off" : "";
+      return `Added the alert ${alert}${inProject}${condition === null ? "" : `: ${condition}${host}${off}`}`;
+    }
+    case "alert.updated": {
+      const changes = alertChanges(d);
+      if (changes.length === 1 && d.enabled !== undefined) {
+        return `Turned ${d.enabled === "true" ? "on" : "off"} the alert ${alert}${inProject}`;
+      }
+
+      return changes.length === 0 ? `Renamed an alert${inProject} to “${d.name ?? ""}”` : `Changed the alert ${alert}${inProject}: ${listText(changes)}`;
+    }
+    case "alert.removed":
+      return `Removed the alert ${alert}${inProject}`;
+    case "alert.secret_rotated":
+      return `Made a new signing secret for the alert ${alert}${inProject}`;
     default:
       return entry.action;
   }

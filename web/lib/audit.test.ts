@@ -155,6 +155,41 @@ describe("describeAuditEntry", () => {
     expect(budget(null)).toBe("Removed the budget of Support bot");
   });
 
+  it("reads alert rules with their conditions, and only what changed", () => {
+    const alert = (action: string, details: Record<string, string>) => say(entry(action, details, { projectId: "p1" }));
+    const created = {
+      comparison: "above",
+      enabled: "true",
+      metric: "error_rate",
+      name: "Model errors",
+      threshold: "8",
+      webhookHost: "hooks.example.com",
+      windowMinutes: "10",
+    };
+
+    expect(alert("alert.created", created)).toBe(
+      "Added the alert “Model errors” in Support bot: error rate above 8% over the last 10 minutes, sent to hooks.example.com",
+    );
+    expect(alert("alert.created", { ...created, metric: "cost", threshold: "9.5", windowMinutes: "60", enabled: "false" })).toBe(
+      "Added the alert “Model errors” in Support bot: cost above $9.50 over the last hour, sent to hooks.example.com, turned off",
+    );
+    expect(alert("alert.created", { name: "Odd", metric: "tokens" })).toBe("Added the alert “Odd” in Support bot");
+    expect(alert("alert.updated", { name: "Hourly spend", enabled: "false" })).toBe("Turned off the alert “Hourly spend” in Support bot");
+    expect(alert("alert.updated", { name: "Hourly spend", enabled: "true" })).toBe("Turned on the alert “Hourly spend” in Support bot");
+    expect(alert("alert.updated", { name: "Slow answers", threshold: "15000", windowMinutes: "30" })).toBe(
+      "Changed the alert “Slow answers” in Support bot: the threshold to 15000 and the window to 30 minutes",
+    );
+    expect(alert("alert.updated", { name: "Slow", metric: "p95_latency", threshold: "15000", webhookHost: "oncall.example.org", enabled: "false" })).toBe(
+      "Changed the alert “Slow” in Support bot: the metric to p95 latency, the threshold to 15,000 ms, the webhook to oncall.example.org and turned it off",
+    );
+    expect(alert("alert.updated", { ...created, comparison: "below" })).toBe(
+      "Changed the alert “Model errors” in Support bot: the condition to error rate below 8% over the last 10 minutes, the webhook to hooks.example.com and turned it on",
+    );
+    expect(alert("alert.updated", { name: "Errors" })).toBe("Renamed an alert in Support bot to “Errors”");
+    expect(alert("alert.removed", { name: "No traffic" })).toBe("Removed the alert “No traffic” in Support bot");
+    expect(alert("alert.secret_rotated", { name: "No traffic" })).toBe("Made a new signing secret for the alert “No traffic” in Support bot");
+  });
+
   it("names only what changed in a project", () => {
     const update = (details: Record<string, string>) => say(entry("project.updated", details, { projectId: "p1" }));
 

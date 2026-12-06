@@ -5,8 +5,8 @@ import { signIn } from "./sign-in";
 /**
  * The first five minutes of Pulse: sign in with GitHub, create an API key,
  * send a trace with it and find that trace in the dashboard, then open it,
- * price it on another model, ask about it in plain words and see what the
- * SDK masked in it.
+ * price it on another model, ask about it in plain words, see what the SDK
+ * masked in it, set a budget and add an alert rule.
  */
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -163,5 +163,29 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(page.getByText("Budget saved. The SDK applies it within 30 seconds.")).toBeVisible();
     await expect(page.getByText("Spend is on track.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Save budget" })).toBeDisabled();
+  });
+
+  await test.step("an alert rule shows its secret once and queues a test", async () => {
+    await project.getByRole("link", { name: "Alerts" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Alerts" })).toBeVisible();
+    await expect(page.getByText("No alert rules yet")).toBeVisible();
+    await page.getByRole("button", { name: "Add a rule" }).click();
+    const form = page.getByRole("dialog", { name: "Add an alert rule" });
+    await form.getByLabel("Name").fill("Checkout errors");
+    await form.getByLabel("Threshold, %").fill("3");
+    await form.getByLabel("Webhook URL").fill("https://hooks.example.com/pulse");
+    await expect(form.getByText("Fires when error rate above 3% over the last 10 minutes.")).toBeVisible();
+    await form.getByRole("button", { name: "Add rule" }).click();
+
+    const shown = page.getByRole("dialog", { name: "Copy the signing secret" });
+    await expect(shown.getByLabel("Signing secret of Checkout errors")).toHaveText(/^pulse_whsec_\S+$/);
+    await shown.getByRole("button", { name: "Done" }).click();
+    await expect(shown).toBeHidden();
+
+    const rule = page.getByRole("article", { name: "Checkout errors" });
+    await expect(rule.getByText("error rate above 3% over the last 10 minutes")).toBeVisible();
+    await rule.getByRole("button", { name: "Send a test" }).click();
+    await expect(page.getByText(/^A test for Checkout errors is queued\./)).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Test", exact: true })).toBeVisible();
   });
 });

@@ -616,6 +616,18 @@ const daySpends = new Map<number, DaySpend>();
  * up a minute at a time, and only as far as it is asked about.
  */
 export function guardedAt(minute: number): boolean {
+  addUpSpend(minute);
+  const spend = daySpends.get(Math.floor(minute / 1440))!;
+  return spend.reachedAt !== null && minute > spend.reachedAt;
+}
+
+/**
+ * Adds up the spend of the day of `minute` before that minute, at most
+ * `limit` minutes of it at a time, and says whether it is all added up: the
+ * first look at a day's afternoon would otherwise add up its whole morning in
+ * one go.
+ */
+export function addUpSpend(minute: number, limit = Infinity): boolean {
   const day = Math.floor(minute / 1440);
   let spend = daySpends.get(day);
   if (spend === undefined) {
@@ -627,7 +639,7 @@ export function guardedAt(minute: number): boolean {
     daySpends.set(day, spend);
   }
 
-  while (spend.reachedAt === null && spend.next < minute) {
+  for (let left = limit; spend.reachedAt === null && spend.next < minute && left > 0; left--) {
     for (const plan of planMinute(spend.next, false)) {
       spend.spentUsd += planCost(plan);
     }
@@ -639,7 +651,7 @@ export function guardedAt(minute: number): boolean {
     spend.next++;
   }
 
-  return spend.reachedAt !== null && minute > spend.reachedAt;
+  return spend.reachedAt !== null || spend.next >= minute;
 }
 
 /** Every trace that starts in a minute (counted from the epoch), in start order. */
