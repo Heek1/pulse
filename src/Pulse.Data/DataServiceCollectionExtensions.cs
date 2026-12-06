@@ -8,6 +8,7 @@ using Npgsql;
 using Pulse.Core.Diagnostics;
 using Pulse.Data.ApiKeys;
 using Pulse.Data.Audit;
+using Pulse.Data.Budgets;
 using Pulse.Data.Health;
 using Pulse.Data.Ingest;
 using Pulse.Data.Partitions;
@@ -92,6 +93,9 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<ModelMetricsReader>();
         services.TryAddSingleton<PrivacyMetricsReader>();
         services.TryAddSingleton<ModelSwapReader>();
+        services.TryAddSingleton<BudgetEvaluator>();
+        services.TryAddSingleton<GuardStateCache>();
+        services.TryAddSingleton<BudgetGuard>();
 
         services.TryAddSingleton<ApiKeyHasher>();
         services.TryAddSingleton<ApiKeyAuthenticator>();

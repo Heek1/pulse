@@ -1,5 +1,7 @@
 using System.Globalization;
 using Pulse.Core.Audit;
+using Pulse.Core.Budgets;
+using Pulse.Data.Budgets;
 using Pulse.Data.Entities;
 
 namespace Pulse.Data.Audit;
@@ -7,6 +9,9 @@ namespace Pulse.Data.Audit;
 /// <summary>Audit events for organisations and projects, with the same details wherever they happen.</summary>
 public static class AuditEvents
 {
+    /// <summary>The longest details an entry stores (the <c>audit_entries.details</c> column).</summary>
+    public const int MaxDetailsLength = 4096;
+
     public static AuditEvent OrganizationCreated(Organization organization)
     {
         ArgumentNullException.ThrowIfNull(organization);
@@ -33,4 +38,38 @@ public static class AuditEvents
     /// <summary>A project's changed settings: only the values that changed, as they are now.</summary>
     public static AuditEvent ProjectUpdated(Guid projectId, IReadOnlyDictionary<string, string> changes) =>
         new(AuditActions.ProjectUpdated, projectId, Details: changes);
+
+    /// <summary>
+    /// A budget as it now is (decision 0026). The pairs are listed while they fit the
+    /// entry's <see cref="MaxDetailsLength"/>, and counted otherwise.
+    /// </summary>
+    public static AuditEvent BudgetUpdated(Guid projectId, BudgetSettings budget)
+    {
+        ArgumentNullException.ThrowIfNull(budget);
+        var details = new Dictionary<string, string> { ["policy"] = BudgetRules.Name(budget.Policy) };
+        if (budget.MonthlyUsd is { } monthly)
+        {
+            details["monthlyUsd"] = Usd(monthly);
+        }
+
+        if (budget.DailyUsd is { } daily)
+        {
+            details["dailyUsd"] = Usd(daily);
+        }
+
+        if (budget.Downgrades.Count > 0)
+        {
+            details["downgrades"] = string.Join("; ", budget.Downgrades.Select(d => $"{d.Provider}/{d.From} to {d.To}"));
+            if (AuditChain.Details(details).Length > MaxDetailsLength)
+            {
+                details["downgrades"] = string.Create(CultureInfo.InvariantCulture, $"{budget.Downgrades.Count} pairs");
+            }
+        }
+
+        return new AuditEvent(AuditActions.BudgetUpdated, projectId, Details: details);
+    }
+
+    public static AuditEvent BudgetRemoved(Guid projectId) => new(AuditActions.BudgetRemoved, projectId);
+
+    private static string Usd(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
 }

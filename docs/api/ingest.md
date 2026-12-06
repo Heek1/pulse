@@ -91,6 +91,39 @@ counts with the price table in force when the span started.
 | Requests per client IP | 200 burst, 100/s sustained (configurable) |
 | Failed authentications per client IP | 10 per minute; further attempts get `429` without being checked |
 
+## Guard state
+
+```
+GET /v1/guard
+Authorization: Bearer pk_<prefix>_<secret>
+```
+
+The Budget Guard state of the key's project, which the SDK fetches in the
+background every `refreshSeconds` and applies to model calls
+([decision 0026](../decisions/0026-budget-guard.md)). Like ingest, it reads
+only Redis, never the database.
+
+```json
+200 {
+  "active": true, "state": "exceeded", "period": "day", "policy": "downgrade",
+  "spentUsd": 25.37, "limitUsd": 25,
+  "downgrades": [ { "provider": "openai", "from": "gpt-4.1", "to": "gpt-4.1-mini" } ],
+  "evaluatedAt": "2026-12-06T12:00:30+00:00", "refreshSeconds": 30
+}
+```
+
+- Apply `policy` only while `state` is `exceeded`. `spentUsd` and `limitUsd`
+  belong to `period`, the day or month that set the state.
+- `active: false` means there is nothing to apply: the project has no budget,
+  it has not been evaluated yet, or the worker has stopped evaluating it
+  (entries expire after two minutes). Carry on as normal.
+- Workers re-evaluate every 30 seconds, and saving a budget applies it at once,
+  so a change reaches an SDK within about a minute. Budget Guard is a brake, not
+  a hard quota: a burst can overshoot a limit within that minute.
+- Rate limits are the same as for ingest, counted separately. An unreachable
+  Pulse, `429` or `503` should leave the app running (fail open) unless it chose
+  otherwise.
+
 ## Responses and retries
 
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem documents

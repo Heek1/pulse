@@ -80,7 +80,7 @@ above that). An organisation always keeps at least one owner.
 Every change above is recorded in the organisation's audit log, in the same
 transaction as the change: organisation created or renamed, member added, role
 changed, member removed (or left), project created or updated, key created or
-revoked, from the dashboard or the `create-key` command. A change that does
+revoked, budget set or removed, from the dashboard or the `create-key` command. A change that does
 nothing (the same name again, a key already revoked) records nothing. Entries
 form a hash chain: each holds the SHA-256 of the one before, so editing,
 removing or reordering an entry shows up
@@ -107,7 +107,11 @@ GET /v1/organizations/0193…/audit?limit=1
 
 `actor` is `null` for the command line; its `login` is the one the user had
 when they acted. `subject` is the key or user the action was about. `details`
-are strings: names, slugs, roles, key prefixes and retention, never a key.
+are strings: names, slugs, roles, key prefixes, retention and budget settings,
+never a key. A `budget.updated` entry holds the budget as it now is:
+`policy`, `monthlyUsd` and `dailyUsd` when set, and `downgrades` as
+`openai/gpt-4.1 to gpt-4.1-mini; …` (or `"20 pairs"` when the list is too long
+for an entry).
 
 ```json
 GET /v1/organizations/0193…/audit/verify
@@ -125,6 +129,68 @@ else to detect a rewrite of the whole chain. `reason` is one of:
 | `unlinked` | The entry does not point to the entry before it: that one was rewritten, or entries were reordered |
 | `missing` | An entry is gone: a gap in the sequence, or the newest entries (`entry` is `null`) |
 | `head` | The recorded head does not match the last entry |
+
+## Budget Guard
+
+A project's monthly and daily budget, and what the SDK does once one is
+reached ([decision 0026](../decisions/0026-budget-guard.md)). Members read the
+budget and the forecast; owners change the budget.
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /v1/projects/{id}/budget` | member | The budget (`null` without one) and where spend stands: today, this month, and the forecast of both |
+| `PUT /v1/projects/{id}/budget` | owner | Sets the budget, evaluates it and publishes the guard state at once; answers like `GET` |
+| `DELETE /v1/projects/{id}/budget` | owner | Removes it (`204`, idempotent); the SDK stops applying a policy at its next refresh |
+
+```json
+PUT /v1/projects/0193…/budget
+{ "monthlyUsd": 400, "dailyUsd": 25, "policy": "downgrade",
+  "downgrades": [ { "provider": "openai", "from": "gpt-4.1", "to": "gpt-4.1-mini" } ] }
+```
+
+- **Limits:** at least one of `monthlyUsd` and `dailyUsd`, each from 0.01 to
+  1,000,000 US dollars in whole cents. Months and days are UTC.
+- **`policy`:** `warn` (log and mark the span), `downgrade` (call the paired
+  cheaper model; needs at least one pair) or `block` (raise `BudgetExceeded`).
+  A policy acts only once a period's spend has reached its limit.
+- **`downgrades`:** up to 20 pairs of models of one provider. Providers are
+  lowercase; model ids are 1–128 visible ASCII characters; a model is paired
+  once and never with itself. The pairs are kept when the policy changes, but
+  the SDK only receives them with `downgrade`.
+
+```json
+GET /v1/projects/0193…/budget
+200 {
+  "budget": { "monthlyUsd": 400, "dailyUsd": 25, "policy": "downgrade",
+              "downgrades": [ … ], "updatedAt": "2026-12-06T09:12:44+00:00" },
+  "status": {
+    "evaluatedAt": "2026-12-06T12:00:00+00:00", "state": "nearing", "period": "month",
+    "day": {
+      "start": "2026-12-06T00:00:00+00:00", "end": "2026-12-07T00:00:00+00:00",
+      "spentUsd": 6, "limitUsd": 25, "state": "ok",
+      "lowUsd": 14.2, "midUsd": 16, "highUsd": 17.8,
+      "actual": [ { "at": "2026-12-06T00:00:00+00:00", "spentUsd": 0 }, … ],
+      "cone": [ { "at": "2026-12-06T12:00:00+00:00", "lowUsd": 6, "midUsd": 6, "highUsd": 6 }, … ]
+    },
+    "month": { "…": "the same, per day" }
+  }
+}
+```
+
+- **`state`** per period: `exceeded` once spend reaches the limit, `nearing`
+  from 80% of it or when `midUsd` is over it, `ok` otherwise (and always
+  without a limit). The status's `state` is the worse of the two, and `period`
+  says which one set it (the month on a tie; `null` when both are `ok`).
+- **Forecast:** `midUsd` is where the period is expected to end, and `lowUsd`
+  to `highUsd` the 10th to 90th percentile. The day expects each remaining hour
+  to cost what that hour cost on average over the last 7 days; the month
+  spreads the mean and spread of the last 14 days over the days left. Days
+  before the project's first call are not counted.
+- **`actual`** is spend so far, at every hour (day) or midnight (month) from the
+  start of the period, then now. **`cone`** runs from now to the end of the
+  period at the same steps.
+- Spend is the cost of model calls from the price list, so calls to models
+  without a price do not count, and it trails the calls by seconds.
 
 ## Traces and metrics
 

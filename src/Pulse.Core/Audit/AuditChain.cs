@@ -19,6 +19,8 @@ public static class AuditActions
     public const string ProjectUpdated = "project.updated";
     public const string KeyCreated = "key.created";
     public const string KeyRevoked = "key.revoked";
+    public const string BudgetUpdated = "budget.updated";
+    public const string BudgetRemoved = "budget.removed";
 }
 
 /// <summary>

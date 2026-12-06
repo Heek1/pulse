@@ -18,6 +18,9 @@ public sealed class RedisKeys(string prefix)
     /// <summary>A token bucket for rate limiting.</summary>
     public RedisKey RateLimit(string bucket) => prefix + "rl:" + bucket;
 
+    /// <summary>A project's Budget Guard state, as <c>GET /v1/guard</c> serves it (decision 0026).</summary>
+    public RedisKey Guard(Guid projectId) => $"{prefix}guard:{projectId:N}";
+
     /// <summary>The storage day and retention assigned to a trace (decision 0008).</summary>
     public RedisKey TraceAssignment(Guid projectId, Guid traceId) => $"{prefix}trace:{projectId:N}:{traceId:N}";
 }
