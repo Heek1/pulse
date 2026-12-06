@@ -118,8 +118,8 @@ flowchart LR
 | **T** | Replayed or duplicated entries double-count cost | Idempotent writes: `(project_id, span_id, started_at)` key, `ON CONFLICT DO NOTHING` via staging table | ✅ M1 (decisions 0008, 0011) |
 | **T** | Crafted span content breaks SQL | Binary `COPY` and parameterised statements only; no string-built SQL | ✅ M1 |
 | **D** | Crash loses in-flight work | Acknowledge after commit; `XAUTOCLAIM` re-delivers pending entries to a live worker | ✅ M1 (decisions 0011, 0012) |
-| **S/I** | Alert webhooks used for SSRF into the internal network | HTTPS only; resolve DNS, block private, loopback, link-local and metadata ranges *after* resolution; pin the resolved address; timeouts and response size limits | 🗓 M5 |
-| **S** | Receivers cannot tell real webhooks from forged ones | HMAC-SHA256 signature over timestamp + body; replay window | 🗓 M5 |
+| **S/I** | Alert webhooks used for SSRF into the internal network | HTTPS only, checked on save and before every attempt; the worker resolves the host itself and refuses it if any address is private, loopback, link-local (metadata), shared, multicast, documentation or reserved, IPv4-mapped and NAT64 addresses included; connects to the address it checked (no DNS rebinding); no proxy, no redirects, 5 s connect and 10 s total timeouts, 16 KiB body, response body never read; private networks only when listed in `Pulse:Alerts:AllowedNetworks` (decision 0028, `WebhookAddressPolicyTests`, `WebhookDeliveriesTests`) | ✅ M5 |
+| **S** | Receivers cannot tell real webhooks from forged ones | `Pulse-Signature: t=…,v1=…`, HMAC-SHA256 over `"<t>." + body` with a per-rule secret (32 random bytes, encrypted at rest with Data Protection); receivers compare in constant time and refuse timestamps older than five minutes; `Pulse-Delivery` lets them drop a retry they already handled (decision 0028, `WebhookSignatureTests`) | ✅ M5 |
 
 ### 4.5 PostgreSQL
 

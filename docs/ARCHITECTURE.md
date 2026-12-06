@@ -90,8 +90,11 @@ rollups_minute (project_id, bucket, provider, model, calls, errors,
 privacy_rollups_hour (project_id, bucket, kind, span_name, masked, spans)   -- counts only, decision 0025
 budgets        (project_id, monthly_usd, daily_usd, policy: warn|downgrade|block,
                 downgrades jsonb, updated_at)                                -- decision 0026
-alert_rules    (id, project_id, metric, window, op, threshold, channel, enabled)
-alert_events   (id, rule_id, fired_at, value, resolved_at)
+alert_rules    (id, project_id, name, metric, comparison, threshold, window_minutes,
+                webhook_url, secret_protected, enabled, state, last_value, evaluated_at)
+alert_events   (id, rule_id, fired_at, fired_value, resolved_at, resolved_value)   -- decision 0028
+alert_deliveries (id, rule_id, event_id, kind, body, status, attempts,
+                next_attempt_at, last_status_code, last_error)                     -- the webhook outbox
 scores         (project_id, trace_id, span_id, name, value, source: rule|judge|human, created_at)   -- v1.0
 ```
 
@@ -135,6 +138,7 @@ sequenceDiagram
 - **Crash safety:** an entry is acknowledged only after it is committed. If a worker dies, pending entries are claimed by another worker (`XAUTOCLAIM`).
 - **Poison messages:** a failing batch is retried entry by entry; an entry that fails three times *because of its data* goes to `pulse:spans:dead` with the error, visible in the dashboard. Connectivity failures are never counted, so an outage delays data but never dead-letters it ([decision 0012](decisions/0012-worker-reliability.md)).
 - **Budget Guard:** every 30 seconds the worker evaluates each project's budget from `rollups_minute` and writes the guard state to Redis (`pulse:guard:<project>`, expiring after two minutes). The SDK reads it with `GET /v1/guard` in the background, which reads only Redis, and fails open when Pulse cannot be reached ([decision 0026](decisions/0026-budget-guard.md)).
+- **Alerts:** every 30 seconds the workers evaluate each enabled alert rule (error rate, cost, p95 latency or calls over its window of `rollups_minute`), sharing the rules with `FOR UPDATE SKIP LOCKED`. A rule that starts or stops breaching writes its event and a webhook delivery in one transaction; a delivery loop sends the outbox, signed with HMAC-SHA256, through a client that refuses private, loopback and link-local addresses after resolving the host, and retries on a fixed schedule ([decision 0028](decisions/0028-alerts-with-signed-webhooks.md)).
 - **OpenTelemetry (v1.0):** a second endpoint accepts OTLP/HTTP with the GenAI semantic conventions, so apps already instrumented with OpenTelemetry can send to Pulse without the SDK.
 
 ---
@@ -193,6 +197,7 @@ The dashboard's server forwards `/auth/*` and `/v1/*` to the API at run time, se
 - **Isolation:** every query is scoped by `project_id`, resolved from the key or the signed-in user's membership; an integration test suite tries to read across projects and must fail.
 - **Rate limits** per key (token bucket in Redis) and request size limits.
 - **Secrets** only from environment variables; nothing in the repository.
+- **Outbound requests** (alert webhooks) leave from the workers only, over HTTPS, to addresses checked after DNS resolution, with no proxy or redirects, short timeouts and the response body never read; each is signed with its rule's own secret ([decision 0028](decisions/0028-alerts-with-signed-webhooks.md)).
 - **Data retention** per project, enforced by dropping partitions daily.
 - Pulse traces itself with OpenTelemetry, and the dashboard shows Pulse's own health.
 
