@@ -39,6 +39,8 @@ There is nothing to sign up for.
 
 ### Privacy Shield
 
+<a href="https://heek1.github.io/pulse/projects/demo/privacy/"><img src="docs/media/privacy.gif" width="880" alt="The Privacy Shield page: how many values the SDK masked in the last 7 days, and a matrix of dots with a row for each kind (email addresses, phone numbers, IBANs, API keys, card numbers, and an amber row for strings dropped because the redact hook failed). Moving along the rows shows each dot's count, and switching to 30 days redraws the matrix with one dot per day."></a>
+
 What your app sends to the model, and what Pulse receives:
 
 ```text
