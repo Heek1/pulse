@@ -4,6 +4,8 @@ import type {
   AlertSecret,
   AlertsResponse,
   ApiKey,
+  AskReading,
+  AskStatus,
   AuditCheck,
   AuditPage,
   AuditQuery,
@@ -79,4 +81,9 @@ export interface PulseApi {
   testAlert(projectId: string, ruleId: string): Promise<{ deliveryId: string }>;
 
   prices(signal?: AbortSignal): Promise<PriceList>;
+
+  /** Whether a model reads Ask Pulse questions on this instance. */
+  askStatus(signal?: AbortSignal): Promise<AskStatus>;
+  /** Has the model read a question into a query; sends the question only, never trace content. */
+  ask(projectId: string, question: string, signal?: AbortSignal): Promise<AskReading>;
 }

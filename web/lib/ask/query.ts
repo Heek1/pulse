@@ -281,6 +281,17 @@ export function validateAskQuery(input: unknown): AskValidation {
   return errors.length > 0 ? { ok: false, errors } : { ok: true, query: query as unknown as AskQuery };
 }
 
+/**
+ * The query a model read from a question (docs/decisions/0029), checked again
+ * here: the API returns the fields a question did not set as null. Null when
+ * it does not pass.
+ */
+export function askFromReading(query: Record<string, unknown>): AskQuery | null {
+  const fields = Object.fromEntries(Object.entries(query).filter(([, value]) => value !== null));
+  const checked = validateAskQuery(fields);
+  return checked.ok ? checked.query : null;
+}
+
 // --- The address ---------------------------------------------------------------------
 
 const NUMERIC: readonly Field[] = ["minDurationMs", "minCostUsd", "limit"];

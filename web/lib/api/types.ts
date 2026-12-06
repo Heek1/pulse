@@ -321,6 +321,22 @@ export interface ModelPrice {
   outputPerMTok: number;
 }
 
+/** Who reads Ask Pulse questions (docs/decisions/0029): a model, or null for the dashboard's own rules. */
+export interface AskStatus {
+  model: string | null;
+}
+
+/**
+ * The query a model read from a question, checked by the API's allow-list.
+ * Fields the question did not set are null. The dashboard checks it again.
+ */
+export interface AskReading {
+  query: Record<string, unknown>;
+  /** The part of the question no field could express. */
+  unsupported: string | null;
+  model: string;
+}
+
 export interface PriceList {
   at: string;
   models: ModelPrice[];

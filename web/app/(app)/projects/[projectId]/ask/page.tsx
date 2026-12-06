@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useId, useMemo, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
 import { TraceTable } from "@/components/traces/TraceTable";
@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/ui/Page";
 import { EmptyState, ErrorState, NotFoundState, SkeletonRows } from "@/components/ui/States";
 import type { TraceList, TraceTotals } from "@/lib/api/types";
 import { parseQuestion, type KnownModel } from "@/lib/ask/parse";
+import { readerFromParams, readerParams, readQuestion } from "@/lib/ask/read";
 import {
   ANSWER_LABELS,
   ASK_ANSWERS,
@@ -52,11 +53,16 @@ type Answer = { kind: "list"; list: TraceList; at: number } | { kind: "total"; t
 /**
  * Ask Pulse (docs/decisions/0023): a question in plain words becomes a typed
  * query, shown as filters that can be changed, and the answer is a list of
- * traces or their totals. The question is read in the browser by rules; it is
- * never sent to a model. The query lives in the address, so answers can be
- * shared and reloaded.
+ * traces or their totals. Where the instance has a model key, Claude reads the
+ * question on the server (docs/decisions/0029), seeing only the question and
+ * model names; otherwise, or when it cannot, rules read it in the browser. The
+ * query lives in the address, so answers can be shared and reloaded.
  */
 export default function AskPage() {
+  const api = useApi();
+  const loadStatus = useCallback((signal: AbortSignal) => api.askStatus(signal), [api]);
+  // An API without the endpoint, or any failure, leaves the questions to the rules.
+  const model = useQuery("ask-status", loadStatus).data?.model ?? null;
   const context = useCurrentProject();
   if (!context) {
     return <NotFoundState what="project" />;
@@ -67,18 +73,22 @@ export default function AskPage() {
     <>
       <PageHeader
         title="Ask Pulse"
-        description={`Ask about the traces of ${context.project.name} in plain words. The question becomes filters you can check and change, and it is never sent to a model.`}
+        description={
+          model
+            ? `Ask about the traces of ${context.project.name} in plain words. Claude reads the question, never your traces, and it becomes filters you can check and change.`
+            : `Ask about the traces of ${context.project.name} in plain words. The question becomes filters you can check and change, and it is never sent to a model.`
+        }
       />
       {/* The address is only known in the browser; until then only the question box shows, so nothing moves. */}
-      <Suspense fallback={<AskBody projectId={projectId} address="" placeholder />}>
-        <AskBodyFromAddress projectId={projectId} />
+      <Suspense fallback={<AskBody projectId={projectId} model={model} address="" placeholder />}>
+        <AskBodyFromAddress projectId={projectId} model={model} />
       </Suspense>
     </>
   );
 }
 
-function AskBodyFromAddress({ projectId }: { projectId: string }) {
-  return <AskBody projectId={projectId} address={useSearchParams().toString()} />;
+function AskBodyFromAddress({ projectId, model }: { projectId: string; model: string | null }) {
+  return <AskBody projectId={projectId} model={model} address={useSearchParams().toString()} />;
 }
 
 function SearchIcon() {
@@ -98,7 +108,17 @@ function RemoveIcon() {
   );
 }
 
-function AskBody({ projectId, address, placeholder = false }: { projectId: string; address: string; placeholder?: boolean }) {
+function AskBody({
+  projectId,
+  model,
+  address,
+  placeholder = false,
+}: {
+  projectId: string;
+  model: string | null;
+  address: string;
+  placeholder?: boolean;
+}) {
   const api = useApi();
   const router = useRouter();
   const pathname = usePathname();
@@ -107,6 +127,8 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
   const asked = params.get("q") ?? "";
   const ask = useMemo(() => askFromParams(params), [params]);
   const asking = address !== "";
+  // A question Claude read keeps that in the address, with what it could not use.
+  const reader = useMemo(() => readerFromParams(params), [params]);
 
   // The box shows the question of the address, and follows it when the address changes.
   const [question, setQuestion] = useState(asked);
@@ -119,11 +141,16 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
   const loadPrices = useCallback((signal: AbortSignal) => api.prices(signal), [api]);
   const prices = useQuery("prices", loadPrices);
   const models: readonly KnownModel[] = useMemo(() => prices.data?.models ?? [], [prices.data]);
-  const unused = useMemo(() => (asked ? parseQuestion(asked, models).unused : []), [asked, models]);
+  const unused = useMemo(() => (asked && !reader.byModel ? parseQuestion(asked, models).unused : []), [asked, models, reader]);
 
   const go = useCallback(
-    (next: AskQuery, text: string | undefined, push = false) => {
-      const search = askToParams(next, text).toString();
+    (next: AskQuery, text: string | undefined, push = false, extra: Readonly<Record<string, string>> = {}) => {
+      const params = askToParams(next, text);
+      for (const [name, value] of Object.entries(extra)) {
+        params.set(name, value);
+      }
+
+      const search = params.toString();
       const href = search ? `${pathname}?${search}` : pathname;
       if (push) {
         router.push(href, { scroll: false });
@@ -134,22 +161,48 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
     [pathname, router],
   );
 
-  const askQuestion = (text: string) => {
+  // While Claude reads a question; a new question cancels the one before.
+  const [reading, setReading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  const askQuestion = async (text: string) => {
+    pending.current?.abort();
+    pending.current = null;
+    setReading(false);
     const trimmed = text.trim();
     if (trimmed === "") {
+      setNotice(null);
       go(DEFAULT_ASK, undefined, true);
       return;
     }
 
-    go(parseQuestion(trimmed, models).query, trimmed, true);
+    const controller = new AbortController();
+    pending.current = controller;
+    setReading(model !== null);
+    setNotice(null);
+    try {
+      const read = await readQuestion(api, projectId, trimmed, model, models, controller.signal);
+      setNotice(read.notice);
+      go(read.query, trimmed, true, read.params);
+    } catch {
+      // A newer question, or leaving the page, cancelled this one.
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setReading(false);
+      }
+    }
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    askQuestion(question);
+    void askQuestion(question);
   };
 
-  const change = (next: AskQuery) => go(next, asked || undefined);
+  const change = (next: AskQuery) => go(next, asked || undefined, false, readerParams(reader));
+  const status = reading ? "Claude is reading the question…" : notice;
 
   const key = asking ? `ask:${projectId}:${askToParams(ask).toString()}` : null;
   const load = useCallback(
@@ -171,7 +224,7 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
 
   return (
     <div className={styles.ask}>
-      <form role="search" className={styles.form} onSubmit={onSubmit}>
+      <form role="search" className={styles.form} onSubmit={onSubmit} aria-busy={reading || undefined}>
         <div className={styles.field}>
           <SearchIcon />
           <label htmlFor={inputId} className="visually-hidden">
@@ -194,6 +247,16 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
           Ask
         </Button>
       </form>
+
+      {/* Always present, so screen readers hear what changes in it. */}
+      <p className="visually-hidden" role="status">
+        {status ?? ""}
+      </p>
+      {status !== null && (
+        <p className={reading ? styles.reading : styles.notice} aria-hidden="true">
+          {status}
+        </p>
+      )}
 
       {placeholder ? null : asking ? (
         <>
@@ -248,7 +311,18 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
             )}
           </div>
 
-          {unused.length > 0 && (
+          {reader.byModel ? (
+            <p className={styles.unused}>
+              Read by Claude.{" "}
+              {reader.note ? (
+                <>
+                  Not used: <q>{reader.note}</q>. Change the filters above, or ask again in other words.
+                </>
+              ) : (
+                "Check the filters above; you can change any of them."
+              )}
+            </p>
+          ) : unused.length > 0 && (
             <p className={styles.unused}>
               Not used:{" "}
               {unused.map((word, index) => (
@@ -294,7 +368,7 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
           <ul className={styles.examples}>
             {EXAMPLES.map((example) => (
               <li key={example}>
-                <button type="button" className={styles.example} onClick={() => askQuestion(example)}>
+                <button type="button" className={styles.example} onClick={() => void askQuestion(example)}>
                   {example}
                 </button>
               </li>
@@ -303,7 +377,7 @@ function AskBody({ projectId, address, placeholder = false }: { projectId: strin
         </section>
       )}
 
-      {!placeholder && <Understands />}
+      {!placeholder && <Understands model={model} />}
     </div>
   );
 }
@@ -436,10 +510,16 @@ function TotalsAnswer({
 }
 
 /** What the parser reads, so people can phrase a question it understands. */
-function Understands() {
+function Understands({ model }: { model: string | null }) {
   return (
     <details className={styles.help}>
       <summary>What Pulse understands</summary>
+      {model && (
+        <p className={styles.helpNote}>
+          Claude reads questions here, so other phrasings work too. When it cannot, Pulse&apos;s own rules read them, and they
+          understand these.
+        </p>
+      )}
       <dl>
         <dt>When</dt>
         <dd>last 3 hours, past 2 weeks, today, yesterday, this week, last week</dd>

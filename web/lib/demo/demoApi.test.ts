@@ -69,6 +69,11 @@ describe("the demo workspace", () => {
     expect((await failure(api.verifyAudit("other"))).code).toBe("not_found");
   });
 
+  it("has no model for Ask Pulse, so its rules read questions", async () => {
+    expect(await api.askStatus()).toEqual({ model: null });
+    expect((await failure(api.ask(P, "errors today"))).code).toBe("ask_model_off");
+  });
+
   it("knows no other project or organisation", async () => {
     expect((await failure(api.project("0193abcd"))).code).toBe("not_found");
     expect((await failure(api.traces("other", {}))).status).toBe(404);

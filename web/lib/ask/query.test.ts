@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  askFromReading,
   askChips,
   askFromParams,
   askToParams,
@@ -89,6 +90,18 @@ describe("the Ask Pulse schema", () => {
     expect(validateAskQuery(null).ok).toBe(false);
     expect(validateAskQuery(["window", "24h"]).ok).toBe(false);
     expect(validateAskQuery({ name: "a\u0000b" }).ok).toBe(false);
+  });
+
+  it("checks a query a model read again, with its nulls at their defaults", () => {
+    expect(askFromReading({ window: "7d", status: null, tags: ["a"], minCostUsd: 0.05, sort: "costliest", answer: "list", limit: 20 })).toEqual({
+      ...DEFAULT_ASK,
+      window: "7d",
+      tags: ["a"],
+      minCostUsd: 0.05,
+      sort: "costliest",
+    });
+    expect(askFromReading({ window: "7d", where: "1=1" })).toBeNull();
+    expect(askFromReading({ limit: 1000 })).toBeNull();
   });
 });
 

@@ -11,6 +11,7 @@ import type {
   AlertEvent,
   AlertMetric,
   AlertsResponse,
+  AskStatus,
   ApiKey,
   AuditCheck,
   AuditPage,
@@ -1370,6 +1371,15 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     async prices(signal): Promise<PriceList> {
       const now = begin(signal);
       return { at: iso(now), models: [...DEMO_PRICES] };
+    },
+
+    // The demo has no model key: questions are read by the dashboard's rules.
+    async askStatus(signal): Promise<AskStatus> {
+      begin(signal);
+      return { model: null };
+    },
+    ask: async () => {
+      throw new ApiError(404, "ask_model_off", "No model reads questions in the demo.");
     },
   };
 }
