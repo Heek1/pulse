@@ -264,6 +264,40 @@ export interface MetricsQuery {
   interval?: MetricsInterval;
 }
 
+/** One kind of value the SDK's Privacy Shield masked, such as "email", a custom pattern's name or "redact_failed". */
+export interface PrivacyKind {
+  kind: string;
+  /** Values of this kind the SDK replaced. */
+  masked: number;
+  /** Spans in which it replaced at least one. */
+  spans: number;
+}
+
+export interface PrivacyPoint {
+  at: string;
+  /** Everything masked in the bucket. */
+  masked: number;
+  /** The most masked kinds (up to 8), one by one. */
+  kinds: Record<string, number>;
+}
+
+export interface PrivacySpanName {
+  name: string;
+  masked: number;
+  kinds: Record<string, number>;
+}
+
+/** What the SDK masked before sending, as counts: never a value (docs/decisions/0025). */
+export interface PrivacyMetrics {
+  from: string;
+  to: string;
+  interval: MetricsInterval;
+  masked: number;
+  kinds: PrivacyKind[];
+  series: PrivacyPoint[];
+  spanNames: PrivacySpanName[];
+}
+
 /** A model's price, in USD per million tokens. */
 export interface ModelPrice {
   provider: string;

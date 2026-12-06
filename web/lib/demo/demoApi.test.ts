@@ -101,6 +101,7 @@ describe("the demo workspace", () => {
 
     await expect(api.traces(P, {}, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
     await expect(api.modelMetrics(P, {}, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(api.privacyMetrics(P, {}, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
   });
 });
 
@@ -359,6 +360,70 @@ describe("model metrics", () => {
 
     expect((await failure(api.modelMetrics(P, { ...week, interval: "1m" }))).field("interval")).toBeDefined();
     expect((await failure(api.modelMetrics(P, { ...week, interval: "2h" as never }))).field("interval")).toBeDefined();
+  });
+});
+
+describe("privacy metrics", () => {
+  const day = { from: iso(Date.UTC(2026, 11, 1)), to: iso(Date.UTC(2026, 11, 2)) };
+
+  it("adds up: series, kinds and span names agree, and no value is in them", async () => {
+    const metrics = await api.privacyMetrics(P, { ...day, interval: "1h" });
+
+    expect(metrics.masked).toBeGreaterThan(1000);
+    expect(metrics.series).toHaveLength(24);
+    expect(metrics.series.reduce((sum, p) => sum + p.masked, 0)).toBe(metrics.masked);
+    expect(metrics.kinds.reduce((sum, k) => sum + k.masked, 0)).toBe(metrics.masked);
+    expect(metrics.spanNames.length).toBeLessThanOrEqual(10); // the ten most masked
+    expect(metrics.spanNames.reduce((sum, n) => sum + n.masked, 0)).toBeLessThanOrEqual(metrics.masked);
+
+    const kinds = new Set(metrics.kinds.map((k) => k.kind));
+    expect(kinds).toContain("email");
+    expect(kinds).toContain("redact_failed");
+    for (const k of metrics.kinds) {
+      expect(k.kind).toMatch(/^[a-z][a-z0-9_]{0,31}$/);
+      expect(k.spans).toBeGreaterThan(0);
+      expect(k.spans).toBeLessThanOrEqual(k.masked);
+    }
+
+    const counts = metrics.kinds.map((k) => k.masked);
+    expect(counts).toEqual([...counts].sort((a, b) => b - a));
+    for (const point of metrics.series) {
+      expect(Date.parse(point.at) % HOUR_MS).toBe(0);
+      expect(Object.values(point.kinds).reduce((sum, n) => sum + n, 0)).toBeLessThanOrEqual(point.masked);
+    }
+
+    expect(metrics.spanNames.map((n) => n.name)).toContain("answer_ticket");
+    expect(JSON.stringify(metrics)).not.toMatch(/@|<\w+:[a-p]{10}>|ORD-/);
+  });
+
+  it("gives the same totals by the hour, by six hours and by the day", async () => {
+    const hourly = await api.privacyMetrics(P, { ...day, interval: "1h" });
+    const sixHours = await api.privacyMetrics(P, { ...day, interval: "6h" });
+    const daily = await api.privacyMetrics(P, { ...day, interval: "1d" });
+
+    expect(sixHours.series).toHaveLength(4);
+    expect(daily.series).toHaveLength(1);
+    for (const other of [sixHours, daily]) {
+      expect(other.masked).toBe(hourly.masked);
+      expect(other.kinds).toEqual(hourly.kinds);
+      expect(other.spanNames).toEqual(hourly.spanNames);
+    }
+  });
+
+  it("counts the last 7 days unless told otherwise, and nothing yet to come", async () => {
+    const metrics = await api.privacyMetrics(P, {});
+
+    expect(Date.parse(metrics.to)).toBe(NOW);
+    expect(Date.parse(metrics.to) - Date.parse(metrics.from)).toBe(7 * DAY_MS);
+    expect(metrics.interval).toBe("1h");
+    expect(Date.parse(metrics.series.at(-1)!.at)).toBeLessThanOrEqual(NOW);
+  });
+
+  it("refuses minutes, more than 500 points and other projects", async () => {
+    expect((await failure(api.privacyMetrics(P, { ...day, interval: "15m" }))).field("interval")).toBeDefined();
+    const month = { from: iso(NOW - 30 * DAY_MS), to: iso(NOW), interval: "1h" as const };
+    expect((await failure(api.privacyMetrics(P, month))).field("interval")).toBeDefined();
+    expect((await failure(api.privacyMetrics("other", day))).status).toBe(404);
   });
 });
 

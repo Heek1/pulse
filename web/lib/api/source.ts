@@ -12,6 +12,7 @@ import type {
   ModelSwapQuery,
   Organization,
   PriceList,
+  PrivacyMetrics,
   Project,
   Providers,
   Role,
@@ -56,6 +57,7 @@ export interface PulseApi {
   trace(projectId: string, traceId: string, at?: string, signal?: AbortSignal): Promise<TraceDetail>;
   spanContent(projectId: string, traceId: string, spanId: string, at?: string, signal?: AbortSignal): Promise<SpanContent>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
+  privacyMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<PrivacyMetrics>;
   modelSwap(projectId: string, query: ModelSwapQuery, signal?: AbortSignal): Promise<ModelSwap>;
   prices(signal?: AbortSignal): Promise<PriceList>;
 }

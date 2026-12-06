@@ -1,0 +1,275 @@
+/*
+ * The Privacy Shield matrix: a dot-matrix display of what was masked. One hue,
+ * dark to light, carries the count together with the dot's size; the warning
+ * colour is kept for a failed redact hook, which also has an icon and a name.
+ */
+.matrix {
+  min-width: 0;
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+.keyText {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.scale {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  list-style: none;
+}
+
+.scale li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Padding with a matching negative margin gives the focus ring room without moving the rows. */
+.frame {
+  position: relative;
+  display: grid;
+  margin: -6px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  outline-offset: 0;
+  touch-action: pan-y;
+}
+
+.frame:focus-visible {
+  outline: 2px solid var(--mint);
+}
+
+.row,
+.axisRow {
+  display: grid;
+  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) 4.5rem;
+  grid-template-areas: "name strip total";
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+.row {
+  min-height: 32px;
+}
+
+.name {
+  grid-area: name;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name code {
+  font-size: var(--text-xs);
+}
+
+.total {
+  grid-area: total;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
+.strip {
+  position: relative;
+  grid-area: strip;
+  min-width: 0;
+}
+
+.svg {
+  display: block;
+  overflow: visible;
+}
+
+.empty {
+  fill: var(--dot);
+}
+
+/* The sequential ramp: each step at least 3:1 against the surface. */
+.l1 {
+  fill: #2f7d46;
+}
+
+.l2 {
+  fill: #2e9a51;
+}
+
+.l3 {
+  fill: var(--pulse);
+}
+
+.l4 {
+  fill: var(--mint);
+}
+
+.warn .l1,
+.warn .l2,
+.warn .l3,
+.warn .l4,
+.warnIcon {
+  color: var(--warn);
+  fill: var(--warn);
+}
+
+.warnIcon {
+  flex: none;
+  fill: none;
+}
+
+.band {
+  fill: rgb(255 255 255 / 0.05);
+}
+
+.ring {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.axisText {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 2;
+  min-width: 160px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
+.tooltip p {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.when,
+.details {
+  color: var(--text-muted);
+}
+
+.value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 !important;
+}
+
+.value strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.data {
+  margin-top: var(--space-3);
+}
+
+.data summary {
+  width: fit-content;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.data summary:hover {
+  color: var(--text);
+}
+
+.data[open] summary {
+  margin-bottom: var(--space-3);
+}
+
+.none {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.right {
+  text-align: right !important;
+}
+
+.rowHead {
+  font-weight: 400;
+}
+
+.stale .frame {
+  opacity: 0.55;
+  transition: opacity 200ms ease-out;
+}
+
+/* Narrow screens: the name and total above each strip of dots. */
+@media (max-width: 640px) {
+  .matrix {
+    padding: var(--space-4) var(--space-3) var(--space-3);
+  }
+
+  .row,
+  .axisRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name total"
+      "strip strip";
+    row-gap: 2px;
+  }
+
+  .row {
+    padding-bottom: var(--space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stale .frame {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .l1,
+  .l2,
+  .l3,
+  .l4 {
+    fill: CanvasText !important;
+  }
+
+  .empty {
+    fill: GrayText;
+  }
+
+  .ring {
+    stroke: Highlight;
+  }
+}

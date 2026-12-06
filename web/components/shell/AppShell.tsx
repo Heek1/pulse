@@ -20,6 +20,7 @@ function ProjectNav({ projectId }: { projectId: string }) {
     { href: `/projects/${projectId}/traces`, label: "Traces" },
     { href: `/projects/${projectId}/models`, label: "Models" },
     { href: `/projects/${projectId}/ask`, label: "Ask" },
+    { href: `/projects/${projectId}/privacy`, label: "Privacy" },
     { href: `/projects/${projectId}/settings`, label: "Settings" },
   ];
 

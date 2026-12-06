@@ -5,7 +5,8 @@ import { signIn } from "./sign-in";
 /**
  * The first five minutes of Pulse: sign in with GitHub, create an API key,
  * send a trace with it and find that trace in the dashboard, then open it,
- * price it on another model and ask about it in plain words.
+ * price it on another model, ask about it in plain words and see what the
+ * SDK masked in it.
  */
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -43,6 +44,8 @@ function traceBody(name: string) {
           model: "gpt-4.1",
           inputTokens: 1_000,
           outputTokens: 500,
+          // What the SDK's Privacy Shield replaced in this call: counts, never the values.
+          attributes: { "pulse.privacy.email": 2, "pulse.privacy.phone": 1 },
         },
       ],
     },
@@ -120,5 +123,14 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await answer.getByRole("button", { name: "List these traces" }).click();
     await expect(answer.getByRole("status")).toHaveText("1 trace in the last hour, newest first.");
     await expect(answer.getByRole("link", { name, exact: true })).toBeVisible();
+  });
+
+  await test.step("Privacy Shield counts what was masked, by kind and span name", async () => {
+    await project.getByRole("link", { name: "Privacy" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Privacy Shield" })).toBeVisible();
+    const matrix = page.getByRole("group", { name: /^Masked values by kind/ });
+    await expect(matrix.getByText("Email addresses")).toBeVisible();
+    await expect(matrix.getByText("Phone numbers")).toBeVisible();
+    await expect(page.getByRole("list", { name: "Kinds masked in chat" })).toContainText("Email addresses");
   });
 });

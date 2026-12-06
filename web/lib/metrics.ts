@@ -43,16 +43,21 @@ export interface Bucket {
 
 /** Every bucket of the window in order, including the empty ones. */
 export function bucketGrid(from: string, to: string, interval: MetricsInterval, points: readonly MetricsPoint[]): Bucket[] {
+  const byStart = new Map(points.map((point) => [Date.parse(point.at), point.stats]));
+  return bucketStarts(from, to, interval).map((at) => ({ at, stats: byStart.get(at) ?? null }));
+}
+
+/** The start of every bucket of a window, aligned as the API aligns them, in epoch milliseconds. */
+export function bucketStarts(from: string, to: string, interval: MetricsInterval): number[] {
   const step = INTERVAL_MS[interval];
   const start = ORIGIN + Math.floor((Date.parse(from) - ORIGIN) / step) * step;
   const end = Date.parse(to);
-  const byStart = new Map(points.map((point) => [Date.parse(point.at), point.stats]));
-  const buckets: Bucket[] = [];
-  for (let at = start; at < end && buckets.length < MAX_BUCKETS; at += step) {
-    buckets.push({ at, stats: byStart.get(at) ?? null });
+  const starts: number[] = [];
+  for (let at = start; at < end && starts.length < MAX_BUCKETS; at += step) {
+    starts.push(at);
   }
 
-  return buckets;
+  return starts;
 }
 
 /** What the Models page shows; kept in the URL so a view can be shared. */

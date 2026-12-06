@@ -240,7 +240,8 @@
 }
 
 /* Phones: the trigger is an icon, and keyboard hints make no sense on touch. */
-@media (max-width: 720px) {
+/* The bar is short of room below 1200px (Shell.module.css): the trigger keeps only its icon. */
+@media (max-width: 1200px) {
   .trigger {
     justify-content: center;
     width: 36px;
@@ -251,7 +252,9 @@
   .triggerKey {
     display: none;
   }
+}
 
+@media (max-width: 720px) {
   .dialog {
     inset-block-start: var(--space-3);
   }

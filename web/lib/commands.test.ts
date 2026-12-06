@@ -41,7 +41,15 @@ describe("askCommand", () => {
 describe("buildCommands", () => {
   it("lists the current project's pages and trace views first, then every project", () => {
     const commands = buildCommands(me, current, "/projects/p-shop/models");
-    expect(commands.slice(0, 5).map((c) => c.label)).toEqual(["Traces", "Models", "Model swap simulator", "Ask Pulse", "Settings"]);
+    expect(commands.slice(0, 6).map((c) => c.label)).toEqual([
+      "Traces",
+      "Models",
+      "Model swap simulator",
+      "Ask Pulse",
+      "Privacy Shield",
+      "Settings",
+    ]);
+    expect(commands.find((c) => c.id === "page:privacy")?.href).toBe("/projects/p-shop/privacy");
     expect(commands.find((c) => c.id === "page:ask")?.href).toBe("/projects/p-shop/ask");
     expect(commands.find((c) => c.label === "Models")?.current).toBe(true);
     expect(commands.find((c) => c.id === "page:models/swap")?.href).toBe("/projects/p-shop/models/swap");

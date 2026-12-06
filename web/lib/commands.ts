@@ -42,6 +42,7 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
       ["models", "Models", ["cost", "spend", "latency", "charts"]],
       ["models/swap", "Model swap simulator", ["what if", "cheaper", "price", "compare", "switch model"]],
       ["ask", "Ask Pulse", ["question", "query", "how much", "how many", "plain words"]],
+      ["privacy", "Privacy Shield", ["pii", "personal data", "masked", "redacted", "gdpr", "emails"]],
       ["settings", "Settings", ["api keys", "members", "retention", "project"]],
     ];
     for (const [path, label, keywords] of pages) {

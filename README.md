@@ -31,7 +31,7 @@ There is nothing to sign up for.
 | Feature | What it does | Status |
 |---|---|---|
 | **Heartbeat** | An ECG of dots driven by real traffic. Each beat is five seconds of requests: taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its request. | In v0.1.0 |
-| **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. A dashboard view of what was masked comes next. | In the SDK |
+| **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. The dashboard shows how many values of each kind were masked, hour by hour and by span name, and warns when your own redact hook failed. Pulse only ever receives the counts. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/privacy/). | In the SDK and the dashboard |
 | **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). Replaying calls with your own provider key comes later. | In the dashboard |
 | **Audit log** | Every change to members, projects and keys goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
 | **Budget Guard** | A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out, recorded on every trace. | Next |
@@ -67,6 +67,9 @@ Please refund order 1182 to card <card:ffccijkmpd> and confirm to <email:onjkeoi
   with its input, output, tokens and cost.
 - **Models** shows what each model costs, how fast it answers (median and p95)
   and how often it fails, over the last hour, day, week or month.
+- **Privacy Shield** shows what the SDK masked over the last day, week or
+  month: each kind of personal data as a row of dots over time, and the span
+  names where it entered the app.
 - **Keyboard first.** `Ctrl K` (`⌘K`) jumps to any page, project or pasted
   trace id, `/` searches, `J` and `K` move through requests or steps, `Enter`
   opens, `←` and `→` fold a step, and `Esc` goes back.
@@ -168,8 +171,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **v0.1.0** (this release): the data path, the Python SDK with Privacy Shield,
   the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
   the live demo.
-- **Next:** live updates pushed over SignalR, Budget Guard, a Privacy Shield
-  view, and alerts with signed webhooks.
+- **Next:** live updates pushed over SignalR, Budget Guard, and alerts with
+  signed webhooks.
 - **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
   conventions, retention and export, and a published load test.
 
