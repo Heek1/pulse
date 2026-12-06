@@ -21,6 +21,10 @@ public static class AuditActions
     public const string KeyRevoked = "key.revoked";
     public const string BudgetUpdated = "budget.updated";
     public const string BudgetRemoved = "budget.removed";
+    public const string AlertCreated = "alert.created";
+    public const string AlertUpdated = "alert.updated";
+    public const string AlertRemoved = "alert.removed";
+    public const string AlertSecretRotated = "alert.secret_rotated";
 }
 
 /// <summary>

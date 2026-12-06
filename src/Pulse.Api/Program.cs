@@ -2,6 +2,7 @@ using Pulse.Api.Auth;
 using Pulse.Api.Ingest;
 using Pulse.Api.Live;
 using Pulse.Data;
+using Pulse.Data.Alerts;
 using Pulse.Hosting;
 
 // Container health check: `dotnet Pulse.Api.dll --probe http://127.0.0.1:8080/readyz`.
@@ -17,6 +18,7 @@ builder.Services.AddPulseData(clientName: "pulse-api");
 builder.Services.AddPulseIngest();
 builder.Services.AddPulseDashboardAuth(builder.Configuration);
 builder.Services.AddPulseLive();
+builder.Services.AddPulseAlerts();
 
 var app = builder.Build();
 

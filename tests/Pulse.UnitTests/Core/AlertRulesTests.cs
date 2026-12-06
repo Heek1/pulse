@@ -161,7 +161,7 @@ public sealed class AlertPayloadTests
 
     [Theory]
     [InlineData(AlertDeliveryKind.Resolved, 1.5, "Checkout errors resolved in Shop: error rate above 3% over the last 10 minutes no longer holds, now 1.5%.")]
-    [InlineData(AlertDeliveryKind.Resolved, null, "Checkout errors resolved in Shop: error rate above 3% over the last 10 minutes no longer holds, now not enough data.")]
+    [InlineData(AlertDeliveryKind.Resolved, null, "Checkout errors resolved in Shop: error rate above 3% over the last 10 minutes no longer holds.")]
     [InlineData(AlertDeliveryKind.Test, null, "Test from Pulse for Checkout errors in Shop: error rate above 3% over the last 10 minutes.")]
     public void Sentences_ReadNaturally(AlertDeliveryKind kind, double? value, string sentence) =>
         AlertPayloads.Sentence(kind, Shop, CheckoutErrors, value).ShouldBe(sentence);
