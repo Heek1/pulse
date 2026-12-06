@@ -5,7 +5,9 @@ import {
   costUsd,
   DAY_MS,
   decodeTraceId,
+  DOWNGRADES,
   findTrace,
+  guardedAt,
   incidentsOn,
   ingestSpans,
   maskedCounts,
@@ -169,7 +171,7 @@ describe("the simulator", () => {
     expect(llmCalls(plansIn(DAY, 1440)).some((step) => step.durationMs >= 30_000)).toBe(true);
   });
 
-  it("costs about the monthly budget and around the daily one", () => {
+  it("reaches the daily budget on weekdays and ends the month under its own", () => {
     let week = 0;
     const daily: number[] = [];
     for (let day = 0; day < 7; day++) {
@@ -181,10 +183,64 @@ describe("the simulator", () => {
       week += cost;
     }
 
+    // Wednesday to Tuesday: five weekdays over the daily limit, a weekend well under it.
+    expect(daily.filter((cost) => cost >= BUDGET_USD.daily)).toHaveLength(5);
+    expect(daily[3]! / BUDGET_USD.daily).toBeLessThan(0.85);
     const month = (week / 7) * 31;
-    expect(month / BUDGET_USD.monthly).toBeGreaterThan(0.95);
-    expect(month / BUDGET_USD.monthly).toBeLessThan(1.1);
-    expect(Math.max(...daily) / BUDGET_USD.daily).toBeGreaterThan(1);
+    expect(month / BUDGET_USD.monthly).toBeGreaterThan(0.85);
+    expect(month / BUDGET_USD.monthly).toBeLessThan(0.97);
+  });
+
+  it("downgrades calls from the minute after the day's budget is used up", () => {
+    let spent = 0;
+    let reachedAt: number | null = null;
+    for (let minute = DAY; reachedAt === null && minute < DAY + 1440; minute++) {
+      expect(guardedAt(minute)).toBe(false);
+      for (const step of llmCalls(tracesInMinute(minute))) {
+        expect(step.guard).toBeNull();
+        spent += costUsd(step.model!, step.inputTokens!, step.outputTokens!);
+      }
+
+      if (spent >= BUDGET_USD.daily) {
+        reachedAt = minute;
+      }
+    }
+
+    // A busy Wednesday reaches $140 in the evening (UTC).
+    expect(reachedAt).not.toBeNull();
+    expect((reachedAt! - DAY) / 60).toBeGreaterThan(18);
+    expect((reachedAt! - DAY) / 60).toBeLessThan(22);
+
+    const evening = llmCalls(plansIn(reachedAt! + 1, 60));
+    expect(evening.every((step) => step.guard !== null)).toBe(true);
+    expect(evening.some((step) => step.model === "claude-sonnet-5-5" || step.model === "gpt-4.1")).toBe(false);
+    const downgraded = evening.filter((step) => step.guard!.action === "downgrade");
+    expect(downgraded.length).toBeGreaterThan(0);
+    for (const step of downgraded) {
+      expect(step.model).toBe(DOWNGRADES[step.guard!.requestedModel!]);
+    }
+
+    expect(evening.filter((step) => step.guard!.action === "warn").every((step) => !(step.model! in DOWNGRADES))).toBe(true);
+
+    // Midnight starts a new day under the limit again.
+    expect(guardedAt(DAY + 1440 - 1)).toBe(true);
+    expect(guardedAt(DAY + 1440)).toBe(false);
+    expect(llmCalls(tracesInMinute(DAY + 1440)).every((step) => step.guard === null)).toBe(true);
+  });
+
+  it("puts what the guard did on the span, as the SDK does", () => {
+    const plan = plansIn(DAY + 23 * 60, 10).find((p) => p.steps.some((step) => step.guard?.action === "downgrade"))!;
+    const index = plan.steps.findIndex((step) => step.guard?.action === "downgrade");
+    const step = plan.steps[index]!;
+
+    expect(stepContent(plan, index).attributes).toMatchObject({
+      "pulse.guard.action": "downgrade",
+      "pulse.guard.reason": "exceeded",
+      "pulse.guard.period": "day",
+      "pulse.guard.requested_model": step.guard!.requestedModel!,
+    });
+    expect(ingestSpans(plan)[index]!.attributes).toMatchObject({ "pulse.guard.action": "downgrade" });
+    expect(ingestSpans(plan)[index]!.model).toBe(step.model);
   });
 });
 

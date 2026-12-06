@@ -39,10 +39,12 @@ import {
   BUDGET_USD,
   costUsd,
   DAY_MS,
+  DOWNGRADES,
   findTrace,
   HOUR_MS,
   maskedCounts,
   MINUTE_MS,
+  PRICES,
   spanIdOf,
   stepContent,
   traceIdOf,
@@ -94,10 +96,8 @@ export const DEMO_BUDGET: Budget = {
   monthlyUsd: BUDGET_USD.monthly,
   dailyUsd: BUDGET_USD.daily,
   policy: "downgrade",
-  downgrades: [
-    { provider: "openai", from: "gpt-4.1", to: "gpt-5-mini" },
-    { provider: "anthropic", from: "claude-sonnet-5-5", to: "claude-haiku-5-5" },
-  ],
+  // The pairs the simulated app's SDK applies once the day's budget is used up.
+  downgrades: Object.entries(DOWNGRADES).map(([from, to]) => ({ provider: PRICES[from]!.provider, from, to })),
   updatedAt: "2026-11-20T10:05:00.000Z",
 };
 
@@ -358,6 +358,10 @@ function spansOf(plan: TracePlan): Span[] {
       inputTokens: step.inputTokens,
       outputTokens: step.outputTokens,
       costUsd: step.model === null ? null : costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0),
+      guard:
+        step.guard === null
+          ? null
+          : { action: step.guard.action, reason: "exceeded", period: "day", requestedModel: step.guard.requestedModel },
     });
     const order = children[index]!.sort((a, b) => plan.steps[a]!.offsetMs - plan.steps[b]!.offsetMs || a - b);
     for (const child of order) {

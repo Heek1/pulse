@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
+using Pulse.Core.Budgets;
 using Pulse.Core.Ingest;
 using Pulse.Core.Query;
 
@@ -49,7 +50,8 @@ public sealed record SpanSummary(
     string? Model,
     int? InputTokens,
     int? OutputTokens,
-    decimal? CostUsd);
+    decimal? CostUsd,
+    SpanGuard? Guard = null);
 
 /// <summary>A trace with its spans in waterfall order.</summary>
 public sealed record TraceDetail(TraceSummary Trace, JsonElement? Metadata, IReadOnlyList<Placed<SpanSummary>> Spans, bool Truncated);
@@ -238,7 +240,8 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         await using (var command = new NpgsqlCommand(
             """
             SELECT span_id, parent_span_id, kind, name, started_at, ended_at, duration_ms, status, error_message,
-                   provider, model, input_tokens, output_tokens, cost_usd
+                   provider, model, input_tokens, output_tokens, cost_usd,
+                   attributes ->> @guardAction, attributes ->> @guardReason, attributes ->> @guardPeriod, attributes ->> @guardModel
             FROM spans
             WHERE project_id = @project AND trace_id = @trace AND day = ANY(@days) AND retention_days = ANY(@retentions)
             ORDER BY started_at, span_id
@@ -252,6 +255,10 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             command.Parameters.Add(new NpgsqlParameter<DateOnly[]>("days", [.. rows.Select(r => r.Day).Distinct()]));
             command.Parameters.Add(new NpgsqlParameter<short[]>("retentions", [.. rows.Select(r => r.Retention).Distinct()]));
             command.Parameters.Add(new NpgsqlParameter<int>("limit", MaxSpans + 1));
+            command.Parameters.Add(new NpgsqlParameter<string>("guardAction", SpanGuard.ActionAttribute));
+            command.Parameters.Add(new NpgsqlParameter<string>("guardReason", SpanGuard.ReasonAttribute));
+            command.Parameters.Add(new NpgsqlParameter<string>("guardPeriod", SpanGuard.PeriodAttribute));
+            command.Parameters.Add(new NpgsqlParameter<string>("guardModel", SpanGuard.RequestedModelAttribute));
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -429,7 +436,10 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         reader.IsDBNull(10) ? null : reader.GetString(10),
         reader.IsDBNull(11) ? null : reader.GetInt32(11),
         reader.IsDBNull(12) ? null : reader.GetInt32(12),
-        reader.IsDBNull(13) ? null : reader.GetDecimal(13));
+        reader.IsDBNull(13) ? null : reader.GetDecimal(13),
+        SpanGuard.Read(Text(reader, 14), Text(reader, 15), Text(reader, 16), Text(reader, 17)));
+
+    private static string? Text(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
     /// <summary>Combines the rows of one trace the way the worker combines batches.</summary>
     private static TraceSummary Combine(IReadOnlyList<TraceSummary> rows) =>

@@ -4,8 +4,10 @@ import {
   budgetHeadline,
   coneMax,
   coneSteps,
+  describeGuard,
   describeStep,
   formOf,
+  GUARD_LABEL,
   parseUsd,
   periodDate,
   readBudgetForm,
@@ -277,5 +279,26 @@ describe("removing a budget", () => {
 
     expect(periodDate("day", status.day)).toBe("Sunday, December 6");
     expect(periodDate("month", status.month)).toBe("December 2026");
+  });
+});
+
+describe("what the guard did to a call", () => {
+  it("says it in a sentence, with the models of a downgrade", () => {
+    expect(describeGuard({ action: "downgrade", reason: "exceeded", period: "day", requestedModel: "gpt-4.1" }, "gpt-5-mini")).toBe(
+      "Budget Guard sent this call to gpt-5-mini instead of gpt-4.1: the daily budget was used up.",
+    );
+    expect(describeGuard({ action: "downgrade", reason: "exceeded", period: "month", requestedModel: null }, "gpt-5-mini")).toBe(
+      "Budget Guard sent this call to a cheaper model: the monthly budget was used up.",
+    );
+    expect(describeGuard({ action: "warn", reason: "exceeded", period: null, requestedModel: null }, "gpt-5-nano")).toBe(
+      "This call ran as asked, with a warning from Budget Guard: the budget was used up.",
+    );
+    expect(describeGuard({ action: "block", reason: "unreachable", period: null, requestedModel: null }, "gpt-4.1")).toMatch(
+      /^Budget Guard stopped this call .* BudgetExceeded: Pulse could not be reached/,
+    );
+  });
+
+  it("marks each action with a short label", () => {
+    expect([GUARD_LABEL.warn, GUARD_LABEL.downgrade, GUARD_LABEL.block]).toEqual(["Over budget", "Downgraded", "Blocked"]);
   });
 });
