@@ -315,7 +315,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
     /// <c>WHERE</c> on. Only fixed SQL fragments are appended and every value is a
     /// parameter; the storage days keep the scan to the window's partitions.
     /// </summary>
-    private static void AppendWhere(StringBuilder sql, NpgsqlCommand command, Guid projectId, TraceFilter filter)
+    internal static void AppendWhere(StringBuilder sql, NpgsqlCommand command, Guid projectId, TraceFilter filter)
     {
         var days = filter.Window.StorageDays;
         sql.AppendLine(
