@@ -8,10 +8,13 @@ import {
   findTrace,
   incidentsOn,
   ingestSpans,
+  maskedCounts,
   maskedTicket,
   MINUTE_MS,
   PRICES,
   ratePerMinute,
+  REDACT_FAILED,
+  redactFails,
   spanIdOf,
   stepContent,
   TICKETS,
@@ -209,6 +212,25 @@ describe("trace content", () => {
     const two = maskedTicket({ ...plan, ticket: 1, minute: plan.minute + 7 }).text.match(PLACEHOLDER)![0];
 
     expect(one).toBe(two);
+  });
+
+  it("counts on each span exactly the pulse.privacy attributes its content carries", () => {
+    let failures = 0;
+    for (const plan of plansIn(DAY + 600, 600)) {
+      plan.steps.forEach((step, index) => {
+        const attributes = stepContent(plan, index).attributes;
+        const privacy = Object.fromEntries(Object.entries(attributes).filter(([key]) => key.startsWith("pulse.privacy.")));
+        expect(maskedCounts(plan, index)).toEqual(privacy);
+        if (REDACT_FAILED in privacy) {
+          failures++;
+          expect(step.name).toBe("summarize");
+          expect(JSON.stringify(stepContent(plan, index).input)).toContain("<redact failed>");
+        }
+      });
+    }
+
+    expect(failures).toBeGreaterThan(0);
+    expect(failures).toBeLessThan(plansIn(DAY + 600, 600).filter((plan) => redactFails(plan)).length + 1);
   });
 
   it("captures what each step received and returned", () => {

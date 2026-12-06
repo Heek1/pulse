@@ -1,0 +1,159 @@
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.end {
+  margin-left: auto;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* The window in one sentence: the count is the sentence's subject, set large. */
+.summary {
+  margin: var(--space-5) 0 var(--space-6);
+}
+
+.headline {
+  max-width: 40ch;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.headline .count {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-3xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.lede {
+  max-width: 64ch;
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Span names, most masked first, each with a bar against the top one. */
+.places {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.place {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.placeHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.placeName {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placeCount {
+  flex: none;
+  font-size: var(--text-sm);
+}
+
+.bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--dot);
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--pulse);
+}
+
+.placeKinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-4);
+  margin: 0;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  list-style: none;
+}
+
+.placeKinds .num {
+  color: var(--text);
+}
+
+.warnKind {
+  color: var(--warn);
+}
+
+.note {
+  max-width: 72ch;
+  margin: 0;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.stale {
+  opacity: 0.55;
+  transition: opacity 200ms ease-out;
+}
+
+@media (max-width: 480px) {
+  .end {
+    margin-left: 0;
+  }
+
+  .headline .count {
+    font-size: var(--text-2xl);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stale {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .bar span {
+    background: CanvasText;
+  }
+}

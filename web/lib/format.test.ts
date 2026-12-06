@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { ecg, ecgDots } from "./ecg";
-import { formatAgo, formatCost, formatCount, formatDate, formatDateTime, formatDuration, plural, shortId } from "./format";
+import {
+  formatAgo,
+  formatCost,
+  formatCount,
+  formatDate,
+  formatDateTime,
+  formatDuration,
+  formatWhole,
+  plural,
+  shortId,
+} from "./format";
 import { MODEL_PALETTE, modelColor } from "./modelColor";
 
 describe("formatCost", () => {
@@ -35,6 +45,11 @@ describe("formatCount", () => {
     [184_000, "184k"],
     [1_234_567, "1.23M"],
   ])("formats %d as %s", (value, text) => expect(formatCount(value)).toBe(text));
+
+  it("has a variant that never shortens", () => {
+    expect(formatWhole(1_234_567)).toBe("1,234,567");
+    expect(formatWhole(842)).toBe("842");
+  });
 });
 
 describe("formatAgo", () => {

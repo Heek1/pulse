@@ -23,6 +23,7 @@ import type {
   ModelSwap,
   ModelSwapQuery,
   PriceList,
+  PrivacyMetrics,
   Project,
   Span,
   SpanContent,
@@ -37,6 +38,7 @@ import {
   DAY_MS,
   findTrace,
   HOUR_MS,
+  maskedCounts,
   MINUTE_MS,
   spanIdOf,
   stepContent,
@@ -502,6 +504,66 @@ export function defaultInterval(windowMs: number): MetricsInterval {
   return order.find((interval) => Math.ceil(windowMs / INTERVAL_MS[interval]) <= 200) ?? "1d";
 }
 
+// --- Privacy Shield ---------------------------------------------------------------------
+
+/** Masked counts of one hour, as the API keeps them: span name, then kind, then values and spans. */
+type PrivacyHour = Map<string, Map<string, { masked: number; spans: number }>>;
+
+const PRIVACY_PREFIX = "pulse.privacy.";
+const PRIVACY_LENGTH_MS = 7 * DAY_MS;
+const PRIVACY_INTERVALS: readonly MetricsInterval[] = ["1h", "6h", "1d"];
+
+/** Adds what was masked in the spans that started in [from, to) to their hours, once their trace has ended. */
+async function collectPrivacy(
+  from: number,
+  to: number,
+  now: number,
+  into: Map<number, PrivacyHour>,
+  tick: () => Promise<void>,
+): Promise<void> {
+  // A span can start a little after its trace, so traces from just before the window count too.
+  for (let minute = Math.floor(from / MINUTE_MS) - 3; minute < Math.ceil(to / MINUTE_MS); minute++) {
+    await tick();
+    for (const plan of tracesInMinute(minute)) {
+      if (!visible(plan, now)) {
+        continue;
+      }
+
+      plan.steps.forEach((step, index) => {
+        const started = plan.startMs + step.offsetMs;
+        const counts = Object.entries(maskedCounts(plan, index));
+        if (counts.length === 0 || started < from || started >= to) {
+          return;
+        }
+
+        const hourStart = Math.floor(started / HOUR_MS) * HOUR_MS;
+        let hour = into.get(hourStart);
+        if (hour === undefined) {
+          hour = new Map();
+          into.set(hourStart, hour);
+        }
+
+        let kinds = hour.get(step.name);
+        if (kinds === undefined) {
+          kinds = new Map();
+          hour.set(step.name, kinds);
+        }
+
+        for (const [key, count] of counts) {
+          const kind = key.slice(PRIVACY_PREFIX.length);
+          const total = kinds.get(kind) ?? { masked: 0, spans: 0 };
+          total.masked += count;
+          total.spans += 1;
+          kinds.set(kind, total);
+        }
+      });
+    }
+  }
+}
+
+const byCountThenName = <T extends { masked: number }>([a, x]: [string, T], [b, y]: [string, T]) =>
+  y.masked - x.masked || (a < b ? -1 : a > b ? 1 : 0);
+
 // --- Model swap -------------------------------------------------------------------------
 
 /** A simulation covers at most this much, like the API's. */
@@ -604,6 +666,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const hours = new Map<number, Bucket>();
   // The same for whole days, for the Model Swap Simulator.
   const swapDays = new Map<number, SwapCalls>();
+  // Masked counts of hours that can no longer change, for the Privacy Shield page.
+  const privacyHours = new Map<number, PrivacyHour>();
   // The audit chain, hashed once.
   let auditChain: Promise<ChainEntry[]> | null = null;
   const chain = () => (auditChain ??= buildDemoChain(DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID));
@@ -619,6 +683,19 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     const bucket = into.get(start) ?? new Map<string, Acc>();
     hours.set(start, bucket);
     return bucket;
+  }
+
+  async function privacyHour(start: number, now: number, tick: () => Promise<void>): Promise<PrivacyHour> {
+    const cached = privacyHours.get(start);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const into = new Map<number, PrivacyHour>();
+    await collectPrivacy(start, start + HOUR_MS, now, into, tick);
+    const hour = into.get(start) ?? new Map();
+    privacyHours.set(start, hour);
+    return hour;
   }
 
   async function swapDay(start: number, now: number, tick: () => Promise<void>): Promise<SwapCalls> {
@@ -946,6 +1023,89 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         }));
 
       return { from: iso(window.from), to: iso(window.to), interval, totals: statsOf(totals), series, models };
+    },
+
+    async privacyMetrics(projectId, query: MetricsQuery, signal): Promise<PrivacyMetrics> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now, PRIVACY_LENGTH_MS);
+      const length = window.to - window.from;
+      const interval = query.interval ?? PRIVACY_INTERVALS.find((i) => Math.ceil(length / INTERVAL_MS[i]) <= 200) ?? "1d";
+      if (!PRIVACY_INTERVALS.includes(interval)) {
+        invalid("interval", "Privacy counts are kept per hour; use 1h, 6h or 1d.");
+      }
+
+      const step = INTERVAL_MS[interval];
+      if (Math.ceil(length / step) > 500) {
+        invalid("interval", "That is more than 500 points; choose a longer interval or a shorter window.");
+      }
+
+      // Like the API: the hours that start inside the window, each counted whole.
+      const tick = slicer(signal);
+      const kinds = new Map<string, { masked: number; spans: number }>();
+      const names = new Map<string, { masked: number; kinds: Map<string, number> }>();
+      const buckets = new Map<number, Map<string, number>>();
+      const oldest = Math.ceil((now - RETENTION_MS) / HOUR_MS) * HOUR_MS;
+      for (let start = Math.max(Math.ceil(window.from / HOUR_MS) * HOUR_MS, oldest); start < Math.min(window.to, now); start += HOUR_MS) {
+        let hour: PrivacyHour;
+        if (start + HOUR_MS + 10 * MINUTE_MS <= now) {
+          hour = await privacyHour(start, now, tick);
+        } else {
+          const into = new Map<number, PrivacyHour>();
+          await collectPrivacy(start, start + HOUR_MS, now, into, tick);
+          hour = into.get(start) ?? new Map();
+        }
+
+        const at = Math.floor(start / step) * step;
+        for (const [name, perKind] of hour) {
+          let named = names.get(name);
+          if (named === undefined) {
+            named = { masked: 0, kinds: new Map() };
+            names.set(name, named);
+          }
+
+          let bucket = buckets.get(at);
+          if (bucket === undefined) {
+            bucket = new Map();
+            buckets.set(at, bucket);
+          }
+
+          for (const [kind, count] of perKind) {
+            const total = kinds.get(kind) ?? { masked: 0, spans: 0 };
+            total.masked += count.masked;
+            total.spans += count.spans;
+            kinds.set(kind, total);
+            named.masked += count.masked;
+            named.kinds.set(kind, (named.kinds.get(kind) ?? 0) + count.masked);
+            bucket.set(kind, (bucket.get(kind) ?? 0) + count.masked);
+          }
+        }
+      }
+
+      const listed = [...kinds.entries()].sort(byCountThenName).slice(0, 64);
+      const charted = new Set(listed.slice(0, 8).map(([kind]) => kind));
+      return {
+        from: iso(window.from),
+        to: iso(window.to),
+        interval,
+        masked: [...kinds.values()].reduce((sum, k) => sum + k.masked, 0),
+        kinds: listed.map(([kind, k]) => ({ kind, masked: k.masked, spans: k.spans })),
+        series: [...buckets.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([at, bucket]) => ({
+            at: iso(at),
+            masked: [...bucket.values()].reduce((sum, n) => sum + n, 0),
+            kinds: Object.fromEntries([...bucket].filter(([kind]) => charted.has(kind))),
+          })),
+        spanNames: [...names.entries()]
+          .sort(byCountThenName)
+          .slice(0, 10)
+          .map(([name, n]) => ({
+            name,
+            masked: n.masked,
+            kinds: Object.fromEntries([...n.kinds].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))),
+          })),
+      };
     },
 
     async modelSwap(projectId, query: ModelSwapQuery, signal): Promise<ModelSwap> {

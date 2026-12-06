@@ -335,7 +335,27 @@
   padding-bottom: var(--space-1);
 }
 
-@media (max-width: 720px) {
+/*
+ * Five project pages beside the full switcher need about 1,100px. Below that the
+ * bar drops the organisation's name (the switcher's menu still has it), and
+ * below 960px the pages get a row of their own.
+ */
+@media (max-width: 1200px) {
+  .switcher {
+    max-width: 14rem;
+  }
+
+  .switcherOrg,
+  .switcherSlash {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .switcher {
+    max-width: none;
+  }
+
   .barInner {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
@@ -353,15 +373,9 @@
   .pills {
     width: max-content;
   }
+}
 
-  .switcherOrg {
-    display: none;
-  }
-
-  .switcherSlash {
-    display: none;
-  }
-
+@media (max-width: 720px) {
   .main {
     padding-top: var(--space-5);
   }

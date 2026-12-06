@@ -74,6 +74,11 @@ export function formatCount(value: number, locale?: string): string {
     .replace("K", "k");
 }
 
+/** A count in full, never shortened: "184,213". For a total that is the point of its line. */
+export function formatWhole(value: number, locale?: string): string {
+  return new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 0 }).format(value);
+}
+
 /** How long ago: "just now", "45 s ago", "12 min ago", "3 h ago", "6 d ago", then the date. */
 export function formatAgo(iso: string, now: number, locale?: string): string {
   const then = Date.parse(iso);

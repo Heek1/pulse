@@ -647,6 +647,17 @@ function orderOf(plan: Pick<TracePlan, "minute" | "index">): string {
   return `ORD-${10_000 + (hash(plan.minute, plan.index, 7) % 89_999)}`;
 }
 
+/** The attribute that counts strings the SDK dropped because the app's redact hook raised. */
+export const REDACT_FAILED = "pulse.privacy.redact_failed";
+
+/**
+ * Now and then the support app's own redact hook raises on a long thread, and
+ * the SDK drops that string instead of sending it: privacy fails closed.
+ */
+export function redactFails(plan: Pick<TracePlan, "minute" | "index">): boolean {
+  return hash(plan.minute, plan.index, 41) % 300 === 0;
+}
+
 /** The ticket text with its personal data masked, and how many values of each kind were masked. */
 export function maskedTicket(plan: Pick<TracePlan, "minute" | "index" | "ticket" | "userRef">): {
   text: string;
@@ -767,15 +778,16 @@ export function stepContent(plan: TracePlan, index: number): StepContent {
       }
 
       if (step.name === "summarize") {
+        const dropped = redactFails(plan);
         return {
           input: {
             messages: [
               { role: "system", content: "Summarise the support thread in three bullet points for the next agent." },
-              { role: "user", content: `${text}\n\nAgent: ${ticket.answer}\n\nCustomer: Thanks, that helps.` },
+              { role: "user", content: dropped ? "<redact failed>" : `${text}\n\nAgent: ${ticket.answer}\n\nCustomer: Thanks, that helps.` },
             ],
           },
           output: { content: `- Customer asked about ${ticket.intent}.\n- ${ticket.answer.split(". ")[0]}.\n- Resolved; no follow-up needed.` },
-          attributes: { ...attributes, ...masked },
+          attributes: dropped ? { ...attributes, ...masked, [REDACT_FAILED]: 1 } : { ...attributes, ...masked },
         };
       }
 
@@ -811,6 +823,32 @@ export function stepContent(plan: TracePlan, index: number): StepContent {
       };
     }
   }
+}
+
+/** Masked counts per ticket: they depend on the ticket's wording only, not on the customer. */
+const ticketMasks = new Map<number, Readonly<Record<string, number>>>();
+
+/**
+ * The `pulse.privacy.*` counts a step's span carries, as in `stepContent`, without
+ * building the content: the Privacy Shield page adds them up over whole weeks.
+ */
+export function maskedCounts(plan: TracePlan, index: number): Readonly<Record<string, number>> {
+  const step = plan.steps[index]!;
+  const carries =
+    step.kind === "agent" || step.kind === "chain"
+      ? index === 0
+      : step.kind === "llm" && step.status !== "error" && step.name !== "translate" && step.name !== "rank_titles";
+  if (!carries) {
+    return {};
+  }
+
+  let masked = ticketMasks.get(plan.ticket);
+  if (masked === undefined) {
+    masked = maskedTicket(plan).masked;
+    ticketMasks.set(plan.ticket, masked);
+  }
+
+  return step.kind === "llm" && step.name === "summarize" && redactFails(plan) ? { ...masked, [REDACT_FAILED]: 1 } : masked;
 }
 
 // --- Ingest ----------------------------------------------------------------------------
