@@ -88,6 +88,8 @@ rollups_minute (project_id, bucket, provider, model, calls, errors,
                 input_tokens, output_tokens, cost_usd, duration_ms_sum,
                 latency_histogram int[])
 privacy_rollups_hour (project_id, bucket, kind, span_name, masked, spans)   -- counts only, decision 0025
+budgets        (project_id, monthly_usd, daily_usd, policy: warn|downgrade|block,
+                downgrades jsonb, updated_at)                                -- decision 0026
 alert_rules    (id, project_id, metric, window, op, threshold, channel, enabled)
 alert_events   (id, rule_id, fired_at, value, resolved_at)
 scores         (project_id, trace_id, span_id, name, value, source: rule|judge|human, created_at)   -- v1.0
@@ -132,6 +134,7 @@ sequenceDiagram
 - **Backpressure:** if the stream grows past a limit, the API answers `429` with `Retry-After`; the SDK keeps the batch and backs off. Nothing is dropped silently.
 - **Crash safety:** an entry is acknowledged only after it is committed. If a worker dies, pending entries are claimed by another worker (`XAUTOCLAIM`).
 - **Poison messages:** a failing batch is retried entry by entry; an entry that fails three times *because of its data* goes to `pulse:spans:dead` with the error, visible in the dashboard. Connectivity failures are never counted, so an outage delays data but never dead-letters it ([decision 0012](decisions/0012-worker-reliability.md)).
+- **Budget Guard:** every 30 seconds the worker evaluates each project's budget from `rollups_minute` and writes the guard state to Redis (`pulse:guard:<project>`, expiring after two minutes). The SDK reads it with `GET /v1/guard` in the background, which reads only Redis, and fails open when Pulse cannot be reached ([decision 0026](decisions/0026-budget-guard.md)).
 - **OpenTelemetry (v1.0):** a second endpoint accepts OTLP/HTTP with the GenAI semantic conventions, so apps already instrumented with OpenTelemetry can send to Pulse without the SDK.
 
 ---

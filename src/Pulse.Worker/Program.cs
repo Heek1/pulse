@@ -25,6 +25,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddPulseServiceDefaults();
 builder.Services.AddPulseData(clientName: "pulse-worker");
 builder.Services.AddHostedService<PartitionMaintenanceService>();
+builder.Services.AddHostedService<BudgetGuardService>();
 builder.Services.AddOptions<WorkerOptions>()
     .BindConfiguration(WorkerOptions.Section)
     .ValidateDataAnnotations()

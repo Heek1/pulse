@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Pulse.Core.Budgets;
 using Pulse.Core.Tenancy;
 
 namespace Pulse.Api.Management;
@@ -27,6 +28,28 @@ internal sealed record UpdateProjectRequest(string? Name, int? RetentionDays);
 internal sealed record AddMemberRequest(string? Login, string? Role);
 
 internal sealed record RoleRequest(string? Role);
+
+internal sealed record BudgetRequest(decimal? MonthlyUsd, decimal? DailyUsd, string? Policy, IReadOnlyList<ModelDowngrade>? Downgrades);
+
+internal sealed record BudgetView(decimal? MonthlyUsd, decimal? DailyUsd, string Policy, IReadOnlyList<ModelDowngrade> Downgrades, DateTimeOffset UpdatedAt);
+
+/// <summary>A period: what is spent, the limit, the state, the forecast's end, spend so far and the cone from now on.</summary>
+internal sealed record PeriodView(
+    DateTimeOffset Start,
+    DateTimeOffset End,
+    decimal SpentUsd,
+    decimal? LimitUsd,
+    string State,
+    decimal LowUsd,
+    decimal MidUsd,
+    decimal HighUsd,
+    IReadOnlyList<SpendPoint> Actual,
+    IReadOnlyList<ConePoint> Cone);
+
+internal sealed record BudgetStatusView(DateTimeOffset EvaluatedAt, string State, string? Period, PeriodView Day, PeriodView Month);
+
+/// <summary>The budget, or <see langword="null"/> without one, and where spend stands either way.</summary>
+internal sealed record BudgetResponse(BudgetView? Budget, BudgetStatusView Status);
 
 /// <summary>Input rules shared by the management endpoints.</summary>
 internal static class Input

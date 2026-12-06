@@ -10,7 +10,7 @@ using Pulse.Data.Entities;
 namespace Pulse.Api.Management;
 
 /// <summary>
-/// Organisations, members, projects, API keys and (through
+/// Organisations, members, projects, API keys, budgets and (through
 /// <see cref="QueryEndpoints"/>) traces and metrics for signed-in users
 /// (docs/api/dashboard.md). Members read; owners change things. Anything outside
 /// the user's organisations is reported as not found.
@@ -28,6 +28,7 @@ internal static class ManagementEndpoints
         OrganizationEndpoints.Map(v1);
         AuditEndpoints.Map(v1);
         ProjectEndpoints.Map(v1);
+        BudgetEndpoints.Map(v1);
         QueryEndpoints.Map(v1);
     }
 }

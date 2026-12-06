@@ -34,6 +34,9 @@ internal static class IngestServiceCollectionExtensions
         endpoints.MapPost(IngestEndpoint.Path, IngestEndpoint.HandleAsync)
             .RequireAuthorization(Policy)
             .WithName("IngestSpans");
+        endpoints.MapGet(GuardEndpoint.Path, GuardEndpoint.HandleAsync)
+            .RequireAuthorization(Policy)
+            .WithName("GetGuardState");
         return endpoints;
     }
 }

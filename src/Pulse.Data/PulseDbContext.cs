@@ -1,5 +1,7 @@
+using System.Globalization;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Pulse.Core.Budgets;
 using Pulse.Core.Retention;
 using Pulse.Data.Entities;
 
@@ -34,6 +36,9 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
     public DbSet<AuditRecord> AuditEntries => Set<AuditRecord>();
 
     public DbSet<AuditHead> AuditHeads => Set<AuditHead>();
+
+    /// <summary>Spending limits, one per project at most (decision 0026).</summary>
+    public DbSet<Budget> Budgets => Set<Budget>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -88,6 +93,23 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.Property(k => k.Name).HasMaxLength(100);
             entity.Property(k => k.CreatedAt).HasDefaultValueSql("now()");
             entity.HasOne<Project>().WithMany().HasForeignKey(k => k.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Budget>(entity =>
+        {
+            var range = string.Create(CultureInfo.InvariantCulture, $"BETWEEN {BudgetRules.MinUsd} AND {BudgetRules.MaxUsd}");
+            entity.ToTable("budgets", table =>
+            {
+                table.HasCheckConstraint("ck_budgets_limits", $"(monthly_usd IS NOT NULL OR daily_usd IS NOT NULL) AND (monthly_usd IS NULL OR monthly_usd {range}) AND (daily_usd IS NULL OR daily_usd {range})");
+                table.HasCheckConstraint("ck_budgets_policy", "policy IN ('warn', 'downgrade', 'block')");
+                table.HasCheckConstraint("ck_budgets_downgrades", "jsonb_typeof(downgrades) = 'array'");
+            });
+            entity.HasKey(b => b.ProjectId);
+            entity.Property(b => b.MonthlyUsd).HasPrecision(12, 2);
+            entity.Property(b => b.DailyUsd).HasPrecision(12, 2);
+            entity.Property(b => b.Policy).HasMaxLength(16);
+            entity.Property(b => b.Downgrades).HasColumnType("jsonb");
+            entity.HasOne<Project>().WithOne().HasForeignKey<Budget>(b => b.ProjectId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<AuditRecord>(entity =>

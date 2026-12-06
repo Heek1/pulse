@@ -193,6 +193,50 @@ namespace Pulse.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pulse.Data.Entities.Budget", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<decimal?>("DailyUsd")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("daily_usd");
+
+                    b.Property<string>("Downgrades")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("downgrades");
+
+                    b.Property<decimal?>("MonthlyUsd")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("monthly_usd");
+
+                    b.Property<string>("Policy")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("policy");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("ProjectId")
+                        .HasName("pk_budgets");
+
+                    b.ToTable("budgets", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_budgets_downgrades", "jsonb_typeof(downgrades) = 'array'");
+
+                            t.HasCheckConstraint("ck_budgets_limits", "(monthly_usd IS NOT NULL OR daily_usd IS NOT NULL) AND (monthly_usd IS NULL OR monthly_usd BETWEEN 0.01 AND 1000000) AND (daily_usd IS NULL OR daily_usd BETWEEN 0.01 AND 1000000)");
+
+                            t.HasCheckConstraint("ck_budgets_policy", "policy IN ('warn', 'downgrade', 'block')");
+                        });
+                });
+
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -434,6 +478,16 @@ namespace Pulse.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_audit_entries_organizations_organization_id");
+                });
+
+            modelBuilder.Entity("Pulse.Data.Entities.Budget", b =>
+                {
+                    b.HasOne("Pulse.Data.Entities.Project", null)
+                        .WithOne()
+                        .HasForeignKey("Pulse.Data.Entities.Budget", "ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_budgets_projects_project_id");
                 });
 
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>

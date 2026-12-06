@@ -84,10 +84,10 @@ flowchart LR
 | **I** | Sensitive prompt content leaves the customer's app | Privacy Shield masks emails, phones, IBANs, Luhn-valid cards, API keys, JWTs and custom patterns *before* sending, on by default (decision 0014); `capture_content=False` sends metadata only | ✅ Python SDK (M2), 🗓 TypeScript SDK (M6) |
 | **I** | Masked values become unlinkable, making debugging impossible — pressure to disable masking | Deterministic HMAC placeholders (same email → same token) under a key that never leaves the app, so placeholders cannot be brute-forced from stored traces | ✅ M2 |
 | **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | 🗓 M2 |
-| **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key, cached; failure fails open unless configured otherwise | 🗓 M5 |
-| **S** | Key embedded in client-side code (browser) | Docs: server-side only; keys are write-only (cannot read data) | 🗓 M2 |
+| **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background and fails open unless configured otherwise | ✅ API (M5), 🗓 Python SDK (M5) |
+| **S** | Key embedded in client-side code (browser) | Docs: server-side only; a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else | 🗓 M2 |
 
-### 4.2 Ingest API (`POST /v1/spans`, later OTLP)
+### 4.2 Ingest API (`POST /v1/spans`, `GET /v1/guard`, later OTLP)
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
@@ -99,6 +99,7 @@ flowchart LR
 | **D** | Oversized or compressed-bomb batches exhaust memory | ≤ 1 MB compressed and decompressed, ≤ 500 spans, streaming decompression with a hard limit, per-field size caps, unknown fields rejected | ✅ M1 (decision 0010) |
 | **D** | Flood from one key or IP | Redis token bucket per key and per IP, `429` + `Retry-After` | ✅ M1 (decision 0010) |
 | **D** | Workers fall behind, stream grows without bound | Stream length limit → `429` backpressure (SDK keeps the batch and retries) | ✅ M1 (decision 0010) |
+| **D** | Every app process polls the guard state and loads the database | `GET /v1/guard` reads one Redis key and never PostgreSQL; its own token buckets per key and per IP; the worker evaluates each budget once per 30 seconds whatever the number of callers | ✅ M5 (decision 0026) |
 | **E** | Revoked key keeps working | Key cache ≤ 60 s; revocation is effective within a minute (documented, tested) | ✅ M1 |
 
 ### 4.3 Redis (stream, pub/sub, rate limits)
@@ -128,7 +129,7 @@ flowchart LR
 | **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); sort orders are fixed fragments chosen from an enum; Ask Pulse compiles to the same typed filter, never SQL (decision 0023) | ✅ M1, M3; 🗓 Ask Pulse (M5) |
 | **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); export and delete endpoints | ✅ partitions (M1), 🗓 export/delete (M6) |
 | **D** | Unbounded queries | Every telemetry query is time-bounded (at most 92 days) with storage-day slack for partition pruning, keyset pages of at most 100 traces, at most 2 000 spans per trace response, span content one span at a time, metrics from per-minute rollups (at most 500 points per series), 15-second command timeouts (decision 0017) | ✅ M3 |
-| **R** | Admin changes cannot be attributed | Hash-chained audit log per organisation, written in the same transaction as each change to members, projects and keys (budgets, settings and replay join it when they exist); members read and verify it (decision 0024) | ✅ M5 |
+| **R** | Admin changes cannot be attributed | Hash-chained audit log per organisation, written in the same transaction as each change to members, projects, keys and budgets (settings and replay join it when they exist); members read and verify it (decision 0024) | ✅ M5 |
 | **T** | The audit log is edited to hide a change | Each entry holds the SHA-256 of the one before and a head row tracks the newest entry, so a changed, removed or reordered entry shows at the first broken link; a trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`; the head hash can be copied elsewhere, and each browser that verifies the chain remembers the newest hash it saw and warns if that entry later differs, to detect a consistent rewrite of the whole chain | ✅ M5 (rewrite by a database owner: detectable only against a copied head) |
 
 ### 4.6 Query API, SignalR and dashboard
