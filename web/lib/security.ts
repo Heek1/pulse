@@ -10,9 +10,12 @@ export const SESSION_COOKIES = ["__Host-pulse-session", "pulse-session"] as cons
 /** Pages anyone may open without a session. */
 const PUBLIC_PAGES = new Set(["/sign-in"]);
 
-/** Paths served by the API: sign-in, the CSRF token and the dashboard API. */
+/** The first path segments the API serves: the dashboard API, sign-in and the CSRF token, and the live stream. */
+const API_ROOTS = ["/v1", "/auth", "/hubs"] as const;
+
+/** Paths served by the API rather than by the dashboard. */
 export function isApiPath(pathname: string): boolean {
-  return pathname === "/v1" || pathname.startsWith("/v1/") || pathname === "/auth" || pathname.startsWith("/auth/");
+  return API_ROOTS.some((root) => pathname === root || pathname.startsWith(`${root}/`));
 }
 
 export function isPublicPage(pathname: string): boolean {

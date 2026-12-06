@@ -3,7 +3,9 @@
 import { useEffect, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/Button";
 import { RangePicker, Select } from "@/components/ui/Controls";
+import { DEMO } from "@/lib/demo/mode";
 import { hasNarrowingFilters, type TraceFilters as Filters } from "@/lib/traceFilters";
+import { LIVE_INTERVAL_MS } from "@/lib/useTraceFeed";
 import styles from "./TraceFilters.module.css";
 
 interface TraceFiltersProps {
@@ -14,6 +16,8 @@ interface TraceFiltersProps {
   live: boolean;
   onLiveChange: (live: boolean) => void;
   liveFailed: boolean;
+  /** New traces are announced by the stream, not only found by asking every few seconds. */
+  streaming: boolean;
   refreshing: boolean;
   onRefresh: () => void;
   searchRef: RefObject<HTMLInputElement | null>;
@@ -122,9 +126,35 @@ function Chips({ filters, onChange }: Pick<TraceFiltersProps, "filters" | "onCha
   );
 }
 
+type LiveState = "off" | "failed" | "on" | "polling";
+
+const LIVE_TITLES: Record<LiveState, string> = {
+  off: "Updates paused",
+  failed: "Pulse could not be reached; still trying",
+  on: "New traces appear as they arrive",
+  polling: `Checking for new traces every ${LIVE_INTERVAL_MS / 1000} seconds until the live stream connects`,
+};
+
+/**
+ * The Live button's state. In the static demo the traces come from a
+ * simulator in the page, so reading it every few seconds is the stream.
+ */
+function liveState(live: boolean, failed: boolean, streaming: boolean): LiveState {
+  if (!live) {
+    return "off";
+  }
+
+  if (failed) {
+    return "failed";
+  }
+
+  return streaming || DEMO ? "on" : "polling";
+}
+
 export function TraceFilters(props: TraceFiltersProps) {
-  const { filters, onChange, models, live, onLiveChange, liveFailed, refreshing, onRefresh, searchRef } = props;
+  const { filters, onChange, models, live, onLiveChange, liveFailed, streaming, refreshing, onRefresh, searchRef } = props;
   const modelOptions = filters.model && !models.includes(filters.model) ? [filters.model, ...models] : models;
+  const state = liveState(live, liveFailed, streaming);
 
   return (
     <div className={styles.bar}>
@@ -162,9 +192,9 @@ export function TraceFilters(props: TraceFiltersProps) {
             type="button"
             className={styles.live}
             aria-pressed={live}
-            data-state={live ? (liveFailed ? "failed" : "on") : "off"}
+            data-state={state}
             onClick={() => onLiveChange(!live)}
-            title={liveFailed ? "Pulse could not be reached; still trying" : live ? "New traces appear as they arrive" : "Updates paused"}
+            title={LIVE_TITLES[state]}
           >
             <span className={styles.liveDot} aria-hidden="true" />
             Live

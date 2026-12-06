@@ -113,6 +113,7 @@ function Traces({ projectId, query }: { projectId: string; query: string }) {
         live={live}
         onLiveChange={setLive}
         liveFailed={feed.liveFailed}
+        streaming={feed.streaming}
         refreshing={feed.refreshing && !feed.loading}
         onRefresh={feed.reload}
         searchRef={search}
