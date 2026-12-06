@@ -11,6 +11,7 @@ using Pulse.Data.Audit;
 using Pulse.Data.Budgets;
 using Pulse.Data.Health;
 using Pulse.Data.Ingest;
+using Pulse.Data.Live;
 using Pulse.Data.Partitions;
 using Pulse.Data.Query;
 using Pulse.Data.Redis;
@@ -89,6 +90,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<TraceDayAssigner>();
         services.TryAddSingleton<SpanBatchWriter>();
         services.TryAddSingleton<ISpanBatchWriter>(serviceProvider => serviceProvider.GetRequiredService<SpanBatchWriter>());
+        services.TryAddSingleton<LivePublisher>();
         services.TryAddSingleton<TraceReader>();
         services.TryAddSingleton<ModelMetricsReader>();
         services.TryAddSingleton<PrivacyMetricsReader>();

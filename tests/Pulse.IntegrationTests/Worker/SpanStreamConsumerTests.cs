@@ -1,12 +1,15 @@
 extern alias worker;
 
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Pulse.Core.Ingest;
+using Pulse.Core.Live;
 using Pulse.Data.Ingest;
+using Pulse.Data.Live;
 using Pulse.Data.Redis;
 using Pulse.IntegrationTests.Infrastructure;
 using StackExchange.Redis;
@@ -53,6 +56,46 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
         (await SpanCountAsync()).ShouldBe(2);
         (await Redis.StreamLengthAsync(Keys.SpanStream)).ShouldBe(0);
         (await Redis.StreamPendingAsync(Keys.SpanStream, Group)).PendingMessageCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task StoredTraces_AreAnnouncedLive_ButARedeliveredEntryAnnouncesNothing()
+    {
+        var heard = Channel.CreateUnbounded<LiveUpdate>();
+        var queue = await _host.Services.GetRequiredService<IConnectionMultiplexer>().GetSubscriber().SubscribeAsync(Keys.LiveChannel);
+        queue.OnMessage(message =>
+        {
+            if (LiveUpdates.TryParse((byte[])message.Message!, out var update))
+            {
+                heard.Writer.TryWrite(update);
+            }
+        });
+        try
+        {
+            var consumer = await ConsumerAsync(RealWriter);
+            var envelope = Envelope(TraceA);
+            await AppendAsync(envelope);
+            (await consumer.ProcessNextAsync(Ct)).ShouldBe(1);
+
+            var first = await heard.Reader.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            first.ProjectId.ShouldBe(_project);
+            first.Traces.ShouldHaveSingleItem().ShouldSatisfyAllConditions(
+                t => t.TraceId.ShouldBe(TraceIds.FormatTraceId(TraceA)),
+                t => t.Spans.ShouldBe(1));
+
+            await AppendAsync(envelope); // the same spans again: stored once, so not announced again
+            (await consumer.ProcessNextAsync(Ct)).ShouldBe(1);
+            await AppendAsync(Envelope(TraceB));
+            (await consumer.ProcessNextAsync(Ct)).ShouldBe(1);
+
+            var next = await heard.Reader.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            next.Traces.ShouldHaveSingleItem().TraceId.ShouldBe(TraceIds.FormatTraceId(TraceB));
+            heard.Reader.TryRead(out _).ShouldBeFalse();
+        }
+        finally
+        {
+            await queue.UnsubscribeAsync();
+        }
     }
 
     [Fact]
@@ -140,6 +183,7 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
             _host.Services.GetRequiredService<IConnectionMultiplexer>(),
             Keys,
             writer,
+            _host.Services.GetRequiredService<LivePublisher>(),
             TimeProvider.System,
             Options.Create(new WorkerOptions { ClaimIdleMilliseconds = (int)ClaimIdle.TotalMilliseconds, MaxFailures = 3 }),
             NullLogger<SpanStreamConsumer>.Instance);

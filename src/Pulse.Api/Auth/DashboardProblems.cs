@@ -47,6 +47,13 @@ internal static class DashboardProblems
         "Request refused.",
         "Changes must come from the dashboard itself, with the X-CSRF-Token header from GET /auth/csrf.");
 
+    /// <summary>A live connection opened by another site (decision 0027).</summary>
+    public static ProblemDetails LiveCrossSite() => Create(
+        StatusCodes.Status403Forbidden,
+        "live_cross_site",
+        "Request refused.",
+        "The live stream only opens from the dashboard's own pages.");
+
     /// <summary>Also for things that exist but belong to someone else, so ids reveal nothing.</summary>
     public static ProblemDetails NotFound() => Create(
         StatusCodes.Status404NotFound,

@@ -109,7 +109,7 @@ flowchart LR
 | **S/E** | Unauthenticated access to Redis | `requirepass`, never published beyond the internal network (Compose binds to `127.0.0.1`) | ✅ M0 |
 | **T** | Poison message blocks the consumer group | Validation at ingest; worker moves an entry to `pulse:spans:dead` after 3 failures | ✅ M1 (decision 0012) |
 | **D** | Redis restart loses accepted spans | Append-only file enabled; entries acknowledged only after the PostgreSQL commit | ✅ AOF (M0), 🗓 ack |
-| **I** | Live events leak across tenants | Pub/Sub channels and SignalR groups keyed by `project_id`, membership checked on join | 🗓 M5 |
+| **I** | Live events leak across tenants | Announcements carry only trace ids, times and counts (no names, models, content or cost); SignalR groups keyed by `project_id`, membership checked on `Watch` as in the query API, connections closed after 10 minutes so access is checked again (decision 0027, `LiveHubTests`) | ✅ M5 |
 
 ### 4.4 Worker
 
@@ -144,7 +144,8 @@ flowchart LR
 | **E** | Member performs owner-only actions | Role checks (`owner`/`member`) on every administrative endpoint; the last owner cannot be removed or demoted, under a row lock (decision 0016, `ManagementApiTests`) | ✅ M3 |
 | **E/I** | Ids in URLs reach another tenant's organisation, project, key or member | Every request resolves the user's membership from the URL's organisation or project; non-members get `404` like unknown ids; keys and members are looked up inside that scope only (decision 0016, `ManagementApiTests.Outsiders_GetNotFoundForEverything`); trace and span ids are looked up only inside the project that passed the check, and a forged cursor only moves a position (decision 0017, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) | ✅ M3 |
 | **I** | Clickjacking, MIME sniffing, referrer leaks, cached personal data | API: `no-store`, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'; frame-ancestors 'none'`, `no-referrer`, HSTS on https. Dashboard pages: nonce CSP, `Permissions-Policy` | ✅ API (M3), 🗓 dashboard pages (M3) |
-| **D** | Live view floods the browser | Server-side rate cap per connection; client renders at a capped rate | 🗓 M5 |
+| **S/I** | Another site opens the live stream with a visitor's cookie (cross-site WebSocket hijacking) | `SameSite=Lax` keeps the cookie off cross-site handshakes; the hub also refuses any `Origin` other than `Pulse:Auth:PublicUrl` and any `Sec-Fetch-Site` of `same-site` or `cross-site` (decision 0027, `LiveHubTests`) | ✅ M5 |
+| **D** | Live view floods the browser or the API | Updates merged per project and sent at most every 250 ms, naming at most 100 traces; clients may send 1 KiB per message, watch 4 projects per connection and hold 8 connections per user; the dashboard re-reads at most once a second (decision 0027) | ✅ M5 |
 | **D** | Model swap simulations (a month of raw spans) tie up the database | Members only; at most 31 days, pruned to the window's storage days; one grouped pass with a 30-second statement timeout (decision 0022) | ✅ M5 |
 | **D** | Sorted trace lists and trace totals read every trace in the window | Members only; at most 92 days, pruned to the window's storage days; at most 100 rows; 15-second command timeout (decision 0023) | ✅ M5 |
 

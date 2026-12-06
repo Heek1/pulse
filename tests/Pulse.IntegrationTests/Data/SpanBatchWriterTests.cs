@@ -35,7 +35,8 @@ public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) :
     {
         var result = await Writer.WriteAsync([Envelope(AgentTrace())], Ct);
 
-        result.ShouldBe(new SpanWriteResult(Received: 3, Inserted: 3, Expired: 0));
+        (result.Received, result.Inserted, result.Expired).ShouldBe((3, 3, 0));
+        result.Traces.ShouldHaveSingleItem().SpanCount.ShouldBe(3);
         (await ScalarAsync<long>("SELECT count(*) FROM spans")).ShouldBe(3);
 
         await using var trace = await ReadRowAsync(
@@ -129,7 +130,8 @@ public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) :
 
         var result = await Writer.WriteAsync([envelope], Ct);
 
-        result.ShouldBe(new SpanWriteResult(Received: 3, Inserted: 0, Expired: 3));
+        (result.Received, result.Inserted, result.Expired).ShouldBe((3, 0, 3));
+        result.Traces.ShouldBeEmpty();
         (await ScalarAsync<long>("SELECT count(*) FROM spans")).ShouldBe(0);
     }
 

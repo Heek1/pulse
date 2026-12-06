@@ -437,6 +437,48 @@ GET /v1/prices
 USD per million tokens, ordered by provider and model; any signed-in user may
 read it.
 
+## Live updates
+
+A SignalR hub at `/hubs/live` tells the dashboard which traces just got new
+spans, so it can read them at once instead of polling
+([decision 0027](../decisions/0027-live-updates-over-signalr.md)). It takes the
+session cookie like every dashboard route; the JavaScript client is
+`@microsoft/signalr`, with WebSockets, Server-Sent Events or long polling.
+
+| Call | Direction | Notes |
+|---|---|---|
+| `Watch(projectId)` | client → hub | Members only; anything else fails with `Project not found.` At most 4 projects per connection |
+| `Unwatch(projectId)` | client → hub | |
+| `traces(update)` | hub → client | At most once every 250 ms per project |
+
+```json
+{
+  "projectId": "0193a7c2-…",
+  "traces": [
+    { "traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "startedAt": "2026-12-06T12:00:00+00:00",
+      "endedAt": "2026-12-06T12:00:02+00:00", "spans": 3, "errors": 1 }
+  ],
+  "more": 0
+}
+```
+
+`traces` names the traces that got spans since the last update, newest first,
+at most 100 (`more` counts the rest), with how many spans and errors were
+stored. It carries no names, models, content or cost: read the traces through
+the [traces list](#listing-traces) with your filters. A trace can appear in
+several updates as its spans arrive.
+
+- A browser may open the hub only from the dashboard's own origin
+  (`Pulse:Auth:PublicUrl`): any other `Origin`, and any `Sec-Fetch-Site` of
+  `same-site` or `cross-site`, is refused with
+  [`live_cross_site`](#live_cross_site).
+- A user holds at most 8 live connections per API instance.
+- The hub closes every connection 10 minutes after it opened. Reconnect (the
+  client's automatic reconnect does) and call `Watch` again; that checks the
+  session and the membership anew.
+- An update can be lost (on a restart, for example), so keep a slow poll as a
+  safety net.
+
 ## Sessions and cookies
 
 - `__Host-pulse-session`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`. It
@@ -493,6 +535,11 @@ with a stable `code`.
 
 `403`: a state-changing request without a valid `X-CSRF-Token`, or sent from
 another site.
+
+### live_cross_site
+
+`403`: a live connection opened from another site or origin than the
+dashboard's.
 
 ### not_found
 

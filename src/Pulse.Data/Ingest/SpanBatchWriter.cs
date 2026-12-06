@@ -84,13 +84,14 @@ public sealed partial class SpanBatchWriter(
         await CopyAsync(connection, rows, cancellationToken);
         var inserted = await InsertAsync(connection, cancellationToken);
 
-        await UpsertTracesAsync(connection, IngestAggregator.Traces(inserted), traceInfo, cancellationToken);
+        var traces = IngestAggregator.Traces(inserted);
+        await UpsertTracesAsync(connection, traces, traceInfo, cancellationToken);
         await UpsertRollupsAsync(connection, IngestAggregator.Rollups(inserted), cancellationToken);
         await UpsertPrivacyAsync(connection, IngestAggregator.Privacy(inserted), cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
         LogWritten(logger, received, inserted.Count, expired);
-        return new SpanWriteResult(received, inserted.Count, expired);
+        return new SpanWriteResult(received, inserted.Count, expired) { Traces = traces };
     }
 
     private static async Task CopyAsync(NpgsqlConnection connection, List<SpanRow> rows, CancellationToken cancellationToken)
@@ -365,4 +366,8 @@ public interface ISpanBatchWriter
 /// <param name="Received">Spans in the batch.</param>
 /// <param name="Inserted">Spans that were new (the rest were duplicates).</param>
 /// <param name="Expired">Spans older than their project's retention, skipped.</param>
-public sealed record SpanWriteResult(int Received, int Inserted, int Expired);
+public sealed record SpanWriteResult(int Received, int Inserted, int Expired)
+{
+    /// <summary>What the inserted spans added to each trace, for the live stream (decision 0027).</summary>
+    public IReadOnlyList<TraceIncrement> Traces { get; init; } = [];
+}

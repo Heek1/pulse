@@ -165,7 +165,7 @@ def answer(ticket):
 
 - **REST** (`/v1/projects/{id}/…`): traces list with filters (time, status, model, tag, user), one trace with its span tree, metrics from rollups, alert rules, API keys.
 - **Cursor pagination** on `(started_at, trace_id)`, never `OFFSET`; typed filters, always time-bounded; percentiles from merged rollup histograms ([decision 0017](decisions/0017-query-api-for-traces-and-metrics.md)).
-- **SignalR hub** `/hubs/live`: a dashboard joins a project group; workers publish compact "span finished" events through Redis Pub/Sub, and every API instance forwards them to its connected clients. The live view caps the rate it renders, so a burst never freezes the browser.
+- **SignalR hub** `/hubs/live`: a dashboard joins a project group; workers publish compact "traces got new spans" announcements through Redis Pub/Sub, and every API instance merges them per project and forwards them to its connected clients at most four times a second. The dashboard then reads the newest traces through the query API, so a burst never freezes the browser ([decision 0027](decisions/0027-live-updates-over-signalr.md)).
 
 ---
 
