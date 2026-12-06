@@ -54,7 +54,8 @@ public sealed class LiveUpdatesTests
         [
             Increment(Shop, trace, Noon.AddMilliseconds(-300), Noon.AddSeconds(3), spans: 1, errors: 1),
             Increment(Shop, Guid.NewGuid(), Noon, Noon.AddSeconds(2), spans: 1, errors: 0),
-        ]).Single() with { More = 1 };
+        ]).Single();
+        second = second with { More = 1 };
 
         var merged = LiveUpdates.Merge(first, second);
 
