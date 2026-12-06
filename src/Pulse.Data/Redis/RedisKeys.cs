@@ -21,6 +21,9 @@ public sealed class RedisKeys(string prefix)
     /// <summary>A project's Budget Guard state, as <c>GET /v1/guard</c> serves it (decision 0026).</summary>
     public RedisKey Guard(Guid projectId) => $"{prefix}guard:{projectId:N}";
 
+    /// <summary>Pub/Sub channel on which workers announce stored traces to the API instances (decision 0027).</summary>
+    public RedisChannel LiveChannel { get; } = RedisChannel.Literal(prefix + "live");
+
     /// <summary>The storage day and retention assigned to a trace (decision 0008).</summary>
     public RedisKey TraceAssignment(Guid projectId, Guid traceId) => $"{prefix}trace:{projectId:N}:{traceId:N}";
 }

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using Pulse.Core.Ingest;
 using Pulse.Data.Ingest;
+using Pulse.Data.Live;
 using Pulse.Data.Redis;
 using StackExchange.Redis;
 
@@ -28,6 +29,7 @@ internal sealed partial class SpanStreamConsumer(
     IConnectionMultiplexer redis,
     RedisKeys keys,
     ISpanBatchWriter writer,
+    LivePublisher live,
     TimeProvider time,
     IOptions<WorkerOptions> options,
     ILogger<SpanStreamConsumer> logger) : BackgroundService
@@ -155,6 +157,7 @@ internal sealed partial class SpanStreamConsumer(
             var result = await writer.WriteAsync([.. batch.Select(b => b.Envelope)], cancellationToken);
             LogStored(logger, batch.Count, result.Received, result.Inserted, result.Expired);
             done.AddRange(batch.Select(b => b.Entry.Id));
+            await live.PublishAsync(result.Traces);
             return;
         }
         catch (Exception exception) when (IsTransient(exception))
@@ -176,8 +179,9 @@ internal sealed partial class SpanStreamConsumer(
         {
             try
             {
-                await writer.WriteAsync([envelope], cancellationToken);
+                var result = await writer.WriteAsync([envelope], cancellationToken);
                 done.Add(entry.Id);
+                await live.PublishAsync(result.Traces);
             }
             catch (Exception exception) when (IsTransient(exception))
             {

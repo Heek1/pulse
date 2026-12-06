@@ -12,6 +12,7 @@ using Pulse.Data;
 using Pulse.Data.ApiKeys;
 using Pulse.Data.Audit;
 using Pulse.Data.Ingest;
+using Pulse.Data.Live;
 using Pulse.Data.Redis;
 using Pulse.Data.Tenancy;
 using Pulse.IntegrationTests.Infrastructure;
@@ -147,6 +148,7 @@ public sealed class TenantIsolationTests(InfrastructureFixture infrastructure) :
             app.Services.GetRequiredService<IConnectionMultiplexer>(),
             app.Services.GetRequiredService<RedisKeys>(),
             app.Services.GetRequiredService<ISpanBatchWriter>(),
+            app.Services.GetRequiredService<LivePublisher>(),
             TimeProvider.System,
             Options.Create(new WorkerOptions()),
             NullLogger<SpanStreamConsumer>.Instance);
