@@ -17,6 +17,7 @@ Status legend: ✅ implemented and tested · 🔨 in progress · 🗓 planned (m
 | **Trace content** (prompts, outputs, tool arguments) | Can contain customer PII, secrets pasted into prompts, business data | SDK memory → ingest → Redis stream → `spans.input/output` |
 | **Ingest API keys** (`pk_…`) | Let anyone write data into a project and spend its rate budget | Customer apps; Pulse stores prefix + Argon2id hash only |
 | **Provider API keys** (Replay) | Spend the customer's money at OpenAI / Anthropic / Google | Encrypted at rest (ASP.NET Data Protection), server-side only |
+| **Ask Pulse's Anthropic key** (optional) | Spends the operator's money at Anthropic | API configuration only (`Pulse:Ask:AnthropicApiKey`), never sent to the browser or logged |
 | **Dashboard sessions** | Full read access to a tenant's traces and settings | Browser cookie (HttpOnly) |
 | **Tenant boundaries** | One organisation must never see another's data | Every query scoped by `project_id` |
 | **Budgets, guard policy, alert rules** | Changing them can block a customer's production traffic or silence alerts | PostgreSQL, audit-logged |
@@ -155,9 +156,10 @@ flowchart LR
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
-| **T/E** | Prompt injection makes the model emit a harmful query | The model only ever sees field names and the user's question — **never trace content**; output is JSON validated against a strict schema and an allow-list of fields and operators, then executed through the normal parameterised query layer scoped to the user's project | 🗓 M5 |
+| **T/E** | Prompt injection makes the model emit a harmful query | The model only ever sees the query fields, the priced model names and the user's question, marked off as data — **never trace content**, which a test checks against the whole request. Its output is constrained to a JSON schema, then validated on the server against the allow-list of fields and limits (unknown fields are errors, an invalid answer is never used) and again in the dashboard, and run through the normal parameterised query layer scoped to the user's project (decision 0029) | ✅ M5 |
 | **T** | A crafted question widens the query beyond the project or the allow-list | The rule-based parser runs in the browser and can only produce the typed query; the dashboard validates it against the allow-list of fields and values, and the API validates every parameter again and scopes it to a project the caller belongs to (decision 0023) | ✅ M5 |
-| **I** | Question text sent to a third-party model | The rule-based parser runs in the browser with no model; a model-backed parser, if added, is opt-in per project | ✅ M5 (rules); 🗓 model |
+| **I** | Question text sent to a third-party model | Off unless the operator sets `Pulse:Ask:AnthropicApiKey`; the rule-based parser runs in the browser with no model. With a key, only the question and model names go to Anthropic, the Ask page says questions are read by Claude, and questions are never logged (decision 0029) | ✅ M5 |
+| **D** | Signed-in users run up the operator's Anthropic bill | Members of a project only; questions of at most 300 characters; Redis token buckets per user (10 a minute) and for the whole instance (120 a minute), shared by every API instance; effort `low`; at most 30 seconds a question, retry included (decision 0029) | ✅ M5 |
 
 ### 4.8 Replay (re-running a recorded call on another model)
 

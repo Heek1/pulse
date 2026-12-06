@@ -29,7 +29,11 @@ public sealed class DashboardHost : IAsyncDisposable
     private readonly SemaphoreSlim _signIn = new(1, 1);
     private Uri? _baseAddress;
 
-    private DashboardHost(InfrastructureFixture infrastructure, TestDatabase database)
+    private DashboardHost(
+        InfrastructureFixture infrastructure,
+        TestDatabase database,
+        IReadOnlyDictionary<string, string?>? extraSettings,
+        Action<IServiceCollection>? configureServices)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -43,12 +47,18 @@ public sealed class DashboardHost : IAsyncDisposable
             ["Pulse:Auth:GitHub:TokenEndpoint"] = FakeGitHub.TokenEndpoint.AbsoluteUri,
             ["Pulse:Auth:GitHub:UserInformationEndpoint"] = FakeGitHub.UserEndpoint.AbsoluteUri,
         };
+        foreach (var (key, value) in extraSettings ?? new Dictionary<string, string?>())
+        {
+            settings[key] = value;
+        }
+
         App = new PulseAppFactory<api::Program>(settings, services =>
         {
             services.AddSingleton<TimeProvider>(Time);
             services.PostConfigure<OAuthOptions>(
                 GitHubSignIn.SchemeName,
                 options => options.Backchannel = new HttpClient(_github, disposeHandler: false));
+            configureServices?.Invoke(services);
         });
     }
 
@@ -59,12 +69,18 @@ public sealed class DashboardHost : IAsyncDisposable
     /// <summary>
     /// Starts the API on a migrated database. With <paramref name="kestrel"/> it serves
     /// over a real Kestrel socket instead of the in-memory test server, for behaviour
-    /// that only a real server has (such as request size limits).
+    /// that only a real server has (such as request size limits). <paramref name="settings"/>
+    /// and <paramref name="services"/> add to and replace the host's own.
     /// </summary>
     public static async Task<DashboardHost> StartAsync(
-        InfrastructureFixture infrastructure, TestDatabase database, CancellationToken cancellationToken, bool kestrel = false)
+        InfrastructureFixture infrastructure,
+        TestDatabase database,
+        CancellationToken cancellationToken,
+        bool kestrel = false,
+        IReadOnlyDictionary<string, string?>? settings = null,
+        Action<IServiceCollection>? services = null)
     {
-        var host = new DashboardHost(infrastructure, database);
+        var host = new DashboardHost(infrastructure, database, settings, services);
         if (kestrel)
         {
             host.App.UseKestrel(0);

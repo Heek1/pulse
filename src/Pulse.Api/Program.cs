@@ -1,3 +1,4 @@
+using Pulse.Api.Ask;
 using Pulse.Api.Auth;
 using Pulse.Api.Ingest;
 using Pulse.Api.Live;
@@ -19,6 +20,7 @@ builder.Services.AddPulseIngest();
 builder.Services.AddPulseDashboardAuth(builder.Configuration);
 builder.Services.AddPulseLive();
 builder.Services.AddPulseAlerts();
+builder.Services.AddPulseAsk();
 
 var app = builder.Build();
 
