@@ -35,6 +35,7 @@ There is nothing to sign up for.
 | **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). Replaying calls with your own provider key comes later. | In the dashboard |
 | **Audit log** | Every change to members, projects and keys goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
 | **Budget Guard** | Daily and monthly budgets, with a cone of where spend is likely to end. Once a budget is used up the SDK does what the dashboard says: warns, switches to the cheaper model paired with the one asked for, or stops the call with `BudgetExceeded`. Each call it changed is marked on its trace. The SDK never waits for Pulse, and runs calls as asked when Pulse is down. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/budget/). | In the SDK and the dashboard |
+| **Alerts** | Rules on a project's error rate, p95 latency, cost or calls over a window of a minute to a day. When a rule starts or stops holding, the workers call your webhook with a JSON body signed with the rule's own secret, and keep trying for two hours if your endpoint is down. Webhooks go only to public HTTPS addresses, checked after the name is resolved. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/alerts/). | In the dashboard |
 | **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. It is read by rules in your browser, so no model key is needed and trace content is never sent to a model. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
 
 ### Privacy Shield
@@ -68,6 +69,28 @@ except pulse.BudgetExceeded as error:  # error.period is "day" or "month"
     reply = cached_answer_or_apology(error)
 ```
 
+### Alerts
+
+<a href="https://heek1.github.io/pulse/projects/demo/alerts/"><img src="docs/media/alerts.gif" width="880" alt="The Alerts page during an incident in the demo: “Model errors is firing”, for 11 minutes, with the error rate at 21.95% against a line of 8%. Each rule card shows its last 30 days as a row of dots, red on the days it fired. Below, the firings table lists when each rule started and stopped firing. Then adding a rule: choosing p95 latency, a threshold of 8000 ms over 5 minutes and a webhook URL, and the form reads it back as “Fires when p95 latency above 8,000 ms over the last 5 minutes”."></a>
+
+Each request carries `Pulse-Signature: t=<unix seconds>,v1=<HMAC-SHA256>`. Check
+it over the raw body before you parse it:
+
+```python
+import hashlib, hmac, time
+
+def verify(header: str, secret: str, body: bytes, tolerance: int = 300) -> bool:
+    parts = [part.split("=", 1) for part in header.split(",") if "=" in part]
+    timestamp = next((value for key, value in parts if key == "t"), "")
+    if not timestamp.isdigit() or abs(time.time() - int(timestamp)) > tolerance:
+        return False
+    expected = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, value) for key, value in parts if key == "v1")
+```
+
+The body, the other headers and a Node.js version are in the
+[API reference](docs/api/dashboard.md#webhooks).
+
 ### Ask Pulse
 
 <a href="https://heek1.github.io/pulse/projects/demo/ask/"><img src="docs/media/ask.gif" width="880" alt="Typing “most expensive traces tagged billing in the last 7 days” into Ask Pulse. The question becomes filters (list the traces, costliest first, last 7 days, tag billing) above the matching traces, and switching the order to slowest first lists them again."></a>
@@ -92,6 +115,10 @@ except pulse.BudgetExceeded as error:  # error.period is "day" or "month"
   cone of where spend is likely to end. Owners set the daily and monthly
   limits and what the SDK does once one is reached. A request's waterfall marks
   each call the guard warned about, downgraded or blocked.
+- **Alerts** shows each rule with where it stands now and its last 30 days,
+  when the rules fired and resolved, and every webhook request with its
+  outcome. Owners add, change and turn off rules, send a test, and make a new
+  signing secret, which is shown once.
 - **Keyboard first.** `Ctrl K` (`⌘K`) jumps to any page, project or pasted
   trace id, `/` searches, `J` and `K` move through requests or steps, `Enter`
   opens, `←` and `→` fold a step, and `Esc` goes back.
@@ -180,6 +207,11 @@ docs/       architecture, threat model, API references and decision records
   every page, session cookies that scripts cannot read, and CSRF checks on every
   change.
 - **Personal data is masked in the SDK**, before it leaves your app.
+- **Webhooks stay out of private networks.** The workers send them over HTTPS
+  only, resolve the host themselves, refuse private, loopback and link-local
+  addresses unless the operator allows a network, connect to the address they
+  checked, and follow no redirects. Each request is signed with its rule's own
+  secret, which is stored encrypted.
 - **A checked supply chain.** CodeQL, gitleaks and dependency review run on
   every pull request. Actions and dependencies are pinned, and Dependabot keeps
   them current. Containers are distroless, pinned by digest, and run as an
@@ -194,8 +226,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
   the live demo.
 - **Since then:** the Privacy Shield page, the Model Swap Simulator, the audit
-  log, Budget Guard, Ask Pulse, and live updates pushed over SignalR.
-- **Next:** alerts with signed webhooks.
+  log, Budget Guard, Ask Pulse, live updates pushed over SignalR, and alerts
+  with signed webhooks.
 - **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
   conventions, retention and export, and a published load test.
 
