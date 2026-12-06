@@ -88,7 +88,7 @@ flowchart LR
 | **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background, never waits for it, and fails open unless `guard_on_error="closed"` | ✅ API and Python SDK (M5), 🗓 TypeScript SDK (M6) |
 | **S** | Key embedded in client-side code (browser) | Docs: server-side only; a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else | 🗓 M2 |
 
-### 4.2 Ingest API (`POST /v1/spans`, `GET /v1/guard`, later OTLP)
+### 4.2 Ingest API (`POST /v1/spans`, `POST /v1/traces`, `GET /v1/guard`)
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
@@ -98,6 +98,8 @@ flowchart LR
 | **R** | Tenant denies sending data | Ingest accepted counts per key; `last_used_at` per key | ✅ `last_used_at` (M1), 🗓 counts |
 | **I** | Error messages reveal internals | Problem-details errors with stable codes, no stack traces; health endpoints expose status only | ✅ health (M0), ingest (M1) |
 | **D** | Oversized or compressed-bomb batches exhaust memory | ≤ 1 MB compressed and decompressed, ≤ 500 spans, streaming decompression with a hard limit, per-field size caps, unknown fields rejected | ✅ M1 (decision 0010) |
+| **D** | Crafted OTLP protobuf (lengths past the end, deep nesting, huge counts) crashes or exhausts the parser | Hand-written reader over a bounded buffer: every length checked against what remains, groups and unknown wire types refused, 4 MiB before and after gzip, ≤ 2,000 spans, ≤ 128 attributes and events per span, values nested ≤ 8 deep; malformed input is `400`; tested with truncated and malformed bodies (decision 0030, `OtlpTracesTests`) | ✅ M6 |
+| **T** | OTLP spans claim another project through resource attributes | As for `/v1/spans`: the project comes only from the key; attributes are data and never select a project | ✅ M6 (decision 0030) |
 | **D** | Flood from one key or IP | Redis token bucket per key and per IP, `429` + `Retry-After` | ✅ M1 (decision 0010) |
 | **D** | Workers fall behind, stream grows without bound | Stream length limit → `429` backpressure (SDK keeps the batch and retries) | ✅ M1 (decision 0010) |
 | **D** | Every app process polls the guard state and loads the database | `GET /v1/guard` reads one Redis key and never PostgreSQL; its own token buckets per key and per IP; the worker evaluates each budget once per 30 seconds whatever the number of callers | ✅ M5 (decision 0026) |

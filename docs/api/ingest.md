@@ -80,6 +80,94 @@ HTTP/1.1 202 Accepted
 Cost is not sent: workers compute it from `provider`, `model` and the token
 counts with the price table in force when the span started.
 
+## OpenTelemetry (OTLP)
+
+Apps already instrumented with OpenTelemetry can send to Pulse without the SDK
+([decision 0030](../decisions/0030-otlp-ingest.md)):
+
+```
+POST /v1/traces
+Authorization: Bearer pk_<prefix>_<secret>
+Content-Type: application/x-protobuf  or  application/json
+Content-Encoding: gzip                (optional)
+```
+
+Point the OTLP exporter at Pulse with its standard settings:
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:8080/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20pk_..."
+```
+
+The header value is percent-encoded, as the OpenTelemetry specification asks,
+so the space after `Bearer` is `%20`.
+
+Or, from an OpenTelemetry Collector:
+
+```yaml
+exporters:
+  otlphttp/pulse:
+    traces_endpoint: http://localhost:8080/v1/traces
+    headers:
+      Authorization: Bearer ${env:PULSE_API_KEY}
+```
+
+gRPC is not accepted; use OTLP/HTTP.
+
+### How spans are read
+
+Spans follow the
+[GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/),
+and the older names many instrumentations still send.
+
+| Pulse field | Read from |
+|---|---|
+| `kind` | `gen_ai.operation.name`: `chat`, `text_completion`, `generate_content`, `embeddings` → `llm`; `execute_tool` → `tool`; `invoke_agent`, `create_agent` → `agent`. Otherwise `llm` when a provider and model are set, `retrieval` when `db.system` is, else `chain` |
+| `provider` | `gen_ai.provider.name`, then `gen_ai.system`, lower-cased; `gcp.gemini`, `gcp.vertex_ai` → `google`, `azure.ai.openai` → `openai` |
+| `model` | `gen_ai.response.model`, then `gen_ai.request.model` |
+| `inputTokens`, `outputTokens` | `gen_ai.usage.input_tokens` / `output_tokens`, then `prompt_tokens` / `completion_tokens` |
+| `input` | `gen_ai.input.messages` (with `gen_ai.system_instructions`), then `gen_ai.prompt`, `gen_ai.prompt.N.*`, and `gen_ai.{system,user,assistant,tool}.message` events; for tools, `gen_ai.tool.call.arguments` |
+| `output` | `gen_ai.output.messages`, then `gen_ai.completion`, `gen_ai.completion.N.*` and `gen_ai.choice` events; for tools, `gen_ai.tool.call.result` |
+| `status`, `errorMessage` | Span status `ERROR`; the status message, then the `exception` event's `exception.message`, then `error.type` |
+| `attributes` | The span's other attributes and the resource's `service.name`, up to 64 |
+| `trace.name` | The root span's name |
+| `trace.userRef`, `trace.sessionRef` | `user.id` (or `enduser.id`), `session.id` (or `gen_ai.conversation.id`), on any span |
+| `trace.tags` | `pulse.tags`: a string array, or one comma-separated string |
+| `trace.metadata` | The resource's `service.name`, `service.version`, `deployment.environment.name`, `telemetry.sdk.language` |
+
+JSON sent as a string attribute (as `gen_ai.input.messages` usually is) is
+stored as JSON. Instrumentations record message content only when asked to,
+and Pulse stores it as sent: Privacy Shield redaction runs in the Python SDK,
+not on this endpoint.
+
+Pulse stores every span in the request, not only model calls, so the trace tree
+stays whole. To send only model calls from a large app, filter in a collector.
+
+### Responses
+
+| Status | Body | Retry? |
+|---|---|---|
+| 200 | Empty (`{}` in JSON), or `partial_success` with the number of spans left out and the first reason | No |
+| 400 | `google.rpc.Status`: the body could not be decoded | No |
+| 401 | Problem document, as for `/v1/spans` | No |
+| 413 | `google.rpc.Status`: the body is over 4 MiB | No |
+| 415 | `google.rpc.Status`: not protobuf or JSON | No |
+| 429 | `google.rpc.Status`, `Retry-After` | Yes |
+| 503 | `google.rpc.Status`, `Retry-After` | Yes |
+
+Each span is checked on its own against the rules for `/v1/spans`, so a span
+that is too old or has a bad id is left out and the rest are stored. Exporters
+log a partial success; they do not retry it.
+
+| Limit | Value |
+|---|---|
+| Body size | 4 MiB as sent **and** after gzip decompression |
+| Spans per request | 2,000; any more are left out and counted |
+| Attributes per span, event or resource | 128 read |
+| Events per span | 128 read |
+| Attribute value nesting | 8 levels |
+
 ## Limits
 
 | Limit | Value |

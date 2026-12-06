@@ -155,7 +155,10 @@ make up FAKE_GITHUB=1
    Install the SDK with `pip install ./sdk/python` until it is published. It
    also wraps Anthropic and Gemini clients and records your own steps; see the
    [SDK guide](sdk/python). Any other language can post to the
-   [ingest API](docs/api/ingest.md).
+   [ingest API](docs/api/ingest.md), and apps already instrumented with
+   OpenTelemetry can point their OTLP exporter at `/v1/traces`; the GenAI
+   semantic conventions become Pulse spans
+   ([how](docs/api/ingest.md#opentelemetry-otlp)).
 
 Without `make` (on Windows, for example), start the same stack with
 `docker compose -f compose.yaml -f deploy/docker-compose.fake-github.yml up -d --build --wait`.
@@ -164,7 +167,7 @@ Without `make` (on Windows, for example), start the same stack with
 
 ```mermaid
 flowchart LR
-    APP["Your app<br/>Python SDK"] -- "batches of spans" --> API["Ingest API<br/>ASP.NET Core 10"]
+    APP["Your app<br/>Python SDK or OpenTelemetry"] -- "batches of spans" --> API["Ingest API<br/>ASP.NET Core 10"]
     API -- "XADD" --> RS[("Redis Stream")]
     RS -- "consumer group" --> W["Worker<br/>.NET 10"]
     W -- "COPY, once per span" --> PG[("PostgreSQL 17<br/>daily partitions")]
@@ -228,8 +231,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **Since then:** the Privacy Shield page, the Model Swap Simulator, the audit
   log, Budget Guard, Ask Pulse, live updates pushed over SignalR, and alerts
   with signed webhooks.
-- **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
-  conventions, retention and export, and a published load test.
+- **v1.0:** OTLP ingest with the GenAI semantic conventions (done), a
+  TypeScript SDK, Replay, retention and export, and a published load test.
 
 ## Contributing
 
