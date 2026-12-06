@@ -82,9 +82,9 @@ const EVENTS: readonly DemoEvent[] = [
     action: "budget.updated",
     inProject: true,
     details: {
-      dailyUsd: "150.00",
+      dailyUsd: "140.00",
       downgrades: "openai/gpt-4.1 to gpt-5-mini; anthropic/claude-sonnet-5-5 to claude-haiku-5-5",
-      monthlyUsd: "4400.00",
+      monthlyUsd: "4500.00",
       policy: "downgrade",
     },
   },

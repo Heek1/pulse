@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import type { Trace } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID, defaultInterval } from "./demoApi";
-import { DAY_MS, HOUR_MS, MINUTE_MS, PRICES } from "./simulator";
+import { DAY_MS, DOWNGRADES, HOUR_MS, MINUTE_MS, PRICES } from "./simulator";
 
 /** Wednesday 2 December 2026, 15:30:12.345 UTC. */
 const NOW = Date.UTC(2026, 11, 2, 15, 30, 12, 345);
@@ -537,23 +537,24 @@ describe("the demo's model swap simulator", () => {
 });
 
 describe("the demo's budget", () => {
-  it("forecasts the month just over its limit from the simulated spend", async () => {
+  it("reads a busy weekday afternoon as heading over the daily limit", async () => {
     const { budget, status } = await api.budget(P);
 
-    expect(budget).toMatchObject({ monthlyUsd: 4400, dailyUsd: 150, policy: "downgrade" });
-    expect(budget!.downgrades.length).toBeGreaterThan(0);
+    expect(budget).toMatchObject({ monthlyUsd: 4500, dailyUsd: 140, policy: "downgrade" });
+    expect(budget!.downgrades.map((pair) => [pair.from, pair.to])).toEqual(Object.entries(DOWNGRADES));
     for (const pair of budget!.downgrades) {
       expect(PRICES[pair.from]?.provider).toBe(pair.provider);
       expect(PRICES[pair.to]?.provider).toBe(pair.provider);
     }
 
     expect(status.evaluatedAt).toBe(iso(NOW));
-    expect(status.month).toMatchObject({ start: "2026-12-01T00:00:00.000Z", end: "2027-01-01T00:00:00.000Z", limitUsd: 4400 });
-    expect(status.day).toMatchObject({ start: "2026-12-02T00:00:00.000Z", limitUsd: 150 });
-    // The simulated traffic costs a little more than the monthly budget: the month is heading over it.
-    expect(status.month.midUsd).toBeGreaterThan(4400);
-    expect(status.month.midUsd / 4400).toBeLessThan(1.1);
-    expect(status).toMatchObject({ state: "nearing", period: "month" });
+    expect(status.month).toMatchObject({ start: "2026-12-01T00:00:00.000Z", end: "2027-01-01T00:00:00.000Z", limitUsd: 4500 });
+    expect(status.day).toMatchObject({ start: "2026-12-02T00:00:00.000Z", limitUsd: 140 });
+    // Wednesday at 15:30: under the daily limit so far, but heading over it; the month ends under its own.
+    expect(status.day.spentUsd).toBeLessThan(140);
+    expect(status.day.midUsd).toBeGreaterThan(140);
+    expect(status.month.midUsd).toBeLessThan(4500);
+    expect(status).toMatchObject({ state: "nearing", period: "day" });
     expect(status.month.lowUsd).toBeLessThanOrEqual(status.month.midUsd);
     expect(status.month.highUsd).toBeGreaterThan(status.month.midUsd);
 
@@ -562,6 +563,27 @@ describe("the demo's budget", () => {
       expect(period.cone[0]).toEqual({ at: iso(NOW), lowUsd: period.spentUsd, midUsd: period.spentUsd, highUsd: period.spentUsd });
       expect(period.cone.at(-1)!.at).toBe(period.end);
     }
+  });
+
+  it("reads the evening as a used-up daily budget, with the guard's actions on the trace", async () => {
+    const at = Date.UTC(2026, 11, 2, 23, 0);
+    const evening = createDemoApi({ now: () => at });
+    const { status } = await evening.budget(P);
+
+    expect(status).toMatchObject({ state: "exceeded", period: "day" });
+    expect(status.day.spentUsd).toBeGreaterThanOrEqual(140);
+
+    const page = await evening.traces(P, { from: iso(at - 10 * MINUTE_MS), limit: 30 });
+    const details = await Promise.all(page.items.map((item) => evening.trace(P, item.traceId)));
+    const calls = details.flatMap((detail) => detail.spans.filter((span) => span.kind === "llm"));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((span) => span.guard !== null && span.guard.period === "day" && span.guard.reason === "exceeded")).toBe(true);
+    const downgraded = calls.find((span) => span.guard!.action === "downgrade")!;
+    expect(downgraded.model).toBe(DOWNGRADES[downgraded.guard!.requestedModel!]);
+
+    const trace = details.find((detail) => detail.spans.includes(downgraded))!;
+    const content = await evening.spanContent(P, trace.trace.traceId, downgraded.spanId, trace.trace.startedAt);
+    expect(content.attributes).toMatchObject({ "pulse.guard.action": "downgrade", "pulse.guard.requested_model": downgraded.guard!.requestedModel });
   });
 
   it("counts the same spend as the model metrics", async () => {

@@ -31,6 +31,15 @@ export interface Step {
   model: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** What Budget Guard did to this call; null when it did nothing. */
+  guard: StepGuard | null;
+}
+
+/** Budget Guard's mark on a call once the day's budget is used up: always the daily budget, never Pulse being unreachable. */
+export interface StepGuard {
+  action: "warn" | "downgrade";
+  /** For a downgrade, the model the app asked for; the step's model is the one called. */
+  requestedModel: string | null;
 }
 
 export interface TracePlan {
@@ -231,12 +240,22 @@ export function costUsd(model: string, inputTokens: number, outputTokens: number
 }
 
 /**
- * The demo project's budget. The simulated traffic costs a little more than
- * this in a month, so the month's forecast runs just over the limit, and busy
- * weekdays use up the daily one in the evening (UTC): Budget Guard has
- * something to act on.
+ * The demo project's budget. A weekday's traffic costs a little more than the
+ * daily limit, so on busy days the forecast heads over it from the afternoon
+ * and the limit is reached around 20:00 UTC; weekends stay well under it. The
+ * month, with the evenings downgraded, ends below its limit.
  */
-export const BUDGET_USD = { monthly: 4_400, daily: 150 } as const;
+export const BUDGET_USD = { monthly: 4_500, daily: 140 } as const;
+
+/**
+ * The demo budget's downgrade policy, as the SDK in the simulated app applies
+ * it: once the day's budget is used up, a call to one of these models goes to
+ * its cheaper pair, and a call to any other model runs with a warning.
+ */
+export const DOWNGRADES: Readonly<Record<string, string>> = {
+  "gpt-4.1": "gpt-5-mini",
+  "claude-sonnet-5-5": "claude-haiku-5-5",
+};
 
 const RATE_LIMITED: Readonly<Record<string, string>> = {
   openai: "RateLimitError: Error code: 429 - Rate limit reached for requests",
@@ -307,6 +326,8 @@ interface Ctx {
   cursor: number;
   parent: number;
   failed: string | null;
+  /** Whether Budget Guard acts on the day's used-up budget. */
+  guarded: boolean;
 }
 
 function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): Step {
@@ -321,6 +342,7 @@ function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): St
     model: null,
     inputTokens: null,
     outputTokens: null,
+    guard: null,
     ...fields,
   };
   ctx.steps.push(created);
@@ -328,9 +350,20 @@ function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): St
   return created;
 }
 
-/** A model call, retried `retries` times after a failure. Returns false if it finally failed. */
-function call(ctx: Ctx, name: string, model: string, input: [number, number], output: [number, number], retries = 0): boolean {
+/**
+ * A model call, retried `retries` times after a failure. Returns false if it
+ * finally failed. Once the day's budget is used up, Budget Guard sends it to
+ * the cheaper model paired with `requested`, or lets it run with a warning;
+ * the prompt and the random draws stay the same.
+ */
+function call(ctx: Ctx, name: string, requested: string, input: [number, number], output: [number, number], retries = 0): boolean {
   const { r, minute } = ctx;
+  const model = ctx.guarded ? (DOWNGRADES[requested] ?? requested) : requested;
+  const guard: StepGuard | null = !ctx.guarded
+    ? null
+    : model === requested
+      ? { action: "warn", requestedModel: null }
+      : { action: "downgrade", requestedModel: requested };
   const provider = PRICES[model]!.provider;
   const speed = SPEED[model]!;
   const incident = incidentAt(minute, provider);
@@ -341,7 +374,7 @@ function call(ctx: Ctx, name: string, model: string, input: [number, number], ou
     const durationMs = Math.round((speed.firstTokenMs + outputTokens * speed.msPerToken) * Math.exp(0.22 * normal(r)) * slow);
     const failed = r() < (incident?.effect === "errors" ? 0.32 : 0.007);
     if (!failed) {
-      step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs });
+      step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs, guard });
       return true;
     }
 
@@ -352,6 +385,7 @@ function call(ctx: Ctx, name: string, model: string, input: [number, number], ou
       name,
       provider,
       model,
+      guard,
       inputTokens: 0,
       outputTokens: 0,
       durationMs: timeout ? 30_000 : int(r, 80, 420),
@@ -482,11 +516,11 @@ function runFlow(flow: FlowName, ctx: Ctx): void {
 }
 
 /** One trace, from its minute, its index in that minute and its offset in the minute. */
-function planTrace(minute: number, index: number, offsetMs: number): TracePlan {
+function planTrace(minute: number, index: number, offsetMs: number, guarded: boolean): TracePlan {
   const r = random(hash(minute, index, 2));
   const flow = weighted(r, FLOWS);
   const user = Math.floor(USERS * r() ** 2.2); // a few users are far busier than the rest
-  const ctx: Ctx = { r, minute, steps: [], cursor: 0, parent: 0, failed: null };
+  const ctx: Ctx = { r, minute, steps: [], cursor: 0, parent: 0, failed: null, guarded };
   const root: Step = {
     kind: ROOT_KIND[flow],
     name: flow,
@@ -499,6 +533,7 @@ function planTrace(minute: number, index: number, offsetMs: number): TracePlan {
     model: null,
     inputTokens: null,
     outputTokens: null,
+    guard: null,
   };
   ctx.steps.push(root);
   const ticket = Math.floor(r() * TICKETS.length);
@@ -545,6 +580,68 @@ function planTrace(minute: number, index: number, offsetMs: number): TracePlan {
 const minuteCache = new Map<number, TracePlan[]>();
 const MINUTE_CACHE_SIZE = 360;
 
+/** The traces of a minute, with or without Budget Guard acting. */
+function planMinute(minute: number, guarded: boolean): TracePlan[] {
+  const r = random(hash(minute, 1));
+  const count = Math.min(255, poisson(r, ratePerMinute(minute)));
+  const offsets = Array.from({ length: count }, () => Math.floor(r() * MINUTE_MS)).sort((a, b) => a - b);
+  return offsets.map((offset, index) => planTrace(minute, index, offset, guarded));
+}
+
+/** What the model calls of a trace cost. */
+function planCost(plan: TracePlan): number {
+  let cost = 0;
+  for (const step of plan.steps) {
+    if (step.kind === "llm" && step.model !== null) {
+      cost += costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+    }
+  }
+
+  return cost;
+}
+
+/** How far a UTC day's spend has been added up, and the minute it reached the daily limit. */
+interface DaySpend {
+  next: number;
+  spentUsd: number;
+  reachedAt: number | null;
+}
+
+const daySpends = new Map<number, DaySpend>();
+
+/**
+ * Whether Budget Guard acts in this minute: the day's spend before it reached
+ * the daily limit. The guard state lags spend by up to a minute, as the SDK's
+ * does (the worker and the SDK each refresh every 30 seconds). A day is added
+ * up a minute at a time, and only as far as it is asked about.
+ */
+export function guardedAt(minute: number): boolean {
+  const day = Math.floor(minute / 1440);
+  let spend = daySpends.get(day);
+  if (spend === undefined) {
+    if (daySpends.size >= 64) {
+      daySpends.delete(daySpends.keys().next().value!);
+    }
+
+    spend = { next: day * 1440, spentUsd: 0, reachedAt: null };
+    daySpends.set(day, spend);
+  }
+
+  while (spend.reachedAt === null && spend.next < minute) {
+    for (const plan of planMinute(spend.next, false)) {
+      spend.spentUsd += planCost(plan);
+    }
+
+    if (spend.spentUsd >= BUDGET_USD.daily) {
+      spend.reachedAt = spend.next;
+    }
+
+    spend.next++;
+  }
+
+  return spend.reachedAt !== null && minute > spend.reachedAt;
+}
+
 /** Every trace that starts in a minute (counted from the epoch), in start order. */
 export function tracesInMinute(minute: number): TracePlan[] {
   const cached = minuteCache.get(minute);
@@ -552,10 +649,7 @@ export function tracesInMinute(minute: number): TracePlan[] {
     return cached;
   }
 
-  const r = random(hash(minute, 1));
-  const count = Math.min(255, poisson(r, ratePerMinute(minute)));
-  const offsets = Array.from({ length: count }, () => Math.floor(r() * MINUTE_MS)).sort((a, b) => a - b);
-  const plans = offsets.map((offset, index) => planTrace(minute, index, offset));
+  const plans = planMinute(minute, guardedAt(minute));
   if (minuteCache.size >= MINUTE_CACHE_SIZE) {
     minuteCache.delete(minuteCache.keys().next().value!);
   }
@@ -707,6 +801,24 @@ export interface StepContent {
   attributes: Record<string, string | number | boolean>;
 }
 
+/** The `pulse.guard.*` attributes the SDK puts on a call Budget Guard acted on. */
+function guardAttributes(step: Step): Record<string, string> {
+  if (step.guard === null) {
+    return {};
+  }
+
+  const attributes: Record<string, string> = {
+    "pulse.guard.action": step.guard.action,
+    "pulse.guard.reason": "exceeded",
+    "pulse.guard.period": "day",
+  };
+  if (step.guard.requestedModel !== null) {
+    attributes["pulse.guard.requested_model"] = step.guard.requestedModel;
+  }
+
+  return attributes;
+}
+
 /** What a step received and returned, as the SDK would have captured it. */
 export function stepContent(plan: TracePlan, index: number): StepContent {
   const step = plan.steps[index]!;
@@ -760,7 +872,7 @@ export function stepContent(plan: TracePlan, index: number): StepContent {
         attributes: {},
       };
     case "llm": {
-      const attributes: Record<string, string | number | boolean> = { temperature: step.name === "classify" ? 0 : 0.3 };
+      const attributes: Record<string, string | number | boolean> = { temperature: step.name === "classify" ? 0 : 0.3, ...guardAttributes(step) };
       if (failed) {
         return { input: { messages: [{ role: "user", content: text }] }, output: null, attributes };
       }

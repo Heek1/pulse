@@ -54,6 +54,7 @@ function span(spanId: string, depth: number, startMs: number, durationMs: number
     inputTokens: null,
     outputTokens: null,
     costUsd: null,
+    guard: null,
   };
 }
 

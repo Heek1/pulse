@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Primitives;
 using Pulse.Api.Auth;
+using Pulse.Core.Budgets;
 using Pulse.Core.Ingest;
 using Pulse.Core.Pricing;
 using Pulse.Core.Query;
@@ -88,7 +89,8 @@ internal sealed record SpanView(
     string? Model,
     int? InputTokens,
     int? OutputTokens,
-    decimal? CostUsd)
+    decimal? CostUsd,
+    SpanGuard? Guard)
 {
     public static SpanView From(Placed<SpanSummary> placed)
     {
@@ -108,7 +110,8 @@ internal sealed record SpanView(
             span.Model,
             span.InputTokens,
             span.OutputTokens,
-            span.CostUsd);
+            span.CostUsd,
+            span.Guard);
     }
 }
 

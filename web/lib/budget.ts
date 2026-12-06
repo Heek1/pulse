@@ -11,7 +11,9 @@ import type {
   BudgetPolicy,
   BudgetResponse,
   BudgetState,
+  GuardAction,
   ModelDowngrade,
+  SpanGuard,
 } from "./api/types";
 import { formatCost } from "./format";
 
@@ -353,4 +355,43 @@ const PERIOD_DATE: Readonly<Record<BudgetPeriod, Intl.DateTimeFormat>> = {
 /** The period's name on the calendar: "Sunday, December 6" or "December 2026". */
 export function periodDate(period: BudgetPeriod, status: BudgetPeriodStatus): string {
   return PERIOD_DATE[period].format(Date.parse(status.start));
+}
+
+// --- What the guard did to a call -----------------------------------------------
+
+/** The short mark on a span in the waterfall. */
+export const GUARD_LABEL: Readonly<Record<GuardAction, string>> = {
+  warn: "Over budget",
+  downgrade: "Downgraded",
+  block: "Blocked",
+};
+
+function guardCause(guard: SpanGuard): string {
+  if (guard.reason === "unreachable") {
+    return "Pulse could not be reached and the app treats that as a used-up budget";
+  }
+
+  return guard.period === "day"
+    ? "the daily budget was used up"
+    : guard.period === "month"
+      ? "the monthly budget was used up"
+      : "the budget was used up";
+}
+
+/**
+ * What Budget Guard did to a call, in a sentence: "Budget Guard sent this call
+ * to gpt-5-mini instead of gpt-4.1: the daily budget was used up."
+ */
+export function describeGuard(guard: SpanGuard, model: string | null): string {
+  const cause = guardCause(guard);
+  switch (guard.action) {
+    case "downgrade":
+      return guard.requestedModel !== null && model !== null
+        ? `Budget Guard sent this call to ${model} instead of ${guard.requestedModel}: ${cause}.`
+        : `Budget Guard sent this call to a cheaper model: ${cause}.`;
+    case "block":
+      return `Budget Guard stopped this call before it reached the model, and the SDK raised BudgetExceeded: ${cause}.`;
+    case "warn":
+      return `This call ran as asked, with a warning from Budget Guard: ${cause}.`;
+  }
 }

@@ -208,6 +208,21 @@ export interface Span {
   inputTokens: number | null;
   outputTokens: number | null;
   costUsd: number | null;
+  /** What Budget Guard did to this call, as the SDK recorded it; null when it did nothing. */
+  guard: SpanGuard | null;
+}
+
+export type GuardAction = "warn" | "downgrade" | "block";
+
+/** The SDK's `pulse.guard.*` attributes of a span (docs/decisions/0026). */
+export interface SpanGuard {
+  action: GuardAction;
+  /** "unreachable": Pulse could not be reached and the app fails closed. */
+  reason: "exceeded" | "unreachable" | null;
+  /** The budget that was used up. */
+  period: "day" | "month" | null;
+  /** For a downgrade, the model the app asked for; the span's model is the one called. */
+  requestedModel: string | null;
 }
 
 export interface TraceDetail {

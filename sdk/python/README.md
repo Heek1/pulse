@@ -147,7 +147,8 @@ except pulse.BudgetExceeded as error:
 - Dated model ids (`gpt-4.1-2025-04-14`, `claude-sonnet-4-5-20250929`) and
   Gemini's `models/` prefix match their pair. Every span the guard touched
   carries `pulse.guard.action`, `pulse.guard.reason` (`exceeded`, or
-  `unreachable` with `guard_on_error="closed"`) and `pulse.guard.period`.
+  `unreachable` with `guard_on_error="closed"`) and `pulse.guard.period`, and
+  the dashboard marks it in the request's waterfall.
 
 ## Configuration
 

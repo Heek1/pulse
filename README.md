@@ -34,7 +34,7 @@ There is nothing to sign up for.
 | **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. The dashboard shows how many values of each kind were masked, hour by hour and by span name, and warns when your own redact hook failed. Pulse only ever receives the counts. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/privacy/). | In the SDK and the dashboard |
 | **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). Replaying calls with your own provider key comes later. | In the dashboard |
 | **Audit log** | Every change to members, projects and keys goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
-| **Budget Guard** | A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out, recorded on every trace. | Next |
+| **Budget Guard** | Daily and monthly budgets, with a cone of where spend is likely to end. Once a budget is used up the SDK does what the dashboard says: warns, switches to the cheaper model paired with the one asked for, or stops the call with `BudgetExceeded`. Each call it changed is marked on its trace. The SDK never waits for Pulse, and runs calls as asked when Pulse is down. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/budget/). | In the SDK and the dashboard |
 | **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. It is read by rules in your browser, so no model key is needed and trace content is never sent to a model. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
 
 ### Privacy Shield
@@ -51,6 +51,22 @@ Please refund order 1182 to card <card:ffccijkmpd> and confirm to <email:onjkeoi
 ### Model Swap Simulator
 
 <a href="https://heek1.github.io/pulse/projects/demo/models/swap/"><img src="docs/media/swap.gif" width="880" alt="The Model Swap page re-pricing a day of the demo's model calls on claude-haiku-5-5, gemini-2.5-flash, gpt-4.1-nano and claude-sonnet-5-5 in turn. Two rows of dots compare the recorded cost with the cost on the chosen model, with the saving and the latency underneath."></a>
+
+### Budget Guard
+
+<a href="https://heek1.github.io/pulse/projects/demo/budget/"><img src="docs/media/budget.gif" width="880" alt="The Budget Guard page on a Thursday evening in the demo: today's $140 budget is used up, and the day's chart shows spend climbing to the limit, with a cone of where it is likely to end. Moving along the chart shows what was spent by each hour. Then a request from that evening: its model call has a “Downgraded” badge, and its details say Budget Guard sent it to claude-haiku-5-5 instead of claude-sonnet-5-5 because the daily budget was used up."></a>
+
+The demo's support assistant has $140 a day and pairs `claude-sonnet-5-5` with
+`claude-haiku-5-5` and `gpt-4.1` with `gpt-5-mini`. On a busy weekday the money
+runs out in the evening, and until midnight UTC its calls go to the cheaper
+models. With the `block` policy your app decides what happens instead:
+
+```python
+try:
+    reply = client.chat.completions.create(model="gpt-4.1", messages=messages)
+except pulse.BudgetExceeded as error:  # error.period is "day" or "month"
+    reply = cached_answer_or_apology(error)
+```
 
 ### Ask Pulse
 
@@ -74,7 +90,8 @@ Please refund order 1182 to card <card:ffccijkmpd> and confirm to <email:onjkeoi
   names where it entered the app.
 - **Budget Guard** shows what a project has spent today and this month, and a
   cone of where spend is likely to end. Owners set the daily and monthly
-  limits and what the SDK does once one is reached.
+  limits and what the SDK does once one is reached. A request's waterfall marks
+  each call the guard warned about, downgraded or blocked.
 - **Keyboard first.** `Ctrl K` (`⌘K`) jumps to any page, project or pasted
   trace id, `/` searches, `J` and `K` move through requests or steps, `Enter`
   opens, `←` and `→` fold a step, and `Esc` goes back.
@@ -176,8 +193,7 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **v0.1.0** (this release): the data path, the Python SDK with Privacy Shield,
   the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
   the live demo.
-- **Next:** live updates pushed over SignalR, Budget Guard, and alerts with
-  signed webhooks.
+- **Next:** live updates pushed over SignalR, and alerts with signed webhooks.
 - **v1.0:** a TypeScript SDK, Replay, OTLP ingest with the GenAI semantic
   conventions, retention and export, and a published load test.
 

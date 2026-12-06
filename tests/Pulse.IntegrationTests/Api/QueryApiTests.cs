@@ -260,6 +260,39 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
     }
 
     [Fact]
+    public async Task ASpanTheGuardTouched_SaysWhatBudgetGuardDid()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var trace = Guid.NewGuid();
+        var start = Now.AddSeconds(-10);
+        using var downgraded = JsonDocument.Parse(
+            """{"pulse.guard.action":"downgrade","pulse.guard.reason":"exceeded","pulse.guard.period":"day","pulse.guard.requested_model":"gpt-4.1","temperature":0.2}""");
+        using var warned = JsonDocument.Parse("""{"pulse.guard.action":"warn","pulse.guard.reason":"exceeded","pulse.guard.period":"week"}""");
+        using var unknown = JsonDocument.Parse("""{"pulse.guard.action":"throttle"}""");
+        await SeedAsync(projectId,
+        [
+            Root(trace, start, "answer_ticket"),
+            Llm(trace, 2, 1, start.AddMilliseconds(10), 400, "openai", "gpt-5-mini") with { Attributes = downgraded.RootElement.Clone() },
+            Llm(trace, 3, 1, start.AddMilliseconds(500), 200, "anthropic", "claude-haiku-5-5") with { Attributes = warned.RootElement.Clone() },
+            Llm(trace, 4, 1, start.AddMilliseconds(800), 100, "openai", "gpt-5-nano") with { Attributes = unknown.RootElement.Clone() },
+        ]);
+
+        var spans = (await octocat.GetJsonAsync($"/v1/projects/{projectId}/traces/{trace:N}", Ct)).GetProperty("spans");
+
+        spans[0].GetProperty("guard").ValueKind.ShouldBe(JsonValueKind.Null);
+        var downgrade = spans[1].GetProperty("guard");
+        (downgrade.GetProperty("action").GetString(), downgrade.GetProperty("reason").GetString(), downgrade.GetProperty("period").GetString())
+            .ShouldBe(("downgrade", "exceeded", "day"));
+        downgrade.GetProperty("requestedModel").GetString().ShouldBe("gpt-4.1");
+        spans[1].GetProperty("model").GetString().ShouldBe("gpt-5-mini");
+        var warn = spans[2].GetProperty("guard");
+        warn.GetProperty("action").GetString().ShouldBe("warn");
+        warn.GetProperty("period").ValueKind.ShouldBe(JsonValueKind.Null);
+        spans[3].GetProperty("guard").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
     public async Task AHugeTrace_IsCutOffAtTheSpanLimit()
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);

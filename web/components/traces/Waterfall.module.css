@@ -177,6 +177,12 @@
   color: #ff6961;
 }
 
+/* What Budget Guard did to the call: it keeps its room while the name shortens. */
+.guard {
+  display: inline-flex;
+  flex: none;
+}
+
 /* Quarter lines across every row, under the bars. */
 .track {
   position: relative;
@@ -247,6 +253,13 @@
 
   .label {
     grid-area: label;
+  }
+
+  /* The span's name keeps its room: Budget Guard's badge moves under it. */
+  .select:has(> .guard) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block: 3px;
   }
 
   .duration {

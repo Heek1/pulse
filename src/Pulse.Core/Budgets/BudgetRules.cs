@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 
 namespace Pulse.Core.Budgets;
@@ -101,7 +102,7 @@ public static partial class BudgetRules
     }
 
     /// <summary>Model ids are visible ASCII: no spaces, and nothing that could disguise one id as another.</summary>
-    private static bool IsModel(string? model) =>
+    public static bool IsModel([NotNullWhen(true)] string? model) =>
         model is { Length: > 0 and <= MaxModelLength } && model.All(c => c is > ' ' and <= '~');
 
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,63}$", RegexOptions.CultureInvariant)]

@@ -60,3 +60,8 @@ PULSE_API_KEY=pk_... node examples/simulator/main.ts --url http://localhost:8080
 - The personal data in the traffic is already masked, the way the Python SDK's
   Privacy Shield would mask it (`<email:…>`, `pulse.privacy.email`). The
   simulator sends no real personal data.
+- The assistant runs as if Budget Guard gave it $140 a day with the `downgrade`
+  policy: once a busy weekday has spent that, until midnight UTC its
+  `claude-sonnet-5-5` and `gpt-4.1` calls go to `claude-haiku-5-5` and
+  `gpt-5-mini`, with the `pulse.guard.*` attributes the Python SDK would set.
+  Set the same budget on the project's **Budget** page to watch it there too.

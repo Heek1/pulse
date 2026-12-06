@@ -5,6 +5,7 @@ import { useApi } from "@/components/providers/ApiProvider";
 import { CopyButton } from "@/components/ui/Copy";
 import { ErrorState, Notice, Skeleton } from "@/components/ui/States";
 import type { Span } from "@/lib/api/types";
+import { describeGuard } from "@/lib/budget";
 import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
 import { useQuery } from "@/lib/useQuery";
@@ -110,6 +111,7 @@ export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose 
       </div>
 
       {span.status === "error" && <Notice tone="error">{span.errorMessage ?? "This step failed without a message."}</Notice>}
+      {span.guard && <Notice tone={span.guard.action === "block" ? "error" : "warn"}>{describeGuard(span.guard, span.model)}</Notice>}
 
       <dl className={styles.facts}>
         <div>

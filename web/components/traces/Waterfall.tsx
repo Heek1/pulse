@@ -2,7 +2,9 @@
 
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/States";
 import type { Span, Trace } from "@/lib/api/types";
+import { GUARD_LABEL } from "@/lib/budget";
 import { formatDuration } from "@/lib/format";
 import { modelColor } from "@/lib/modelColor";
 import { useHotkeys } from "@/lib/useHotkeys";
@@ -205,6 +207,11 @@ export function Waterfall({ trace, spans, selectedId, onSelect }: WaterfallProps
                   >
                     <KindTag kind={span.kind} />
                     <span className={styles.name}>{span.name}</span>
+                    {span.guard && (
+                      <span className={styles.guard}>
+                        <Badge tone={span.guard.action === "block" ? "error" : "warn"}>{GUARD_LABEL[span.guard.action]}</Badge>
+                      </span>
+                    )}
                     <span className="visually-hidden">, {rowLabel(span)}</span>
                   </button>
                 </div>

@@ -282,8 +282,10 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
   "spans": [
     { "spanId": "0000000000000001", "parentSpanId": null, "depth": 0, "kind": "agent", "name": "answer_ticket",
       "startedAt": "…", "endedAt": "…", "durationMs": 3000, "status": "ok", "errorMessage": null,
-      "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null },
-    { "spanId": "0000000000000002", "parentSpanId": "0000000000000001", "depth": 1, "kind": "llm", "…": "…" }
+      "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null, "guard": null },
+    { "spanId": "0000000000000002", "parentSpanId": "0000000000000001", "depth": 1, "kind": "llm", "…": "…",
+      "model": "gpt-4.1-mini",
+      "guard": { "action": "downgrade", "reason": "exceeded", "period": "day", "requestedModel": "gpt-4.1" } }
   ],
   "truncated": false
 }
@@ -291,7 +293,16 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
 
 Spans come depth-first, children by start time, with their `depth` below the
 root. A span whose parent never arrived is shown as a root. At most 2 000 spans
-are returned (`truncated: true` beyond that). Content is fetched per span:
+are returned (`truncated: true` beyond that).
+
+`guard` says what Budget Guard did to the call, read from the `pulse.guard.*`
+attributes the SDK sets, or is `null`. `action` is `warn`, `downgrade` or
+`block`; `reason` is `exceeded` or `unreachable`; `period` is `day` or
+`month`; `requestedModel` is the model the app asked for, on a downgrade. A
+span with any other `pulse.guard.action` has no guard, and any other value of
+the rest reads as `null`.
+
+Content is fetched per span:
 
 ```json
 GET /v1/projects/0193…/traces/4bf9…4736/spans/0000000000000002?at=2026-12-02T11:59:50Z
