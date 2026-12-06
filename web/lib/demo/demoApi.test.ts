@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import type { Trace } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID, defaultInterval } from "./demoApi";
-import { DAY_MS, DOWNGRADES, HOUR_MS, MINUTE_MS, PRICES } from "./simulator";
+import { DEMO_RULES } from "./alerts";
+import { DAY_MS, DOWNGRADES, HOUR_MS, incidentsOn, MINUTE_MS, PRICES } from "./simulator";
 
 /** Wednesday 2 December 2026, 15:30:12.345 UTC. */
 const NOW = Date.UTC(2026, 11, 2, 15, 30, 12, 345);
@@ -45,8 +46,8 @@ describe("the demo workspace", () => {
 
   it("keeps an audit log whose chain verifies", async () => {
     const first = await api.audit(DEMO_ORGANIZATION_ID, { limit: 4 });
-    expect(first.items.map((e) => e.seq)).toEqual([11, 10, 9, 8]);
-    expect(first.nextBefore).toBe(8);
+    expect(first.items.map((e) => e.seq)).toEqual([16, 15, 14, 13]);
+    expect(first.nextBefore).toBe(13);
     const rest = await api.audit(DEMO_ORGANIZATION_ID, { before: 8 });
     expect(rest.items.map((e) => e.seq)).toEqual([7, 6, 5, 4, 3, 2, 1]);
     expect(rest.nextBefore).toBeNull();
@@ -58,8 +59,8 @@ describe("the demo workspace", () => {
     const check = await api.verifyAudit(DEMO_ORGANIZATION_ID);
     expect(check).toEqual({
       intact: true,
-      entries: 11,
-      head: { seq: 11, hash: first.items[0]!.hash },
+      entries: 16,
+      head: { seq: 16, hash: first.items[0]!.hash },
       broken: null,
       checkedAt: iso(NOW),
     });
@@ -594,5 +595,102 @@ describe("the demo's budget", () => {
     expect(status.day.spentUsd).toBeGreaterThan(0);
     expect(status.day.spentUsd).toBeCloseTo(metrics.totals.costUsd, 4);
     expect(status.month.spentUsd).toBeGreaterThan(status.day.spentUsd);
+  });
+});
+
+describe("the demo's alerts", () => {
+  it("fires around the simulator's incidents and nowhere else", { timeout: 30_000 }, async () => {
+    const answer = await api.alerts(P);
+
+    expect(answer.maxRules).toBe(20);
+    expect(answer.rules.map((rule) => rule.name)).toEqual(DEMO_RULES.map((rule) => rule.name));
+    expect(answer.events.length).toBeGreaterThan(20);
+    expect(answer.events.every((event) => Date.parse(event.firedAt) >= NOW - 30 * DAY_MS)).toBe(true);
+    // Newest first, each resolved after it fired, by a rule that is on.
+    expect(answer.events.map((event) => event.firedAt)).toEqual(answer.events.map((event) => event.firedAt).sort().reverse());
+    for (const event of answer.events) {
+      expect(event.resolvedAt === null || event.resolvedAt > event.firedAt).toBe(true);
+      expect(DEMO_RULES.find((rule) => rule.id === event.ruleId)?.enabled).toBe(true);
+      const fired = Date.parse(event.firedAt) / MINUTE_MS;
+      const day = Math.floor(fired / 1440);
+      const near = [day - 1, day].flatMap(incidentsOn).some((incident) => fired >= incident.startMinute && fired <= incident.endMinute + 20);
+      expect(near, `${event.ruleId} fired at ${event.firedAt}`).toBe(true);
+    }
+
+    // Both rules that watch the incidents fire on them; no traffic never stops, and the spend rule is off.
+    const fired = new Set(answer.events.map((event) => event.ruleId));
+    expect([...fired].sort()).toEqual(["demo-alert-errors", "demo-alert-latency"]);
+    expect(answer.rules.find((rule) => rule.id === "demo-alert-spend")).toMatchObject({ enabled: false, lastValue: null, evaluatedAt: null });
+  });
+
+  it("reads the current windows like the model metrics", async () => {
+    const answer = await api.alerts(P);
+    const nowMinute = Math.floor(NOW / MINUTE_MS);
+    const metrics = await api.modelMetrics(P, { from: iso((nowMinute - 9) * MINUTE_MS), to: iso(NOW), interval: "1m" });
+
+    const traffic = answer.rules.find((rule) => rule.id === "demo-alert-traffic")!;
+    expect(traffic).toMatchObject({ state: "ok", lastValue: metrics.totals.calls, evaluatedAt: iso(Math.floor(NOW / 30_000) * 30_000) });
+    const errors = answer.rules.find((rule) => rule.id === "demo-alert-errors")!;
+    expect(errors.lastValue).toBe(Math.round((10_000 * metrics.totals.errors) / metrics.totals.calls) / 100);
+  });
+
+  it("keeps a rule firing, with its firing sent, while an incident runs", { timeout: 30_000 }, async () => {
+    // The error incident of 5 December 2026: a third of one provider's calls fail.
+    const day = Math.floor(Date.UTC(2026, 11, 5) / DAY_MS);
+    const incident = incidentsOn(day).find((i) => i.effect === "errors")!;
+    const during = (incident.startMinute + 15) * MINUTE_MS + 12_345;
+    const answer = await createDemoApi({ now: () => during }).alerts(P);
+
+    const rule = answer.rules.find((r) => r.id === "demo-alert-errors")!;
+    expect(rule.state).toBe("firing");
+    expect(rule.lastValue).toBeGreaterThan(8);
+    const open = answer.events.find((event) => event.resolvedAt === null)!;
+    expect(open).toMatchObject({ ruleId: rule.id, firedAt: rule.stateSince, resolvedValue: null });
+    expect(answer.events.filter((event) => event.resolvedAt === null)).toHaveLength(1);
+    const sent = answer.deliveries.filter((delivery) => delivery.eventId === open.id);
+    expect(sent.map((delivery) => delivery.kind)).toEqual(["firing"]);
+  });
+
+  it("sends each firing and resolution once, newest first, and is the same on every read", { timeout: 30_000 }, async () => {
+    const answer = await api.alerts(P);
+    const again = await createDemoApi({ now: () => NOW }).alerts(P);
+
+    expect(again).toEqual(answer);
+    expect(answer.deliveries.length).toBeLessThanOrEqual(100);
+    expect(new Set(answer.deliveries.map((d) => d.id)).size).toBe(answer.deliveries.length);
+    expect(answer.deliveries.map((d) => d.createdAt)).toEqual(answer.deliveries.map((d) => d.createdAt).sort().reverse());
+    for (const delivery of answer.deliveries) {
+      const event = answer.events.find((e) => e.id === delivery.eventId);
+      if (event !== undefined) {
+        expect(delivery.createdAt).toBe(delivery.kind === "firing" ? event.firedAt : event.resolvedAt);
+      }
+
+      expect(delivery.status === "failed" ? delivery.lastError : delivery.status).toBe(delivery.status === "failed" ? "http_status" : "delivered");
+    }
+
+    expect(answer.deliveries.some((d) => d.attempts > 1)).toBe(true);
+  });
+
+  it("is read-only", async () => {
+    const input = {
+      name: "x",
+      metric: "calls" as const,
+      comparison: "below" as const,
+      threshold: 1,
+      windowMinutes: 10,
+      webhookUrl: "https://hooks.example.com/x",
+      enabled: true,
+    };
+    for (const attempt of [
+      api.createAlert(P, input),
+      api.updateAlert(P, "demo-alert-errors", input),
+      api.removeAlert(P, "demo-alert-errors"),
+      api.rotateAlertSecret(P, "demo-alert-errors"),
+      api.testAlert(P, "demo-alert-errors"),
+    ]) {
+      expect((await failure(attempt)).code).toBe("demo_read_only");
+    }
+
+    expect((await failure(api.alerts("another"))).status).toBe(404);
   });
 });

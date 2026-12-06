@@ -8,6 +8,9 @@
 import { ApiError } from "../api/client";
 import type { PulseApi } from "../api/source";
 import type {
+  AlertEvent,
+  AlertMetric,
+  AlertsResponse,
   ApiKey,
   AuditCheck,
   AuditPage,
@@ -36,6 +39,7 @@ import type {
   TraceTotals,
 } from "../api/types";
 import {
+  addUpSpend,
   BUDGET_USD,
   costUsd,
   DAY_MS,
@@ -53,6 +57,8 @@ import {
   type TracePlan,
 } from "./simulator";
 import { verifyChain, type ChainEntry } from "../audit";
+import { MIN_CALLS_FOR_RATES } from "../alerts";
+import { dayIsFinal, demoAlerts, evaluateRange, historyDays, incidentRanges, LONGEST_WINDOW, type WindowValue } from "./alerts";
 import { auditEntryView, buildDemoChain } from "./audit";
 import { evaluateBudget, historyStart } from "./budget";
 import { simulateSwap, type SwapUsage } from "./modelSwap";
@@ -182,6 +188,18 @@ function slicer(signal?: AbortSignal): () => Promise<void> {
   };
 }
 
+/**
+ * A tick before the simulator is asked for a minute's traces, with Budget
+ * Guard's spend for that minute's day added up a slice at a time first.
+ */
+async function minuteTick(minute: number, tick: () => Promise<void>): Promise<void> {
+  while (!addUpSpend(minute, 30)) {
+    await tick();
+  }
+
+  await tick();
+}
+
 // --- Traces -----------------------------------------------------------------------
 
 const round = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
@@ -302,7 +320,7 @@ async function eachTrace(
   const start = Math.max(from, now - RETENTION_MS);
   const end = Math.min(to, now);
   for (let minute = Math.floor((end - 1) / MINUTE_MS); minute * MINUTE_MS + MINUTE_MS > start; minute--) {
-    await tick();
+    await minuteTick(minute, tick);
     for (const plan of tracesInMinute(minute)) {
       if (plan.startMs >= start && plan.startMs < end && visible(plan, now)) {
         visit(plan, summary(plan));
@@ -462,6 +480,26 @@ function percentile(acc: Acc, q: number): number | null {
   return null;
 }
 
+/**
+ * A percentile placed within its bin by rank, as a histogram with finer bins
+ * would read it: windows of a few hundred calls then differ by more than the
+ * bin they fall in.
+ */
+function interpolatedPercentile(acc: Acc, q: number): number | null {
+  const rank = Math.max(1, Math.ceil(q * acc.calls));
+  let seen = 0;
+  for (let i = 0; i < BINS; i++) {
+    const count = acc.bins[i]!;
+    if (seen + count >= rank) {
+      return round(BIN_RATIO ** (i + (rank - seen - 0.5) / count), 2);
+    }
+
+    seen += count;
+  }
+
+  return null;
+}
+
 function statsOf(acc: Acc): CallStats {
   return {
     calls: acc.calls,
@@ -491,7 +529,7 @@ async function collect(
   const lastMinute = Math.ceil(to / MINUTE_MS);
   // A call can start a little after its trace, so traces from just before the window count too.
   for (let minute = firstMinute - 3; minute < lastMinute; minute++) {
-    await tick();
+    await minuteTick(minute, tick);
     for (const plan of tracesInMinute(minute)) {
       if (!visible(plan, now)) {
         continue;
@@ -522,6 +560,53 @@ async function collect(
   }
 }
 
+/**
+ * A rule's metric over whole minutes of the per-minute calls from `first` to
+ * `last`, as the workers read it from the minute rollups. Running totals make
+ * each window a subtraction, so a range's hundreds of windows stay quick.
+ */
+function windowValue(calls: Map<number, Bucket>, first: number, last: number): WindowValue {
+  const n = last - first + 1;
+  const count = new Float64Array(n + 1);
+  const errors = new Float64Array(n + 1);
+  const cost = new Float64Array(n + 1);
+  const bins = new Uint32Array((n + 1) * BINS);
+  for (let i = 0; i < n; i++) {
+    const all = calls.get((first + i) * MINUTE_MS)?.get("");
+    count[i + 1] = count[i]! + (all?.calls ?? 0);
+    errors[i + 1] = errors[i]! + (all?.errors ?? 0);
+    cost[i + 1] = cost[i]! + (all?.costUsd ?? 0);
+    for (let b = 0; b < BINS; b++) {
+      bins[(i + 1) * BINS + b] = bins[i * BINS + b]! + (all?.bins[b] ?? 0);
+    }
+  }
+
+  const window = emptyAcc("");
+  return (metric: AlertMetric, from: number, to: number) => {
+    const a = Math.max(from, first) - first;
+    const z = Math.max(a, Math.min(to, last) - first + 1);
+    window.calls = count[z]! - count[a]!;
+    switch (metric) {
+      case "calls":
+        return window.calls;
+      case "cost":
+        return round(cost[z]! - cost[a]!, 6);
+      case "error_rate":
+        return window.calls < MIN_CALLS_FOR_RATES ? null : round((100 * (errors[z]! - errors[a]!)) / window.calls, 2);
+      case "p95_latency":
+        if (window.calls < MIN_CALLS_FOR_RATES) {
+          return null;
+        }
+
+        for (let b = 0; b < BINS; b++) {
+          window.bins[b] = bins[z * BINS + b]! - bins[a * BINS + b]!;
+        }
+
+        return interpolatedPercentile(window, 0.95);
+    }
+  };
+}
+
 /** The finest interval with at most 200 points. */
 export function defaultInterval(windowMs: number): MetricsInterval {
   const order: MetricsInterval[] = ["1m", "5m", "15m", "1h", "6h", "1d"];
@@ -547,7 +632,7 @@ async function collectPrivacy(
 ): Promise<void> {
   // A span can start a little after its trace, so traces from just before the window count too.
   for (let minute = Math.floor(from / MINUTE_MS) - 3; minute < Math.ceil(to / MINUTE_MS); minute++) {
-    await tick();
+    await minuteTick(minute, tick);
     for (const plan of tracesInMinute(minute)) {
       if (!visible(plan, now)) {
         continue;
@@ -640,7 +725,7 @@ function mergeSwapCalls(target: SwapCalls, source: SwapCalls): void {
 async function collectSwap(from: number, to: number, now: number, into: SwapCalls, tick: () => Promise<void>): Promise<void> {
   // A call can start a little after its trace, so traces from just before the window count too.
   for (let minute = Math.floor(from / MINUTE_MS) - 3; minute < Math.ceil(to / MINUTE_MS); minute++) {
-    await tick();
+    await minuteTick(minute, tick);
     for (const plan of tracesInMinute(minute)) {
       if (!visible(plan, now)) {
         continue;
@@ -692,6 +777,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const swapDays = new Map<number, SwapCalls>();
   // Masked counts of hours that can no longer change, for the Privacy Shield page.
   const privacyHours = new Map<number, PrivacyHour>();
+  // The alert firings of days whose incidents are over, evaluated once.
+  const alertDays = new Map<number, AlertEvent[]>();
   // The audit chain, hashed once.
   let auditChain: Promise<ChainEntry[]> | null = null;
   const chain = () => (auditChain ??= buildDemoChain(DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID));
@@ -720,6 +807,13 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     const hour = into.get(start) ?? new Map();
     privacyHours.set(start, hour);
     return hour;
+  }
+
+  /** Model calls per minute over the minutes [first, last]. */
+  async function minutes(first: number, last: number, now: number, tick: () => Promise<void>): Promise<Map<number, Bucket>> {
+    const into = new Map<number, Bucket>();
+    await collect(first * MINUTE_MS, (last + 1) * MINUTE_MS, now, MINUTE_MS, into, tick);
+    return into;
   }
 
   async function swapDay(start: number, now: number, tick: () => Promise<void>): Promise<SwapCalls> {
@@ -878,7 +972,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       const to = Math.min(window.to, now);
       const items: Trace[] = [];
       for (let minute = Math.floor((to - 1) / MINUTE_MS); minute * MINUTE_MS + MINUTE_MS > from && items.length <= limit; minute--) {
-        await tick();
+        await minuteTick(minute, tick);
         const found: Trace[] = [];
         for (const plan of tracesInMinute(minute)) {
           if (plan.startMs < from || plan.startMs >= to || !visible(plan, now)) {
@@ -1230,6 +1324,48 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     },
     saveBudget: async () => readOnly(),
     removeBudget: async () => readOnly(),
+
+    async alerts(projectId, signal): Promise<AlertsResponse> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const tick = slicer(signal);
+      const nowMinute = Math.floor(now / MINUTE_MS);
+      // Windows that reach past retention would count calls that are gone, so evaluation starts where they are whole.
+      const oldest = Math.ceil((now - RETENTION_MS) / MINUTE_MS) + LONGEST_WINDOW;
+      const events: AlertEvent[] = [];
+      for (const day of historyDays(now)) {
+        const cached = alertDays.get(day);
+        if (cached !== undefined) {
+          events.push(...cached);
+          continue;
+        }
+
+        const found: AlertEvent[] = [];
+        for (const whole of incidentRanges(day)) {
+          const range = { from: Math.max(whole.from, oldest), to: whole.to };
+          if (range.from > nowMinute || range.from > range.to) {
+            continue;
+          }
+
+          const calls = await minutes(range.from - LONGEST_WINDOW, Math.min(range.to, nowMinute), now, tick);
+          found.push(...evaluateRange(range, windowValue(calls, range.from - LONGEST_WINDOW, Math.min(range.to, nowMinute)), now));
+        }
+
+        if (dayIsFinal(day, now)) {
+          alertDays.set(day, found);
+        }
+
+        events.push(...found);
+      }
+
+      const valueAt = windowValue(await minutes(nowMinute - LONGEST_WINDOW + 1, nowMinute, now, tick), nowMinute - LONGEST_WINDOW + 1, nowMinute);
+      return demoAlerts(events, (rule) => valueAt(rule.metric, nowMinute - rule.windowMinutes + 1, nowMinute), now);
+    },
+    createAlert: async () => readOnly(),
+    updateAlert: async () => readOnly(),
+    removeAlert: async () => readOnly(),
+    rotateAlertSecret: async () => readOnly(),
+    testAlert: async () => readOnly(),
 
     async prices(signal): Promise<PriceList> {
       const now = begin(signal);

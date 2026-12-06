@@ -1,4 +1,8 @@
 import type {
+  AlertRule,
+  AlertRuleInput,
+  AlertSecret,
+  AlertsResponse,
   ApiKey,
   AuditCheck,
   AuditPage,
@@ -65,6 +69,14 @@ export interface PulseApi {
   budget(projectId: string, signal?: AbortSignal): Promise<BudgetResponse>;
   saveBudget(projectId: string, input: BudgetInput): Promise<BudgetResponse>;
   removeBudget(projectId: string): Promise<void>;
+
+  alerts(projectId: string, signal?: AbortSignal): Promise<AlertsResponse>;
+  createAlert(projectId: string, input: AlertRuleInput): Promise<AlertSecret>;
+  updateAlert(projectId: string, ruleId: string, input: AlertRuleInput): Promise<AlertRule>;
+  removeAlert(projectId: string, ruleId: string): Promise<void>;
+  rotateAlertSecret(projectId: string, ruleId: string): Promise<AlertSecret>;
+  /** Queues an alert.test delivery for the workers to send. */
+  testAlert(projectId: string, ruleId: string): Promise<{ deliveryId: string }>;
 
   prices(signal?: AbortSignal): Promise<PriceList>;
 }
