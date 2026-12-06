@@ -184,6 +184,26 @@ describe("createHttpApi", () => {
   });
 });
 
+describe("Ask Pulse with a model", () => {
+  it("reads who reads questions, and sends a question with the CSRF token", async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.url === "/auth/csrf" ? json(200, { token: "t1" }) : json(200, { model: "claude-opus-5-5" }),
+    );
+    const api = createHttpApi({ fetch });
+
+    await api.askStatus();
+    await api.ask("p/1", "errors today");
+
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["GET", "/v1/ask"],
+      ["GET", "/auth/csrf"],
+      ["POST", "/v1/projects/p%2F1/ask"],
+    ]);
+    expect(calls[2]!.headers["X-CSRF-Token"]).toBe("t1");
+    expect(JSON.parse(calls[2]!.body!)).toEqual({ question: "errors today" });
+  });
+});
+
 describe("errorMessage", () => {
   it("uses the API's message or a plain fallback", () => {
     expect(errorMessage(new ApiError(409, "slug_taken", "Choose another slug."))).toBe("Choose another slug.");

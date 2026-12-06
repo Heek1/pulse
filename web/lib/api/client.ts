@@ -209,5 +209,7 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     rotateAlertSecret: (id, ruleId) => request("POST", path`/v1/projects/${id}/alerts/${ruleId}/secret`),
     testAlert: (id, ruleId) => request("POST", path`/v1/projects/${id}/alerts/${ruleId}/test`),
     prices: (signal) => get("/v1/prices", signal),
+    askStatus: (signal) => get("/v1/ask", signal),
+    ask: (id, question, signal) => request("POST", path`/v1/projects/${id}/ask`, { question }, signal),
   };
 }
