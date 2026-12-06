@@ -61,6 +61,44 @@ public static class SpanBatchValidator
         return errors.Count > 0 ? SpanBatchValidation.Failed(errors) : SpanBatchValidation.Succeeded(normalized);
     }
 
+    /// <summary>
+    /// Validates spans one at a time, for OTLP's partial success
+    /// (docs/decisions/0030): a span with a problem is left out and counted, and
+    /// the rest are kept.
+    /// </summary>
+    public static SpanPartialValidation ValidateEach(IReadOnlyList<SpanRequest> spans, DateTimeOffset receivedAt)
+    {
+        ArgumentNullException.ThrowIfNull(spans);
+        var accepted = new List<IngestSpan>(spans.Count);
+        var seen = new HashSet<(Guid, long)>();
+        var rejected = 0;
+        string? firstProblem = null;
+        foreach (var request in spans)
+        {
+            var errors = new ValidationErrors();
+            // The id is the client's own, echoed back; a long one is not repeated.
+            var label = request.SpanId is { Length: <= 32 } id ? "span " + id : "a span";
+            var span = ValidateSpan(request, label, receivedAt, errors);
+            if (span is null)
+            {
+                rejected++;
+                firstProblem ??= errors.First;
+                continue;
+            }
+
+            if (!seen.Add((span.TraceId, span.SpanId)))
+            {
+                rejected++;
+                firstProblem ??= label + " duplicates another span of the same trace in this request.";
+                continue;
+            }
+
+            accepted.Add(span);
+        }
+
+        return new SpanPartialValidation(accepted, rejected, firstProblem);
+    }
+
     private static IngestSpan? ValidateSpan(SpanRequest? span, string path, DateTimeOffset now, ValidationErrors errors)
     {
         if (span is null)
@@ -372,6 +410,12 @@ public sealed class SpanBatchValidation
     internal static SpanBatchValidation Failed(ValidationErrors errors) => new([], errors.ToDictionary());
 }
 
+/// <summary>Result of <see cref="SpanBatchValidator.ValidateEach"/>.</summary>
+/// <param name="Spans">The spans that passed, normalised.</param>
+/// <param name="Rejected">How many spans were left out.</param>
+/// <param name="FirstProblem">What was wrong with the first span left out.</param>
+public sealed record SpanPartialValidation(IReadOnlyList<IngestSpan> Spans, int Rejected, string? FirstProblem);
+
 /// <summary>Collects validation messages by path, up to a fixed number.</summary>
 internal sealed class ValidationErrors
 {
@@ -380,9 +424,13 @@ internal sealed class ValidationErrors
 
     public int Count { get; private set; }
 
+    /// <summary>The first problem, as one sentence.</summary>
+    public string? First { get; private set; }
+
     public void Add(string path, string message)
     {
         Count++;
+        First ??= path + " " + message;
         if (Count > IngestLimits.MaxReportedErrors)
         {
             _dropped++;

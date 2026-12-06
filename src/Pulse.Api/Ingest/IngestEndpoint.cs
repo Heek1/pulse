@@ -116,7 +116,7 @@ internal static class IngestEndpoint
         return TypedResults.Accepted((string?)null, new IngestAccepted(validation.Spans.Count));
     }
 
-    private static bool TryGetEncoding(HttpRequest request, out bool gzip)
+    internal static bool TryGetEncoding(HttpRequest request, out bool gzip)
     {
         gzip = false;
         var encodings = request.Headers.ContentEncoding;
