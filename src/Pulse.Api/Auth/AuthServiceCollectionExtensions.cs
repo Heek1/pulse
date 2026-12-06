@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 using Pulse.Api.Management;
 using Pulse.Data;
@@ -23,9 +22,7 @@ internal static class AuthServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<DashboardAuthOptions>, DashboardAuthOptionsValidator>();
         var settings = configuration.GetSection(DashboardAuthOptions.Section).Get<DashboardAuthOptions>() ?? new DashboardAuthOptions();
 
-        services.AddDataProtection()
-            .SetApplicationName("pulse")
-            .PersistKeysToDbContext<PulseDbContext>();
+        services.AddPulseDataProtection();
 
         var authentication = services.AddAuthentication(SessionAuthenticationHandler.SchemeName)
             .AddScheme<SessionAuthenticationOptions, SessionAuthenticationHandler>(SessionAuthenticationHandler.SchemeName, options =>

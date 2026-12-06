@@ -1,9 +1,11 @@
 using System.Globalization;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Pulse.Core.Alerts;
 using Pulse.Core.Budgets;
 using Pulse.Core.Retention;
 using Pulse.Data.Entities;
+using AlertLimits = Pulse.Core.Alerts.AlertRules;
 
 namespace Pulse.Data;
 
@@ -39,6 +41,13 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
 
     /// <summary>Spending limits, one per project at most (decision 0026).</summary>
     public DbSet<Budget> Budgets => Set<Budget>();
+
+    /// <summary>Alert rules, their events and the webhook outbox (decision 0028).</summary>
+    public DbSet<AlertRule> AlertRules => Set<AlertRule>();
+
+    public DbSet<AlertEvent> AlertEvents => Set<AlertEvent>();
+
+    public DbSet<AlertDelivery> AlertDeliveries => Set<AlertDelivery>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -112,6 +121,8 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.HasOne<Project>().WithOne().HasForeignKey<Budget>(b => b.ProjectId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        ConfigureAlerts(modelBuilder);
+
         modelBuilder.Entity<AuditRecord>(entity =>
         {
             entity.ToTable("audit_entries", table =>
@@ -157,6 +168,61 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.Property(p => p.Model).HasMaxLength(128);
             entity.Property(p => p.InputPerMTok).HasColumnName("input_per_mtok").HasPrecision(12, 6);
             entity.Property(p => p.OutputPerMTok).HasColumnName("output_per_mtok").HasPrecision(12, 6);
+        });
+    }
+
+    private static void ConfigureAlerts(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AlertRule>(entity =>
+        {
+            entity.ToTable("alert_rules", table =>
+            {
+                table.HasCheckConstraint("ck_alert_rules_metric", "metric IN ('error_rate', 'cost', 'p95_latency', 'calls')");
+                table.HasCheckConstraint("ck_alert_rules_comparison", "comparison IN ('above', 'below')");
+                table.HasCheckConstraint("ck_alert_rules_state", "state IN ('ok', 'firing')");
+                table.HasCheckConstraint(
+                    "ck_alert_rules_window",
+                    string.Create(CultureInfo.InvariantCulture, $"window_minutes BETWEEN {AlertLimits.MinWindowMinutes} AND {AlertLimits.MaxWindowMinutes}"));
+                table.HasCheckConstraint("ck_alert_rules_threshold", "threshold >= 0 AND threshold <= 100000000");
+                table.HasCheckConstraint("ck_alert_rules_webhook_url", "webhook_url LIKE 'https://%'");
+            });
+            entity.HasIndex(r => r.ProjectId);
+            entity.Property(r => r.Name).HasMaxLength(AlertLimits.MaxNameLength);
+            entity.Property(r => r.Metric).HasMaxLength(16);
+            entity.Property(r => r.Comparison).HasMaxLength(8);
+            entity.Property(r => r.State).HasMaxLength(8);
+            entity.Property(r => r.WebhookUrl).HasMaxLength(WebhookAddressPolicy.MaxUrlLength);
+            entity.Property(r => r.SecretProtected).HasMaxLength(1024);
+            entity.HasOne<Project>().WithMany().HasForeignKey(r => r.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AlertEvent>(entity =>
+        {
+            entity.ToTable("alert_events", table =>
+                table.HasCheckConstraint("ck_alert_events_resolved", "(resolved_value IS NULL OR resolved_at IS NOT NULL) AND (resolved_at IS NULL OR resolved_at >= fired_at)"));
+            entity.HasIndex(e => new { e.ProjectId, e.FiredAt });
+            // At most one open event per rule: the evaluator's transitions can never open a second.
+            entity.HasIndex(e => e.RuleId).IsUnique().HasFilter("resolved_at IS NULL").HasDatabaseName("ux_alert_events_open");
+            entity.HasOne<AlertRule>().WithMany().HasForeignKey(e => e.RuleId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AlertDelivery>(entity =>
+        {
+            entity.ToTable("alert_deliveries", table =>
+            {
+                table.HasCheckConstraint("ck_alert_deliveries_kind", "kind IN ('firing', 'resolved', 'test')");
+                table.HasCheckConstraint("ck_alert_deliveries_status", "status IN ('pending', 'delivered', 'failed')");
+                table.HasCheckConstraint("ck_alert_deliveries_due", "(status = 'pending') = (next_attempt_at IS NOT NULL)");
+                table.HasCheckConstraint("ck_alert_deliveries_attempts", "attempts >= 0");
+            });
+            // The delivery loop reads due rows; the dashboard reads a rule's latest.
+            entity.HasIndex(d => d.NextAttemptAt).HasFilter("status = 'pending'").HasDatabaseName("ix_alert_deliveries_due");
+            entity.HasIndex(d => new { d.RuleId, d.CreatedAt });
+            entity.Property(d => d.Kind).HasMaxLength(8);
+            entity.Property(d => d.Status).HasMaxLength(16);
+            entity.Property(d => d.LastError).HasMaxLength(32);
+            entity.HasOne<AlertRule>().WithMany().HasForeignKey(d => d.RuleId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<AlertEvent>().WithMany().HasForeignKey(d => d.EventId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

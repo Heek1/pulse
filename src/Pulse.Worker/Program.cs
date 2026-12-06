@@ -1,4 +1,5 @@
 using Pulse.Data;
+using Pulse.Data.Alerts;
 using Pulse.Hosting;
 using Pulse.Worker;
 
@@ -26,6 +27,9 @@ builder.AddPulseServiceDefaults();
 builder.Services.AddPulseData(clientName: "pulse-worker");
 builder.Services.AddHostedService<PartitionMaintenanceService>();
 builder.Services.AddHostedService<BudgetGuardService>();
+builder.Services.AddPulseAlerts();
+builder.Services.AddHostedService<AlertEvaluationService>();
+builder.Services.AddHostedService<WebhookDeliveryService>();
 builder.Services.AddOptions<WorkerOptions>()
     .BindConfiguration(WorkerOptions.Section)
     .ValidateDataAnnotations()

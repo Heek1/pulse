@@ -28,26 +28,38 @@ public sealed class DataTestHost : IAsyncDisposable
 
     public FakeTimeProvider Time { get; }
 
-    public static async Task<DataTestHost> CreateAsync(InfrastructureFixture infrastructure, CancellationToken cancellationToken)
+    /// <param name="infrastructure">The shared containers.</param>
+    /// <param name="cancellationToken">Cancels the migration.</param>
+    /// <param name="configure">Adds further services, such as <c>AddPulseAlerts</c>.</param>
+    /// <param name="settings">Extra configuration values.</param>
+    public static async Task<DataTestHost> CreateAsync(
+        InfrastructureFixture infrastructure,
+        CancellationToken cancellationToken,
+        Action<IServiceCollection>? configure = null,
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         ArgumentNullException.ThrowIfNull(infrastructure);
         var database = await TestDatabase.CreateAsync(infrastructure);
         var time = new FakeTimeProvider(DefaultNow);
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Postgres"] = database.ConnectionString,
-                ["ConnectionStrings:Redis"] = infrastructure.RedisConnectionString,
-                ["Pulse:Redis:KeyPrefix"] = $"test-{Guid.NewGuid():N}:",
-            })
-            .Build();
+        var values = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Postgres"] = database.ConnectionString,
+            ["ConnectionStrings:Redis"] = infrastructure.RedisConnectionString,
+            ["Pulse:Redis:KeyPrefix"] = $"test-{Guid.NewGuid():N}:",
+        };
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            values[key] = value;
+        }
 
-        var services = new ServiceCollection()
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var collection = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IConfiguration>(configuration)
             .AddSingleton<TimeProvider>(time)
-            .AddPulseData("pulse-test")
-            .BuildServiceProvider();
+            .AddPulseData("pulse-test");
+        configure?.Invoke(collection);
+        var services = collection.BuildServiceProvider();
 
         await using (var scope = services.CreateAsyncScope())
         {
