@@ -141,6 +141,20 @@ describe("describeAuditEntry", () => {
     );
   });
 
+  it("reads budget changes with their limits and policy", () => {
+    const budget = (details: Record<string, string> | null, projectId = "p1") =>
+      say(entry(details === null ? "budget.removed" : "budget.updated", details, { projectId }));
+
+    expect(budget({ policy: "downgrade", monthlyUsd: "4400.00", dailyUsd: "150.00", downgrades: "openai/gpt-4.1 to gpt-5-mini" })).toBe(
+      "Set the budget of Support bot to $4,400 a month and $150 a day, switching to cheaper models once a limit is reached (openai/gpt-4.1 to gpt-5-mini)",
+    );
+    expect(budget({ policy: "block", dailyUsd: "12.50", downgrades: "3 pairs" }, "gone")).toBe(
+      "Set the budget to $12.50 a day, blocking model calls once a limit is reached",
+    );
+    expect(budget({ policy: "warn", monthlyUsd: "400.00" })).toBe("Set the budget of Support bot to $400 a month, warning once a limit is reached");
+    expect(budget(null)).toBe("Removed the budget of Support bot");
+  });
+
   it("names only what changed in a project", () => {
     const update = (details: Record<string, string>) => say(entry("project.updated", details, { projectId: "p1" }));
 
@@ -152,7 +166,7 @@ describe("describeAuditEntry", () => {
   });
 
   it("falls back to the action for what it does not know", () => {
-    expect(say(entry("budget.changed", { limit: "5" }))).toBe("budget.changed");
+    expect(say(entry("budget.paused", { limit: "5" }))).toBe("budget.paused");
     expect(say(entry("member.added", null))).toBe("Added @? as a member");
   });
 });

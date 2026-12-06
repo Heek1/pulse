@@ -1,0 +1,410 @@
+.loading {
+  display: grid;
+  gap: var(--space-5);
+}
+
+/* Where spend stands, in a sentence: the state's signal, then what it means. */
+.summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: var(--space-2) 0 var(--space-6);
+}
+
+.summaryText {
+  min-width: 0;
+}
+
+.headline {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.signal {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  transform: translateY(-2px);
+}
+
+.signal-none {
+  border: 2px solid var(--line-strong);
+}
+
+.signal-ok {
+  background: var(--pulse);
+}
+
+.signal-nearing {
+  background: var(--warn);
+  box-shadow: 0 0 0 4px var(--warn-dim);
+}
+
+.signal-exceeded {
+  background: var(--error);
+  box-shadow: 0 0 0 4px var(--error-dim);
+}
+
+.lede {
+  max-width: 72ch;
+  margin: var(--space-2) 0 0 calc(12px + var(--space-3));
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.stale {
+  opacity: 0.7;
+  transition: opacity 200ms ease-out;
+}
+
+/* The month and the day side by side, each with its cone. */
+.periods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-7);
+}
+
+.panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.panelHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.panelTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.panelDate {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.figures dt {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.figures dd {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+}
+
+.figure {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+
+.figureNote {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The owner's form. */
+.form {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 880px;
+}
+
+.limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  max-width: 560px;
+}
+
+.policies,
+.pairs {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.policies {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.policies .legend {
+  grid-column: 1 / -1;
+}
+
+.policy {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 6px var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition:
+    border-color 120ms var(--ease-out),
+    background-color 120ms var(--ease-out);
+}
+
+.policy:hover {
+  border-color: #5c5c60;
+}
+
+.policy:has(:checked) {
+  border-color: var(--pulse);
+  background: var(--pulse-dim);
+}
+
+.policy:has(:focus-visible) {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.radio {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--pulse);
+}
+
+.radio:focus-visible {
+  outline: none;
+}
+
+.policyName {
+  font-weight: 600;
+}
+
+.policySummary {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.hint {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.pairRows {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pairRow {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.3fr) minmax(0, 1.3fr) auto;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.pairField {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pairLabel {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.pairInput {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  transition: border-color 120ms var(--ease-out);
+}
+
+.pairInput:hover {
+  border-color: #5c5c60;
+}
+
+.pairInput:focus-visible {
+  border-color: var(--mint);
+  outline-offset: 1px;
+}
+
+.pairInput[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.removePair {
+  min-height: 40px;
+}
+
+.pairError,
+.error {
+  margin: 0;
+  color: #ff6961;
+  font-size: var(--text-xs);
+}
+
+.pairError {
+  grid-column: 1 / -1;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* What members see instead of the form. */
+.readOnly {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 72ch;
+  margin: 0;
+}
+
+.readOnly dt {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.readOnly dd {
+  margin: 4px 0 0;
+}
+
+.pairList {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ownersOnly {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.note {
+  max-width: 72ch;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 960px) {
+  .periods {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .summary {
+    flex-direction: column;
+  }
+
+  .headline {
+    font-size: var(--text-lg);
+  }
+
+  .lede {
+    margin-left: 0;
+  }
+
+  .panel {
+    padding: var(--space-4);
+  }
+
+  .figure {
+    font-size: var(--text-xl);
+  }
+
+  .policies,
+  .limits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pairRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .pairField:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .removePair {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+/* Model ids such as claude-sonnet-5-5 need the whole width on a phone. */
+@media (max-width: 480px) {
+  .pairRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stale,
+  .policy {
+    transition: none;
+  }
+}

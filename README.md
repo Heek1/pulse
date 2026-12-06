@@ -72,6 +72,9 @@ Please refund order 1182 to card <card:ffccijkmpd> and confirm to <email:onjkeoi
 - **Privacy Shield** shows what the SDK masked over the last day, week or
   month: each kind of personal data as a row of dots over time, and the span
   names where it entered the app.
+- **Budget Guard** shows what a project has spent today and this month, and a
+  cone of where spend is likely to end. Owners set the daily and monthly
+  limits and what the SDK does once one is reached.
 - **Keyboard first.** `Ctrl K` (`⌘K`) jumps to any page, project or pasted
   trace id, `/` searches, `J` and `K` move through requests or steps, `Enter`
   opens, `←` and `→` fold a step, and `Esc` goes back.

@@ -368,6 +368,8 @@
   .nav {
     justify-self: stretch;
     overflow-x: auto;
+    scrollbar-color: var(--line-strong) transparent;
+    scrollbar-width: thin;
   }
 
   .pills {

@@ -77,6 +77,18 @@ const EVENTS: readonly DemoEvent[] = [
     details: { login: "night-shift", role: "member" },
   },
   {
+    at: "2026-11-20T10:05:00.000Z",
+    byVisitor: true,
+    action: "budget.updated",
+    inProject: true,
+    details: {
+      dailyUsd: "150.00",
+      downgrades: "openai/gpt-4.1 to gpt-5-mini; anthropic/claude-sonnet-5-5 to claude-haiku-5-5",
+      monthlyUsd: "4400.00",
+      policy: "downgrade",
+    },
+  },
+  {
     at: "2026-11-28T09:15:00.000Z",
     byVisitor: true,
     action: "member.removed",

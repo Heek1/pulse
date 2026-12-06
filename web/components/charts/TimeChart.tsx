@@ -1,15 +1,9 @@
 "use client";
 
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useId, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Table } from "@/components/ui/Page";
 import { formatBucket, formatTick, niceTicks, timeTicks } from "@/lib/metrics";
+import { useWidth } from "@/lib/useWidth";
 import styles from "./TimeChart.module.css";
 
 export interface ChartSeries {
@@ -54,23 +48,6 @@ const RADIUS = 4;
 const TICK_ROOM = 84;
 /** Direct labels that would sit closer than this fall back to the legend. */
 const LABEL_ROOM = 14;
-
-/** Tracks an element's content width. */
-function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) {
-      return;
-    }
-
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry!.contentRect.width)));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
 
 /** A column with a rounded top and a square foot on the baseline. */
 function columnPath(left: number, top: number, width: number, base: number): string {

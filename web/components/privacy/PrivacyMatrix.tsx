@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useId, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Table } from "@/components/ui/Page";
 import { formatCount, formatWhole } from "@/lib/format";
 import { formatBucket, formatTick, timeTicks } from "@/lib/metrics";
 import { dotLevel, dotScale, type MatrixRow, type PrivacyMatrix as Matrix } from "@/lib/privacy";
+import { useWidth } from "@/lib/useWidth";
 import styles from "./PrivacyMatrix.module.css";
 
 const ROW = 24;
@@ -22,22 +23,6 @@ const FLOOR = [0, 2, 2.6, 3.2, 3.6] as const;
 interface Cell {
   row: number;
   column: number;
-}
-
-function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) {
-      return;
-    }
-
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry!.contentRect.width)));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
 }
 
 function radius(level: number, largest: number): number {

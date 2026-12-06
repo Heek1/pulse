@@ -11,6 +11,8 @@ import type {
   ApiKey,
   AuditCheck,
   AuditPage,
+  Budget,
+  BudgetResponse,
   CallStats,
   LatencyEstimate,
   Me,
@@ -34,6 +36,7 @@ import type {
   TraceTotals,
 } from "../api/types";
 import {
+  BUDGET_USD,
   costUsd,
   DAY_MS,
   findTrace,
@@ -49,6 +52,7 @@ import {
 } from "./simulator";
 import { verifyChain, type ChainEntry } from "../audit";
 import { auditEntryView, buildDemoChain } from "./audit";
+import { evaluateBudget, historyStart } from "./budget";
 import { simulateSwap, type SwapUsage } from "./modelSwap";
 import { DEMO_PRICES, findPrice } from "./prices";
 
@@ -79,6 +83,22 @@ export const DEMO_ME: Me = {
       projects: [{ id: PROJECT.id, name: PROJECT.name, slug: PROJECT.slug, retentionDays: PROJECT.retentionDays }],
     },
   ],
+};
+
+/**
+ * The demo project's budget: the simulated traffic costs a little under the
+ * monthly limit, so the month's forecast runs close to it and busy days near
+ * the daily one. Its audit entry is in ./audit.ts.
+ */
+export const DEMO_BUDGET: Budget = {
+  monthlyUsd: BUDGET_USD.monthly,
+  dailyUsd: BUDGET_USD.daily,
+  policy: "downgrade",
+  downgrades: [
+    { provider: "openai", from: "gpt-4.1", to: "gpt-5-mini" },
+    { provider: "anthropic", from: "claude-sonnet-5-5", to: "claude-haiku-5-5" },
+  ],
+  updatedAt: "2026-11-20T10:05:00.000Z",
 };
 
 const MEMBERS: Member[] = [
@@ -1178,6 +1198,34 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         },
       });
     },
+
+    async budget(projectId, signal): Promise<BudgetResponse> {
+      const now = begin(signal);
+      checkProject(projectId);
+      // Spend per hour since the API's history start, within retention; hours that can no longer change come from their summaries.
+      const tick = slicer(signal);
+      const spend = new Map<number, number>();
+      const oldest = Math.ceil((now - RETENTION_MS + 5 * MINUTE_MS) / HOUR_MS) * HOUR_MS;
+      for (let start = Math.max(historyStart(now), oldest); start < now; start += HOUR_MS) {
+        let bucket: Bucket | undefined;
+        if (start + HOUR_MS + 10 * MINUTE_MS <= now) {
+          bucket = await hourSummary(start, now, tick);
+        } else {
+          const into = new Map<number, Bucket>();
+          await collect(start, Math.min(start + HOUR_MS, now), now, HOUR_MS, into, tick);
+          bucket = into.get(start);
+        }
+
+        const cost = bucket?.get("")?.costUsd ?? 0;
+        if (cost > 0) {
+          spend.set(start, cost);
+        }
+      }
+
+      return { budget: DEMO_BUDGET, status: evaluateBudget(now, spend, DEMO_BUDGET.dailyUsd, DEMO_BUDGET.monthlyUsd) };
+    },
+    saveBudget: async () => readOnly(),
+    removeBudget: async () => readOnly(),
 
     async prices(signal): Promise<PriceList> {
       const now = begin(signal);
