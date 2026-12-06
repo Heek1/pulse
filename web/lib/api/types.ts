@@ -371,3 +371,85 @@ export interface ModelSwapQuery {
   from?: string;
   to?: string;
 }
+
+// --- Budget Guard (docs/decisions/0026) -------------------------------------------------
+
+/** What the SDK does once a period's spend reaches its limit. */
+export type BudgetPolicy = "warn" | "downgrade" | "block";
+export const BUDGET_POLICIES: readonly BudgetPolicy[] = ["warn", "downgrade", "block"];
+
+/** How a period stands against its limit: always "ok" without one. */
+export type BudgetState = "ok" | "nearing" | "exceeded";
+
+export type BudgetPeriod = "day" | "month";
+
+/** A model and the cheaper one of the same provider the SDK calls instead. */
+export interface ModelDowngrade {
+  provider: string;
+  from: string;
+  to: string;
+}
+
+export interface Budget {
+  /** Limits in US dollars; at least one is set. */
+  monthlyUsd: number | null;
+  dailyUsd: number | null;
+  policy: BudgetPolicy;
+  /** Kept whatever the policy; the SDK receives them only with "downgrade". */
+  downgrades: ModelDowngrade[];
+  updatedAt: string;
+}
+
+/** What had been spent since the start of the period by `at`. */
+export interface SpendPoint {
+  at: string;
+  spentUsd: number;
+}
+
+/** What will have been spent by `at`: the 10th percentile, the expectation and the 90th. */
+export interface ConePoint {
+  at: string;
+  lowUsd: number;
+  midUsd: number;
+  highUsd: number;
+}
+
+/** A UTC day or month: spend so far, the limit and where the period is heading. */
+export interface BudgetPeriodStatus {
+  start: string;
+  end: string;
+  spentUsd: number;
+  limitUsd: number | null;
+  state: BudgetState;
+  /** Where the period is expected to end, and the 10th to 90th percentile of it. */
+  lowUsd: number;
+  midUsd: number;
+  highUsd: number;
+  /** Spend so far at every hour (day) or midnight (month) from the start, then now. */
+  actual: SpendPoint[];
+  /** From now to the end of the period, at the same steps. */
+  cone: ConePoint[];
+}
+
+export interface BudgetStatus {
+  evaluatedAt: string;
+  /** The worse of the two periods. */
+  state: BudgetState;
+  /** The period that set the state; null when both are "ok". */
+  period: BudgetPeriod | null;
+  day: BudgetPeriodStatus;
+  month: BudgetPeriodStatus;
+}
+
+/** The budget (null without one) and where spend stands either way. */
+export interface BudgetResponse {
+  budget: Budget | null;
+  status: BudgetStatus;
+}
+
+export interface BudgetInput {
+  monthlyUsd: number | null;
+  dailyUsd: number | null;
+  policy: BudgetPolicy;
+  downgrades: ModelDowngrade[];
+}

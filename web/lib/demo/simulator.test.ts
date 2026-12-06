@@ -169,7 +169,7 @@ describe("the simulator", () => {
     expect(llmCalls(plansIn(DAY, 1440)).some((step) => step.durationMs >= 30_000)).toBe(true);
   });
 
-  it("costs a little under the monthly budget and around the daily one", () => {
+  it("costs about the monthly budget and around the daily one", () => {
     let week = 0;
     const daily: number[] = [];
     for (let day = 0; day < 7; day++) {
@@ -181,10 +181,10 @@ describe("the simulator", () => {
       week += cost;
     }
 
-    const month = (week / 7) * 30;
-    expect(month / BUDGET_USD.monthly).toBeGreaterThan(0.85);
-    expect(month / BUDGET_USD.monthly).toBeLessThan(1);
-    expect(Math.max(...daily) / BUDGET_USD.daily).toBeGreaterThan(0.9);
+    const month = (week / 7) * 31;
+    expect(month / BUDGET_USD.monthly).toBeGreaterThan(0.95);
+    expect(month / BUDGET_USD.monthly).toBeLessThan(1.1);
+    expect(Math.max(...daily) / BUDGET_USD.daily).toBeGreaterThan(1);
   });
 });
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Logo } from "@/components/brand/Logo";
 import { CommandPalette } from "@/components/palette/CommandPalette";
 import { findProject, useMe } from "@/components/providers/MeProvider";
@@ -16,16 +16,36 @@ export const LAST_PROJECT_KEY = "pulse:last-project";
 
 function ProjectNav({ projectId }: { projectId: string }) {
   const pathname = usePathname();
+  const nav = useRef<HTMLElement>(null);
+
+  // On a phone the pills scroll sideways; bring the current one into view.
+  useEffect(() => {
+    const frame = nav.current;
+    const pill = frame?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!frame || !pill || frame.scrollWidth <= frame.clientWidth) {
+      return;
+    }
+
+    const room = frame.getBoundingClientRect();
+    const box = pill.getBoundingClientRect();
+    if (box.right > room.right) {
+      frame.scrollLeft += box.right - room.right + 16;
+    } else if (box.left < room.left) {
+      frame.scrollLeft -= room.left - box.left + 16;
+    }
+  }, [pathname]);
+
   const items = [
     { href: `/projects/${projectId}/traces`, label: "Traces" },
     { href: `/projects/${projectId}/models`, label: "Models" },
     { href: `/projects/${projectId}/ask`, label: "Ask" },
     { href: `/projects/${projectId}/privacy`, label: "Privacy" },
+    { href: `/projects/${projectId}/budget`, label: "Budget" },
     { href: `/projects/${projectId}/settings`, label: "Settings" },
   ];
 
   return (
-    <nav className={styles.nav} aria-label="Project">
+    <nav ref={nav} className={styles.nav} aria-label="Project">
       <ul className={styles.pills}>
         {items.map((item) => {
           const current = pathname === item.href || pathname.startsWith(`${item.href}/`);

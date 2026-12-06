@@ -133,4 +133,16 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(matrix.getByText("Phone numbers")).toBeVisible();
     await expect(page.getByRole("list", { name: "Kinds masked in chat" })).toContainText("Email addresses");
   });
+
+  await test.step("Budget Guard takes a limit and a policy", async () => {
+    await project.getByRole("link", { name: "Budget" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Budget Guard" })).toBeVisible();
+    await expect(page.getByText("No budget yet.")).toBeVisible();
+    await page.getByLabel("Daily limit, US$").fill("5");
+    await page.getByRole("radio", { name: /^Block/ }).check();
+    await page.getByRole("button", { name: "Set budget" }).click();
+    await expect(page.getByText("Budget saved. The SDK applies it within 30 seconds.")).toBeVisible();
+    await expect(page.getByText("Spend is on track.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save budget" })).toBeDisabled();
+  });
 });

@@ -1,4 +1,5 @@
 import type { AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
+import { formatCost } from "./format";
 
 /**
  * The audit log's hash chain as the API computes it (docs/decisions/0024): each
@@ -135,6 +136,22 @@ export async function verifyChain(entries: readonly ChainEntry[], head: AuditHea
 
 const days = (value: string | undefined) => (value === "1" ? "1 day" : `${value ?? "?"} days`);
 const roleOf = (value: string | undefined) => (value === "owner" ? "an owner" : "a member");
+const usd = (value: string) => (Number.isFinite(Number(value)) ? formatCost(Number(value)) : `$${value}`);
+const POLICY_PHRASE: Readonly<Record<string, string>> = {
+  warn: "warning once a limit is reached",
+  downgrade: "switching to cheaper models once a limit is reached",
+  block: "blocking model calls once a limit is reached",
+};
+
+/** A budget change: "$400 a month and $25 a day, switching to cheaper models … (openai/gpt-4.1 to gpt-4.1-mini)". */
+function budgetText(d: Readonly<Record<string, string>>): string {
+  const limits = [d.monthlyUsd && `${usd(d.monthlyUsd)} a month`, d.dailyUsd && `${usd(d.dailyUsd)} a day`]
+    .filter(Boolean)
+    .join(" and ");
+  const policy = POLICY_PHRASE[d.policy ?? ""] ?? `with the policy “${d.policy ?? "?"}”`;
+  const pairs = d.policy === "downgrade" && d.downgrades ? ` (${d.downgrades})` : "";
+  return `${limits || "no limit"}, ${policy}${pairs}`;
+}
 
 /** What an entry did, in a sentence; `projectName` names projects the reader can see. */
 export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) => string | undefined): string {
@@ -172,6 +189,10 @@ export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) 
       return `Created ${key}${inProject}`;
     case "key.revoked":
       return `Revoked ${key}${inProject}`;
+    case "budget.updated":
+      return `Set the budget${project === undefined ? "" : ` of ${project}`} to ${budgetText(d)}`;
+    case "budget.removed":
+      return `Removed the budget${project === undefined ? "" : ` of ${project}`}`;
     default:
       return entry.action;
   }

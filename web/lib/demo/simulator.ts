@@ -231,11 +231,12 @@ export function costUsd(model: string, inputTokens: number, outputTokens: number
 }
 
 /**
- * The demo project's budget. The simulated traffic costs a little under this
- * each month, so the forecast runs close to the limit and busy days go over
- * the daily one: Budget Guard (Milestone 5) has something to act on.
+ * The demo project's budget. The simulated traffic costs a little more than
+ * this in a month, so the month's forecast runs just over the limit, and busy
+ * weekdays use up the daily one in the evening (UTC): Budget Guard has
+ * something to act on.
  */
-export const BUDGET_USD = { monthly: 4_500, daily: 160 } as const;
+export const BUDGET_USD = { monthly: 4_400, daily: 150 } as const;
 
 const RATE_LIMITED: Readonly<Record<string, string>> = {
   openai: "RateLimitError: Error code: 429 - Rate limit reached for requests",

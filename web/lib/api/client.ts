@@ -199,6 +199,9 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
       get(path`/v1/projects/${id}/metrics/privacy` + queryString({ ...query }), signal),
     modelSwap: (id, query: ModelSwapQuery, signal) =>
       get(path`/v1/projects/${id}/simulations/model-swap` + queryString({ ...query }), signal),
+    budget: (id, signal) => get(path`/v1/projects/${id}/budget`, signal),
+    saveBudget: (id, input) => request("PUT", path`/v1/projects/${id}/budget`, input),
+    removeBudget: (id) => request("DELETE", path`/v1/projects/${id}/budget`),
     prices: (signal) => get("/v1/prices", signal),
   };
 }

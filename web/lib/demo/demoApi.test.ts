@@ -45,10 +45,10 @@ describe("the demo workspace", () => {
 
   it("keeps an audit log whose chain verifies", async () => {
     const first = await api.audit(DEMO_ORGANIZATION_ID, { limit: 4 });
-    expect(first.items.map((e) => e.seq)).toEqual([10, 9, 8, 7]);
-    expect(first.nextBefore).toBe(7);
-    const rest = await api.audit(DEMO_ORGANIZATION_ID, { before: 7 });
-    expect(rest.items.map((e) => e.seq)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(first.items.map((e) => e.seq)).toEqual([11, 10, 9, 8]);
+    expect(first.nextBefore).toBe(8);
+    const rest = await api.audit(DEMO_ORGANIZATION_ID, { before: 8 });
+    expect(rest.items.map((e) => e.seq)).toEqual([7, 6, 5, 4, 3, 2, 1]);
     expect(rest.nextBefore).toBeNull();
     expect(rest.items.at(-1)).toMatchObject({ action: "organization.created", actor: { id: "demo-visitor", login: "visitor" } });
     // Every key the demo shows was created in the log, by its own name.
@@ -58,8 +58,8 @@ describe("the demo workspace", () => {
     const check = await api.verifyAudit(DEMO_ORGANIZATION_ID);
     expect(check).toEqual({
       intact: true,
-      entries: 10,
-      head: { seq: 10, hash: first.items[0]!.hash },
+      entries: 11,
+      head: { seq: 11, hash: first.items[0]!.hash },
       broken: null,
       checkedAt: iso(NOW),
     });
@@ -85,6 +85,8 @@ describe("the demo workspace", () => {
       api.updateProject(P, { name: "Renamed" }),
       api.createKey(P, "New key"),
       api.revokeKey(P, "key-production"),
+      api.saveBudget(P, { monthlyUsd: 100, dailyUsd: null, policy: "warn", downgrades: [] }),
+      api.removeBudget(P),
     ];
 
     for (const write of writes) {
@@ -531,5 +533,44 @@ describe("the demo's model swap simulator", () => {
     expect(
       (await failure(api.modelSwap(P, { ...nano, from: iso(NOW - 32 * DAY_MS), to: iso(NOW) }))).field("from"),
     ).toMatch(/31 days/);
+  });
+});
+
+describe("the demo's budget", () => {
+  it("forecasts the month just over its limit from the simulated spend", async () => {
+    const { budget, status } = await api.budget(P);
+
+    expect(budget).toMatchObject({ monthlyUsd: 4400, dailyUsd: 150, policy: "downgrade" });
+    expect(budget!.downgrades.length).toBeGreaterThan(0);
+    for (const pair of budget!.downgrades) {
+      expect(PRICES[pair.from]?.provider).toBe(pair.provider);
+      expect(PRICES[pair.to]?.provider).toBe(pair.provider);
+    }
+
+    expect(status.evaluatedAt).toBe(iso(NOW));
+    expect(status.month).toMatchObject({ start: "2026-12-01T00:00:00.000Z", end: "2027-01-01T00:00:00.000Z", limitUsd: 4400 });
+    expect(status.day).toMatchObject({ start: "2026-12-02T00:00:00.000Z", limitUsd: 150 });
+    // The simulated traffic costs a little more than the monthly budget: the month is heading over it.
+    expect(status.month.midUsd).toBeGreaterThan(4400);
+    expect(status.month.midUsd / 4400).toBeLessThan(1.1);
+    expect(status).toMatchObject({ state: "nearing", period: "month" });
+    expect(status.month.lowUsd).toBeLessThanOrEqual(status.month.midUsd);
+    expect(status.month.highUsd).toBeGreaterThan(status.month.midUsd);
+
+    for (const period of [status.day, status.month]) {
+      expect(period.actual.at(-1)).toEqual({ at: iso(NOW), spentUsd: period.spentUsd });
+      expect(period.cone[0]).toEqual({ at: iso(NOW), lowUsd: period.spentUsd, midUsd: period.spentUsd, highUsd: period.spentUsd });
+      expect(period.cone.at(-1)!.at).toBe(period.end);
+    }
+  });
+
+  it("counts the same spend as the model metrics", async () => {
+    const today = Date.UTC(2026, 11, 2);
+    const { status } = await api.budget(P);
+    const metrics = await api.modelMetrics(P, { from: iso(today), to: iso(NOW), interval: "1h" });
+
+    expect(status.day.spentUsd).toBeGreaterThan(0);
+    expect(status.day.spentUsd).toBeCloseTo(metrics.totals.costUsd, 4);
+    expect(status.month.spentUsd).toBeGreaterThan(status.day.spentUsd);
   });
 });

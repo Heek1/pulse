@@ -3,6 +3,8 @@ import type {
   AuditCheck,
   AuditPage,
   AuditQuery,
+  BudgetInput,
+  BudgetResponse,
   CreatedApiKey,
   Me,
   Member,
@@ -59,5 +61,10 @@ export interface PulseApi {
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
   privacyMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<PrivacyMetrics>;
   modelSwap(projectId: string, query: ModelSwapQuery, signal?: AbortSignal): Promise<ModelSwap>;
+
+  budget(projectId: string, signal?: AbortSignal): Promise<BudgetResponse>;
+  saveBudget(projectId: string, input: BudgetInput): Promise<BudgetResponse>;
+  removeBudget(projectId: string): Promise<void>;
+
   prices(signal?: AbortSignal): Promise<PriceList>;
 }
