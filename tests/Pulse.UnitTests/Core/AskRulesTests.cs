@@ -35,7 +35,7 @@ public sealed class AskRulesTests
         var query = result.Query.ShouldNotBeNull();
         query.Tags.ShouldBe(["beta", "eu"]);
         (query with { Tags = [] }).ShouldBe(new AskQuery(
-            "7d", "error", "openai", "gpt-4.1-mini", "user-42", "s-1", [], "answer_ticket", 2000, 0.05, "slowest", "total", 5) with { Tags = [] });
+            "7d", "error", "openai", "gpt-4.1-mini", "user-42", "s-1", [], "answer_ticket", 2000, 0.05, "slowest", "total", 5));
     }
 
     [Fact]
