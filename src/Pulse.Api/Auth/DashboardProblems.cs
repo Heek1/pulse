@@ -102,6 +102,12 @@ internal static class DashboardProblems
         "Limit reached.",
         $"At most {limit} {what}.");
 
+    public static ProblemDetails AlertTestsLimited(int perHour) => Create(
+        StatusCodes.Status429TooManyRequests,
+        "rate_limited",
+        "Too many tests.",
+        $"At most {perHour} tests per alert rule an hour. The deliveries list shows how the last ones went.");
+
     public static ProblemDetails GitHubDisabled() => Create(
         StatusCodes.Status404NotFound,
         "github_sign_in_disabled",

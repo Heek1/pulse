@@ -33,8 +33,11 @@ request really came from their Pulse and is not an old one replayed.
   round locks the enabled rules with `FOR UPDATE SKIP LOCKED`, so several
   workers share the work and never evaluate a rule twice. A rule that starts
   breaching opens an alert event (fired at, value); one that stops breaching,
-  or runs out of data, resolves it. Both transitions, and nothing else, queue a
-  webhook.
+  or runs out of data, resolves it. Both transitions queue a webhook. So does
+  an owner turning off, or changing the condition of, a firing rule: its event
+  is closed and an `alert.resolved` without a value is queued, so a receiver
+  is not left with an incident that never ends. Removing a rule removes its
+  history and sends nothing more.
 - **Webhooks go through an outbox.** The event and its delivery row are written
   in the same transaction as the rule's new state, so a crash cannot lose a
   delivery or send one for a state that was never saved. A delivery loop picks

@@ -118,3 +118,48 @@ internal static class Input
 
     public static string RoleName(MembershipRole role) => role == MembershipRole.Owner ? "owner" : "member";
 }
+
+/// <summary>An alert rule to create or replace (decision 0028); <c>enabled</c> defaults to true, or stays as it was.</summary>
+internal sealed record AlertRuleRequest(
+    string? Name, string? Metric, string? Comparison, double? Threshold, int? WindowMinutes, string? WebhookUrl, bool? Enabled);
+
+/// <summary>A rule and where it stands. <c>webhookUrl</c> is null for members: its path can hold a token.</summary>
+internal sealed record AlertRuleView(
+    Guid Id,
+    string Name,
+    string Metric,
+    string Comparison,
+    double Threshold,
+    int WindowMinutes,
+    string? WebhookUrl,
+    string WebhookHost,
+    bool Enabled,
+    string State,
+    DateTimeOffset StateSince,
+    double? LastValue,
+    DateTimeOffset? EvaluatedAt,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);
+
+internal sealed record AlertEventView(Guid Id, Guid RuleId, DateTimeOffset FiredAt, double FiredValue, DateTimeOffset? ResolvedAt, double? ResolvedValue);
+
+internal sealed record AlertDeliveryView(
+    Guid Id,
+    Guid RuleId,
+    Guid? EventId,
+    string Kind,
+    string Status,
+    int Attempts,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastAttemptAt,
+    DateTimeOffset? NextAttemptAt,
+    int? LastStatusCode,
+    string? LastError);
+
+internal sealed record AlertsResponse(
+    IReadOnlyList<AlertRuleView> Rules, IReadOnlyList<AlertEventView> Events, IReadOnlyList<AlertDeliveryView> Deliveries, int MaxRules);
+
+/// <summary>A rule with its signing secret, shown only in this response.</summary>
+internal sealed record AlertSecretResponse(AlertRuleView Rule, string Secret);
+
+internal sealed record QueuedDelivery(Guid DeliveryId);

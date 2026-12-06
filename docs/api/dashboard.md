@@ -80,7 +80,8 @@ above that). An organisation always keeps at least one owner.
 Every change above is recorded in the organisation's audit log, in the same
 transaction as the change: organisation created or renamed, member added, role
 changed, member removed (or left), project created or updated, key created or
-revoked, budget set or removed, from the dashboard or the `create-key` command. A change that does
+revoked, budget set or removed, alert rule created, changed, removed or given a new secret,
+from the dashboard or the `create-key` command. A change that does
 nothing (the same name again, a key already revoked) records nothing. Entries
 form a hash chain: each holds the SHA-256 of the one before, so editing,
 removing or reordering an entry shows up
@@ -112,6 +113,11 @@ never a key. A `budget.updated` entry holds the budget as it now is:
 `policy`, `monthlyUsd` and `dailyUsd` when set, and `downgrades` as
 `openai/gpt-4.1 to gpt-4.1-mini; …` (or `"20 pairs"` when the list is too long
 for an entry).
+`alert.created` holds the rule (`name`, `metric`, `comparison`, `threshold`,
+`windowMinutes`, `enabled` and `webhookHost`, the webhook's host only, since
+its path can hold a token); `alert.updated` the rule's name and what changed;
+`alert.removed` and `alert.secret_rotated` its name. Their `subject` is the
+rule's id.
 
 ```json
 GET /v1/organizations/0193…/audit/verify
@@ -191,6 +197,147 @@ GET /v1/projects/0193…/budget
   period at the same steps.
 - Spend is the cost of model calls from the price list, so calls to models
   without a price do not count, and it trails the calls by seconds.
+
+## Alerts
+
+Rules that watch a project's numbers and call a webhook when one crosses a
+threshold, and again when it is back
+([decision 0028](../decisions/0028-alerts-with-signed-webhooks.md)). Members
+read the rules, their events and their deliveries; owners change them. The
+workers evaluate every enabled rule every 30 seconds and send the webhooks;
+the API never makes an outbound request.
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /v1/projects/{id}/alerts` | member | The rules, the events of the last 30 days (and any still open), the latest 100 deliveries, and `maxRules` |
+| `POST /v1/projects/{id}/alerts` | owner | Adds a rule (`201`) with its signing secret, shown in this response only |
+| `PUT /v1/projects/{id}/alerts/{ruleId}` | owner | Replaces the rule's settings; answers with the rule |
+| `DELETE /v1/projects/{id}/alerts/{ruleId}` | owner | Removes the rule with its events and deliveries (`204`, idempotent) |
+| `POST /v1/projects/{id}/alerts/{ruleId}/secret` | owner | A new signing secret, shown once; the old one stops working at once |
+| `POST /v1/projects/{id}/alerts/{ruleId}/test` | owner | Queues an `alert.test` delivery (`202 {"deliveryId": …}`); at most 5 per rule an hour |
+
+```json
+POST /v1/projects/0193…/alerts
+{ "name": "Checkout errors", "metric": "error_rate", "comparison": "above",
+  "threshold": 3, "windowMinutes": 10, "webhookUrl": "https://hooks.example.com/pulse" }
+
+201 {
+  "rule": {
+    "id": "0193…", "name": "Checkout errors", "metric": "error_rate", "comparison": "above",
+    "threshold": 3, "windowMinutes": 10,
+    "webhookUrl": "https://hooks.example.com/pulse", "webhookHost": "hooks.example.com",
+    "enabled": true, "state": "ok", "stateSince": "2026-12-06T12:00:00+00:00",
+    "lastValue": null, "evaluatedAt": null,
+    "createdAt": "2026-12-06T12:00:00+00:00", "updatedAt": "2026-12-06T12:00:00+00:00"
+  },
+  "secret": "pulse_whsec_3q2-…"
+}
+```
+
+- **`metric`** over the last `windowMinutes` (1–1,440) of the project's calls:
+  `error_rate` (% of calls that failed, 0–100), `cost` (US dollars, 0–1,000,000),
+  `p95_latency` (milliseconds, 0–3,600,000) or `calls` (a whole number). Two
+  decimals at most. Error rate and p95 latency need at least 10 calls in the
+  window; with fewer, the rule has no value and does not fire.
+- **`comparison`** is `above` or `below`. "No traffic for 10 minutes" is
+  `calls` `below` `1` over `10`.
+- **`webhookUrl`** is `https://` only, without a user name or password, and not
+  an address that is private, local or reserved. The workers check every
+  address the host resolves to again before each attempt (see
+  [Configuration](#configuration) for receivers on your own network). Members
+  see `webhookUrl` as `null`, and `webhookHost` only.
+- **`enabled`** defaults to `true`; on `PUT`, leaving it out keeps it.
+- A project holds at most 20 rules (`409 limit_reached`).
+- **`state`** is `ok` or `firing`, since `stateSince`; `lastValue` is what the
+  last evaluation saw (`null` with too few calls). Turning off, or changing the
+  condition of, a firing rule closes its event and queues an `alert.resolved`
+  delivery without a value; the rule is evaluated afresh in the next round.
+  Renaming it or changing its webhook leaves it as it is.
+
+```json
+GET /v1/projects/0193…/alerts
+200 {
+  "rules": [ { "id": "0193…", "state": "firing", "lastValue": 4.2, "…": "…" } ],
+  "events": [ { "id": "0193…", "ruleId": "0193…", "firedAt": "…", "firedValue": 4.2,
+                "resolvedAt": null, "resolvedValue": null } ],
+  "deliveries": [ { "id": "0193…", "ruleId": "0193…", "eventId": "0193…", "kind": "firing",
+                    "status": "pending", "attempts": 1, "createdAt": "…", "lastAttemptAt": "…",
+                    "nextAttemptAt": "…", "lastStatusCode": 503, "lastError": "http_status" } ],
+  "maxRules": 20
+}
+```
+
+A delivery is `pending` until it is `delivered` (the receiver answered `2xx`)
+or `failed`: after a failed attempt it is tried again 30 seconds, 2, 10 and
+30 minutes, then 2 hours later, and the sixth failure gives up. `lastError`
+is one of `invalid_url`, `blocked_address` (the host resolved to an address
+webhooks may not reach), `dns`, `connect`, `tls`, `timeout` (10 seconds),
+`redirect` (a `3xx`, never followed), `http_status` (with `lastStatusCode`)
+or `secret` (rotate the secret). The receiver's response body is never read.
+
+### Webhooks
+
+Each delivery is a `POST` of JSON, at most 16 KiB, with these headers:
+
+| Header | Value |
+|---|---|
+| `Pulse-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>." + body, keyed with the rule's secret>` |
+| `Pulse-Delivery` | The delivery's id: the same on every retry, so a receiver can drop one it already handled |
+| `Pulse-Event` | `alert.firing`, `alert.resolved` or `alert.test` |
+| `Content-Type` | `application/json; charset=utf-8` |
+| `User-Agent` | `Pulse-Webhook/1` |
+
+```json
+{
+  "type": "alert.firing",
+  "deliveryId": "0193a7c2-…",
+  "createdAt": "2026-12-06T12:00:00+00:00",
+  "text": "Checkout errors is firing in Shop: error rate above 3% over the last 10 minutes, now 4.2%.",
+  "project": { "id": "0193…", "name": "Shop" },
+  "rule": { "id": "0193…", "name": "Checkout errors", "metric": "error_rate",
+            "comparison": "above", "threshold": 3, "windowMinutes": 10 },
+  "value": 4.2,
+  "firedAt": "2026-12-06T12:00:00+00:00",
+  "resolvedAt": null
+}
+```
+
+`text` is a sentence a chat tool can post as it is. Check the signature over
+the raw body before parsing it, compare in constant time, and refuse a
+timestamp more than five minutes from your clock. More than one `v1=` may
+appear; accept the request if any matches. With the secret
+`pulse_whsec_test`, the body `{"type":"alert.test"}` and `t=1733500000`, the
+signature is `v1=a04be9901f823561fff73fb8f0ed09d255f5755a60312884147b0c9a2063df0c`.
+
+```python
+import hashlib, hmac, time
+
+def verify(header: str, secret: str, body: bytes, tolerance: int = 300) -> bool:
+    parts = [part.split("=", 1) for part in header.split(",") if "=" in part]
+    timestamp = next((value for key, value in parts if key == "t"), "")
+    if not timestamp.isdigit() or abs(time.time() - int(timestamp)) > tolerance:
+        return False
+    expected = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, value) for key, value in parts if key == "v1")
+```
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+// body: the raw request body as a Buffer, before any JSON parsing.
+export function verify(header, secret, body, toleranceSeconds = 300) {
+  const parts = header.split(",").map((part) => part.split("="));
+  const timestamp = parts.find(([key]) => key === "t")?.[1] ?? "";
+  if (!/^\d+$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > toleranceSeconds) return false;
+  const expected = createHmac("sha256", secret).update(`${timestamp}.`).update(body).digest();
+  return parts
+    .filter(([key]) => key === "v1")
+    .some(([, value]) => {
+      const given = Buffer.from(value ?? "", "hex");
+      return given.length === expected.length && timingSafeEqual(given, expected);
+    });
+}
+```
 
 ## Traces and metrics
 
@@ -511,6 +658,7 @@ Every `POST`, `PUT`, `PATCH` and `DELETE` must:
 | `Pulse:Auth:GitHub:ClientSecret` | `Pulse__Auth__GitHub__ClientSecret` | Never commit it. |
 | `Pulse:Auth:GitHub:AuthorizationEndpoint`, `TokenEndpoint`, `UserInformationEndpoint` | `Pulse__Auth__GitHub__…` | Defaults to github.com; set for GitHub Enterprise Server |
 | `Pulse:Auth:AllowedLogins` | `Pulse__Auth__AllowedLogins__0`, `__1`, … | Optional allow-list of GitHub logins |
+| `Pulse:Alerts:AllowedNetworks` | `Pulse__Alerts__AllowedNetworks__0`, `__1`, … | Networks, in CIDR (`10.20.0.0/16`), that webhooks may reach although they are private, local or reserved: for receivers on your own network. Empty by default. Set the same list on the API and the workers. |
 
 Register the OAuth App at GitHub → Settings → Developer settings → OAuth Apps
 with the callback URL `{PublicUrl}/auth/github/callback`. The API refuses to
@@ -574,7 +722,13 @@ else an owner first.
 
 ### limit_reached
 
-`409`: one of the limits above is reached; for keys, revoke one first.
+`409`: one of the limits above is reached; for keys, revoke one first; for
+alert rules, remove one first.
+
+### rate_limited
+
+`429`: too many tests of one alert rule in the last hour. The deliveries list
+shows how the last ones went.
 
 ### github_sign_in_disabled
 

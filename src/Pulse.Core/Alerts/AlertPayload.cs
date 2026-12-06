@@ -89,11 +89,12 @@ public static class AlertPayloads
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(rule);
         var condition = Condition(rule);
-        var now = value is { } v ? Format(rule.Metric, v) : "not enough data";
+        // Without a value (too little data, or the rule was turned off or changed) the sentence ends at the condition.
+        var now = value is { } v ? $", now {Format(rule.Metric, v)}" : string.Empty;
         var sentence = kind switch
         {
-            AlertDeliveryKind.Firing => $"{rule.Name} is firing in {project.Name}: {condition}, now {now}.",
-            AlertDeliveryKind.Resolved => $"{rule.Name} resolved in {project.Name}: {condition} no longer holds, now {now}.",
+            AlertDeliveryKind.Firing => $"{rule.Name} is firing in {project.Name}: {condition}{now}.",
+            AlertDeliveryKind.Resolved => $"{rule.Name} resolved in {project.Name}: {condition} no longer holds{now}.",
             _ => $"Test from Pulse for {rule.Name} in {project.Name}: {condition}.",
         };
         return sentence;

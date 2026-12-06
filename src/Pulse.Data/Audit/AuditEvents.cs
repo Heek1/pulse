@@ -71,5 +71,56 @@ public static class AuditEvents
 
     public static AuditEvent BudgetRemoved(Guid projectId) => new(AuditActions.BudgetRemoved, projectId);
 
+    /// <summary>
+    /// A new alert rule as it was saved (decision 0028). The webhook is recorded
+    /// by its host only: a URL's path can hold a token, and every member reads the log.
+    /// </summary>
+    public static AuditEvent AlertCreated(AlertRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        return new AuditEvent(AuditActions.AlertCreated, rule.ProjectId, rule.Id.ToString(), AlertDetails(rule));
+    }
+
+    /// <summary>
+    /// An alert rule's changed settings: only the values that changed, as they are
+    /// now, and its name. A webhook moved to another path on the same host is
+    /// recorded by that host too.
+    /// </summary>
+    public static AuditEvent AlertUpdated(AlertRule before, AlertRule after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        var previous = AlertDetails(before);
+        var details = AlertDetails(after)
+            .Where(pair => pair.Key == "name"
+                || (pair.Key == "webhookHost" && before.WebhookUrl != after.WebhookUrl)
+                || previous[pair.Key] != pair.Value)
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        return new AuditEvent(AuditActions.AlertUpdated, after.ProjectId, after.Id.ToString(), details);
+    }
+
+    public static AuditEvent AlertRemoved(AlertRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        return new AuditEvent(AuditActions.AlertRemoved, rule.ProjectId, rule.Id.ToString(), new Dictionary<string, string> { ["name"] = rule.Name });
+    }
+
+    public static AuditEvent AlertSecretRotated(AlertRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        return new AuditEvent(AuditActions.AlertSecretRotated, rule.ProjectId, rule.Id.ToString(), new Dictionary<string, string> { ["name"] = rule.Name });
+    }
+
+    private static Dictionary<string, string> AlertDetails(AlertRule rule) => new()
+    {
+        ["name"] = rule.Name,
+        ["metric"] = rule.Metric,
+        ["comparison"] = rule.Comparison,
+        ["threshold"] = rule.Threshold.ToString(CultureInfo.InvariantCulture),
+        ["windowMinutes"] = rule.WindowMinutes.ToString(CultureInfo.InvariantCulture),
+        ["webhookHost"] = Uri.TryCreate(rule.WebhookUrl, UriKind.Absolute, out var url) ? url.Authority : string.Empty,
+        ["enabled"] = rule.Enabled ? "true" : "false",
+    };
+
     private static string Usd(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
 }
