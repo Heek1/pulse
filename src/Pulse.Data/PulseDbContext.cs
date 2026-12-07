@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Pulse.Core.Alerts;
 using Pulse.Core.Budgets;
+using Pulse.Core.Replay;
 using Pulse.Core.Retention;
 using Pulse.Data.Entities;
 using AlertLimits = Pulse.Core.Alerts.AlertRules;
@@ -48,6 +49,9 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
     public DbSet<AlertEvent> AlertEvents => Set<AlertEvent>();
 
     public DbSet<AlertDelivery> AlertDeliveries => Set<AlertDelivery>();
+
+    /// <summary>Each project's own provider keys for Replay, encrypted (decision 0035).</summary>
+    public DbSet<ProviderKey> ProviderKeys => Set<ProviderKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -122,6 +126,17 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
         });
 
         ConfigureAlerts(modelBuilder);
+
+        modelBuilder.Entity<ProviderKey>(entity =>
+        {
+            var providers = string.Join(", ", ReplayProviders.All.Select(p => $"'{p}'"));
+            entity.ToTable("provider_keys", table => table.HasCheckConstraint("ck_provider_keys_provider", $"provider IN ({providers})"));
+            entity.HasKey(k => new { k.ProjectId, k.Provider });
+            entity.Property(k => k.Provider).HasMaxLength(16);
+            entity.Property(k => k.KeyProtected).HasMaxLength(2048);
+            entity.Property(k => k.Hint).HasMaxLength(ProviderKeyRules.HintLength);
+            entity.HasOne<Project>().WithMany().HasForeignKey(k => k.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         modelBuilder.Entity<AuditRecord>(entity =>
         {

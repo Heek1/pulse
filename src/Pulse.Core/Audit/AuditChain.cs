@@ -28,6 +28,10 @@ public static class AuditActions
 
     /// <summary>Traces taken out of Pulse through the export (decision 0031).</summary>
     public const string DataExported = "data.exported";
+
+    /// <summary>A project's own key for an LLM provider, set or replaced (decision 0035); never the key itself.</summary>
+    public const string ProviderKeySet = "provider_key.set";
+    public const string ProviderKeyRemoved = "provider_key.removed";
 }
 
 /// <summary>

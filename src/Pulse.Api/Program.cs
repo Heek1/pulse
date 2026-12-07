@@ -2,6 +2,7 @@ using Pulse.Api.Ask;
 using Pulse.Api.Auth;
 using Pulse.Api.Ingest;
 using Pulse.Api.Live;
+using Pulse.Api.Replay;
 using Pulse.Data;
 using Pulse.Data.Alerts;
 using Pulse.Hosting;
@@ -23,6 +24,7 @@ builder.Services.AddPulseDashboardAuth(builder.Configuration);
 builder.Services.AddPulseLive();
 builder.Services.AddPulseAlerts();
 builder.Services.AddPulseAsk();
+builder.Services.AddPulseReplay();
 
 var app = builder.Build();
 
