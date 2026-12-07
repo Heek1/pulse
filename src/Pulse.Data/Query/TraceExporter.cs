@@ -31,10 +31,12 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         Input = 29, Output = 30;
 
     public async Task<ExportResult> WriteAsync(
-        Guid projectId, TraceFilter filter, TraceCursor? after, bool content, Stream output, CancellationToken cancellationToken)
+        Guid projectId, TraceFilter filter, TraceCursor? after, bool content, Stream output, int maxTraces, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(output);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxTraces, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxTraces, MaxTraces);
 
         await using var command = dataSource.CreateCommand();
         command.CommandTimeout = CommandTimeoutSeconds;
@@ -71,7 +73,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
                 AND s.day = c.day AND s.retention_days = c.retention_days
             ORDER BY c.started_at, c.trace_id, c.day, s.started_at, s.span_id
             """);
-        command.Parameters.Add(new NpgsqlParameter<int>("limit", MaxTraces + 1));
+        command.Parameters.Add(new NpgsqlParameter<int>("limit", maxTraces + 1));
         command.CommandText = sql.ToString();
 
         await using var writer = new Utf8JsonWriter(output);
@@ -90,7 +92,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
                         await EndTraceAsync(writer, output, ++written, cancellationToken);
                     }
 
-                    if (written == MaxTraces)
+                    if (written == maxTraces)
                     {
                         // One more trace matched: say where to continue.
                         writer.WriteStartObject();

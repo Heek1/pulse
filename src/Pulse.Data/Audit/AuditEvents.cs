@@ -1,6 +1,8 @@
 using System.Globalization;
 using Pulse.Core.Audit;
 using Pulse.Core.Budgets;
+using Pulse.Core.Ingest;
+using Pulse.Core.Query;
 using Pulse.Data.Budgets;
 using Pulse.Data.Entities;
 
@@ -109,6 +111,50 @@ public static class AuditEvents
     {
         ArgumentNullException.ThrowIfNull(rule);
         return new AuditEvent(AuditActions.AlertSecretRotated, rule.ProjectId, rule.Id.ToString(), new Dictionary<string, string> { ["name"] = rule.Name });
+    }
+
+    /// <summary>
+    /// An export of traces (decision 0031): the window, the filters as given, whether
+    /// prompts and outputs were included, and whether it continued an earlier export.
+    /// </summary>
+    public static AuditEvent DataExported(Guid projectId, TraceFilter filter, bool content, bool continued)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var details = new Dictionary<string, string>
+        {
+            ["from"] = filter.Window.From.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            ["to"] = filter.Window.To.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            ["content"] = content ? "true" : "false",
+        };
+        var filters = new List<string>();
+        void Add(string name, string? value)
+        {
+            if (value is not null)
+            {
+                filters.Add($"{name}={value}");
+            }
+        }
+
+        Add("status", filter.Status is { } status ? SpanWireNames.Format(status) : null);
+        Add("provider", filter.Provider);
+        Add("model", filter.Model);
+        Add("user", filter.UserRef);
+        Add("session", filter.SessionRef);
+        Add("name", filter.NameContains);
+        Add("tag", filter.Tags.Count > 0 ? string.Join(",", filter.Tags) : null);
+        Add("minDurationMs", filter.MinDuration is { } duration ? ((long)duration.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) : null);
+        Add("minCostUsd", filter.MinCostUsd?.ToString(CultureInfo.InvariantCulture));
+        if (filters.Count > 0)
+        {
+            details["filters"] = string.Join("; ", filters);
+        }
+
+        if (continued)
+        {
+            details["continued"] = "true";
+        }
+
+        return new AuditEvent(AuditActions.DataExported, projectId, Details: details);
     }
 
     private static Dictionary<string, string> AlertDetails(AlertRule rule) => new()

@@ -584,6 +584,44 @@ GET /v1/prices
 USD per million tokens, ordered by provider and model; any signed-in user may
 read it.
 
+### Export
+
+```
+GET /v1/projects/0193…/export?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z&model=gpt-4.1
+200  Content-Type: application/x-ndjson; charset=utf-8
+     Content-Disposition: attachment; filename="pulse-support-bot-20261101T0000-20261201T0000.jsonl"
+```
+
+A project's traces as JSON Lines, one trace per line, oldest first
+([decision 0031](../decisions/0031-trace-export.md)). Any member may export;
+each export is recorded in the audit log as `data.exported`.
+
+```json
+{"traceId":"4bf9…","name":"answer_ticket","startedAt":"…","endedAt":"…","status":"error",
+ "userRef":"user-42","sessionRef":null,"tags":["support"],"metadata":{"plan":"pro"},
+ "spanCount":2,"errorCount":1,"inputTokens":1000,"outputTokens":500,"costUsd":0.006,
+ "spans":[{"spanId":"0000000000000001","parentSpanId":null,"kind":"agent","name":"answer_ticket", … },
+          {"spanId":"0000000000000002","parentSpanId":"0000000000000001","kind":"llm","name":"chat.completions",
+           "startedAt":"…","endedAt":"…","status":"error","errorMessage":"rate limited","provider":"openai",
+           "model":"gpt-4.1-2025-04-14","inputTokens":1000,"outputTokens":500,"costUsd":0.006,
+           "attributes":{"temperature":0.2},"input":{…},"output":{…}}]}
+```
+
+| Parameter | |
+|---|---|
+| The [trace list's filters](#listing-traces) | `from`, `to`, `status`, `provider`, `model`, `user`, `session`, `name`, `tag`, `minDurationMs`, `minCostUsd`; at most 92 days |
+| `content` | `false` leaves out each span's `input` and `output`. Default `true` |
+| `cursor` | The `next` of an earlier export, to continue it |
+
+- One request writes at most 10,000 traces. When more match, the last line is
+  `{"next":"<cursor>"}`; pass it as `cursor` with the same parameters to go on.
+- An empty window is an empty file.
+- Requests from another site (`Sec-Fetch-Site: same-site` or `cross-site`) get
+  `403 export_cross_site`. Each user may start 3 exports a minute (`429
+  rate_limited`, with `Retry-After`).
+- The file streams as it is read. A failure part-way closes the connection, and
+  the file then ends without a final newline.
+
 ### Ask Pulse with a model
 
 With `Pulse:Ask:AnthropicApiKey` set, Claude turns an Ask Pulse question into
@@ -744,6 +782,10 @@ another site.
 `403`: a live connection opened from another site or origin than the
 dashboard's.
 
+### export_cross_site
+
+`403`: an export requested from another site or origin than the dashboard's.
+
 ### not_found
 
 `404`: the organisation, project, key, member, trace or span does not exist, or
@@ -783,8 +825,9 @@ alert rules, remove one first.
 ### rate_limited
 
 `429`: too many tests of one alert rule in the last hour (the deliveries list
-shows how the last ones went), or too many Ask Pulse questions a minute, from
-the user or the whole instance (wait for `Retry-After`).
+shows how the last ones went), too many Ask Pulse questions a minute, from
+the user or the whole instance, or more than 3 exports a minute (wait for
+`Retry-After`).
 
 ### ask_model_off
 

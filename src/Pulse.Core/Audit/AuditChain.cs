@@ -25,6 +25,9 @@ public static class AuditActions
     public const string AlertUpdated = "alert.updated";
     public const string AlertRemoved = "alert.removed";
     public const string AlertSecretRotated = "alert.secret_rotated";
+
+    /// <summary>Traces taken out of Pulse through the export (decision 0031).</summary>
+    public const string DataExported = "data.exported";
 }
 
 /// <summary>
