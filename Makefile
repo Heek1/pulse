@@ -12,7 +12,7 @@ SIMULATOR_ARGS ?=
 export PULSE_API_KEY
 
 .DEFAULT_GOAL := help
-.PHONY: help up down demo
+.PHONY: help up down demo load
 
 help: ## List the targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN { FS = ":.*## " } { printf "  make %-6s %s\n", $$1, $$2 }'
@@ -35,3 +35,8 @@ demo: ## Send a simulated support assistant's traffic to your Pulse (needs PULSE
 	fi
 	@$(COMPOSE) ps --services --status running | grep -qx api || $(COMPOSE) up --build --detach --wait --wait-timeout 300
 	$(COMPOSE) --profile demo run --rm --no-deps simulator $(SIMULATOR_ARGS)
+
+# load runs in its own compose project with no host ports, so the stack from
+# `make up` keeps running untouched (docs/LOAD-TEST.md).
+load: ## Load-test ingest in a separate stack (RATE, DURATION, SPANS: see docs/LOAD-TEST.md)
+	sh tests/load/run.sh
