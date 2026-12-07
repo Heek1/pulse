@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using Pulse.Core.Alerts;
+using Pulse.Data.Outbound;
 
 namespace Pulse.Data.Alerts;
 
@@ -60,18 +61,11 @@ public sealed record WebhookResult(WebhookFailure Failure, int? StatusCode)
     };
 }
 
-/// <summary>Thrown from the connect step when a host must not be reached.</summary>
-internal sealed class WebhookRefusedException(WebhookFailure failure) : Exception(WebhookResult.Name(failure))
-{
-    public WebhookFailure Failure { get; } = failure;
-}
-
 /// <summary>
 /// Sends webhooks without letting a tenant's URL reach the network Pulse runs
-/// in (docs/decisions/0028). The connection step resolves the host itself,
-/// refuses it if any address is not allowed, and connects to an address it
-/// checked, so a second DNS answer cannot swap it. No proxy, no redirects, no
-/// cookies, short timeouts, and the response body is never read.
+/// in (docs/decisions/0028), through <see cref="FencedHandler"/>: addresses are
+/// checked when connecting, no proxy, no redirects, no cookies, short timeouts,
+/// and the response body is never read.
 /// </summary>
 public sealed class WebhookSender : IDisposable
 {
@@ -85,7 +79,7 @@ public sealed class WebhookSender : IDisposable
     private readonly TimeProvider _time;
 
     public WebhookSender(WebhookAddressPolicy policy, TimeProvider time)
-        : this(policy, time, CreateHandler(policy, ResolveAsync))
+        : this(policy, time, CreateHandler(policy, resolve: null))
     {
     }
 
@@ -97,80 +91,14 @@ public sealed class WebhookSender : IDisposable
         _http = new HttpClient(handler) { Timeout = RequestTimeout };
     }
 
-    /// <summary>The fenced handler: every connection goes through <see cref="ConnectAsync"/>.</summary>
+    /// <summary>The fenced handler (<see cref="FencedHandler"/>), reading at most 16 KiB of response headers.</summary>
     internal static SocketsHttpHandler CreateHandler(
         WebhookAddressPolicy policy,
-        Func<string, CancellationToken, Task<IPAddress[]>> resolve) => new()
-        {
-            UseProxy = false,
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = ConnectTimeout,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(1),
-            MaxResponseHeadersLength = 16,
-            ConnectCallback = (context, cancellationToken) => ConnectAsync(policy, resolve, context.DnsEndPoint, cancellationToken),
-        };
-
-    private static async Task<IPAddress[]> ResolveAsync(string host, CancellationToken cancellationToken) =>
-        await Dns.GetHostAddressesAsync(host, cancellationToken);
-
-    internal static async ValueTask<Stream> ConnectAsync(
-        WebhookAddressPolicy policy,
-        Func<string, CancellationToken, Task<IPAddress[]>> resolve,
-        DnsEndPoint endpoint,
-        CancellationToken cancellationToken)
+        Func<string, CancellationToken, Task<IPAddress[]>>? resolve)
     {
-        IPAddress[] addresses;
-        if (IPAddress.TryParse(endpoint.Host.Trim('[', ']'), out var literal))
-        {
-            addresses = [literal];
-        }
-        else
-        {
-            try
-            {
-                addresses = await resolve(endpoint.Host, cancellationToken);
-            }
-            catch (SocketException)
-            {
-                throw new WebhookRefusedException(WebhookFailure.Dns);
-            }
-        }
-
-        if (addresses.Length == 0)
-        {
-            throw new WebhookRefusedException(WebhookFailure.Dns);
-        }
-
-        // One refused address refuses the host: a name cannot mix a public address with an internal one.
-        if (addresses.Any(address => !policy.IsAllowed(address)))
-        {
-            throw new WebhookRefusedException(WebhookFailure.BlockedAddress);
-        }
-
-        SocketException? last = null;
-        foreach (var address in addresses)
-        {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            try
-            {
-                await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), cancellationToken);
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-            catch (SocketException exception)
-            {
-                socket.Dispose();
-                last = exception;
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
-        }
-
-        throw last ?? new SocketException((int)SocketError.HostUnreachable);
+        var handler = FencedHandler.Create(policy, ConnectTimeout, resolve);
+        handler.MaxResponseHeadersLength = 16;
+        return handler;
     }
 
     /// <summary>One signed attempt. Never throws for the receiver's sake; only when <paramref name="cancellationToken"/> is cancelled.</summary>
@@ -228,8 +156,8 @@ public sealed class WebhookSender : IDisposable
         {
             switch (inner)
             {
-                case WebhookRefusedException refused:
-                    return refused.Failure;
+                case FenceRefusedException refused:
+                    return refused.Refusal == FenceRefusal.Dns ? WebhookFailure.Dns : WebhookFailure.BlockedAddress;
                 case AuthenticationException:
                     return WebhookFailure.Tls;
                 case SocketException { SocketErrorCode: SocketError.TimedOut }:

@@ -61,17 +61,22 @@ customer's credits.
   whole call, at most 1 MiB of response, no retries.
 - **Owner-only and rate-limited.** At most 10 replays a minute per project
   and 60 a minute for the whole instance, through the Redis limiter Ask Pulse
-  uses.
-- **Every run is audit-logged** (`replay.run`) with the span, provider, model,
-  whether the prompt was edited, the outcome and the tokens and cost, but no
-  prompt or output.
+  uses (both configurable). Members can see what a replay would send, but
+  only owners spend the key.
+- **Every run is audit-logged** (`replay.run`) before the call goes out, so a
+  call that hangs or crashes the process is still on record: the trace and
+  span, provider, model, token limit and whether the prompt was edited, but
+  no prompt or output. A run that fails is also logged by the API with the
+  provider, the model and the kind of failure.
 - **Not recorded as a span.** A replay is an experiment: it does not count
   towards the project's cost, budgets or alerts. The dashboard shows it and
   forgets it.
 - **Errors in Pulse's words.** A provider's error body is never passed on:
-  a rejected key, an unknown model, a rate limit or an outage each map to one
-  of Pulse's own messages, so nothing the provider echoes back (a key prefix,
-  the prompt) reaches the browser or the logs.
+  a rejected key, an unknown model, a rate limit, a timeout or an outage each
+  map to one of Pulse's own failure kinds (`key_rejected`, `refused`,
+  `rate_limited`, `timeout`, `provider_error`, `network`, `unreadable`), so
+  nothing the provider echoes back (a key prefix, the prompt) reaches the
+  browser or the logs.
 
 ## Consequences
 

@@ -32,6 +32,9 @@ public static class AuditActions
     /// <summary>A project's own key for an LLM provider, set or replaced (decision 0035); never the key itself.</summary>
     public const string ProviderKeySet = "provider_key.set";
     public const string ProviderKeyRemoved = "provider_key.removed";
+
+    /// <summary>A recorded call re-run on a project's own key (decision 0035); never the prompt or the output.</summary>
+    public const string ReplayRun = "replay.run";
 }
 
 /// <summary>

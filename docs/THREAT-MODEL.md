@@ -132,7 +132,7 @@ flowchart LR
 | **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); sort orders are fixed fragments chosen from an enum; Ask Pulse compiles to the same typed filter, never SQL (decision 0023) | ✅ M1, M3; 🗓 Ask Pulse (M5) |
 | **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); an export so data can be kept elsewhere before it expires (decision 0031); delete endpoint | ✅ partitions (M1), ✅ export (M6), 🗓 delete |
 | **D** | Unbounded queries | Every telemetry query is time-bounded (at most 92 days) with storage-day slack for partition pruning, keyset pages of at most 100 traces, at most 2 000 spans per trace response, span content one span at a time, metrics from per-minute rollups (at most 500 points per series), 15-second command timeouts (decision 0017) | ✅ M3 |
-| **R** | Admin changes cannot be attributed | Hash-chained audit log per organisation, written in the same transaction as each change to members, projects, keys and budgets (settings and replay join it when they exist); members read and verify it (decision 0024) | ✅ M5 |
+| **R** | Admin changes cannot be attributed | Hash-chained audit log per organisation, written in the same transaction as each change to members, projects, keys, budgets, alert rules and provider keys, and each replay before it calls the provider; members read and verify it (decision 0024) | ✅ M5 |
 | **T** | The audit log is edited to hide a change | Each entry holds the SHA-256 of the one before and a head row tracks the newest entry, so a changed, removed or reordered entry shows at the first broken link; a trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`; the head hash can be copied elsewhere, and each browser that verifies the chain remembers the newest hash it saw and warns if that entry later differs, to detect a consistent rewrite of the whole chain | ✅ M5 (rewrite by a database owner: detectable only against a copied head) |
 
 ### 4.6 Query API, SignalR and dashboard
@@ -170,8 +170,9 @@ flowchart LR
 | | Threat | Mitigation | Status |
 |---|---|---|---|
 | **I** | Provider keys stolen from the database | Encrypted at rest with ASP.NET Data Protection (key ring outside the table), each ciphertext bound to its project and provider; never logged, never returned to clients (only the last four characters); set and removed by owners, audited without the key (decision 0035). The key ring is in the same database, so a full dump also needs the ring protected (section 6) | ✅ M6 |
-| **D** | Replay abused to burn the customer's provider credits | Owner-only, rate-limited per project, each call audit-logged | 🗓 M6 |
-| **S** | Replay used as an SSRF proxy | Fixed allow-list of provider base URLs; no user-supplied endpoints | 🗓 M6 |
+| **D** | Replay abused to burn the customer's provider credits | Owner-only; at most 10 replays a minute per project and 60 for the instance; token limit capped at 8,192; no retries; each run audit-logged before the call goes out; replays are not recorded as spans, so they cannot trip budgets or alerts (decision 0035) | ✅ M6 |
+| **S** | Replay used as an SSRF proxy | Two fixed endpoints (`api.openai.com`, `api.anthropic.com`); nothing in a request chooses where a call goes; the webhook fence resolves the host and refuses private, loopback, link-local and reserved addresses, with no proxy or redirects (decisions 0028, 0035) | ✅ M6 |
+| **I** | A provider's error echoes the key or the prompt back to the browser or the logs | Provider error bodies are never passed on: each failure maps to one of Pulse's own messages; logs carry the provider, model and kind of failure only; answers over 1 MiB are refused (decision 0035) | ✅ M6 |
 
 ### 4.9 Build, release and supply chain
 
