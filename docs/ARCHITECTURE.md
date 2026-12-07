@@ -233,7 +233,7 @@ pulse/
 │                                 # (layout decisions: docs/decisions/0004)
 ├── sdk/
 │   ├── python/             # pulse-sdk (PyPI)
-│   └── typescript/         # @pulse/sdk (npm)
+│   └── typescript/         # pulse-llm (npm)
 ├── web/                    # Next.js dashboard
 ├── deploy/
 │   ├── docker-compose.yml  # api, worker, postgres, redis, web
