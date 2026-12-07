@@ -31,6 +31,11 @@ import type {
   PriceList,
   PrivacyMetrics,
   Project,
+  ProviderKeys,
+  ReplayInput,
+  ReplayPreview,
+  ReplayPrompt,
+  ReplayResult,
   Span,
   SpanContent,
   Trace,
@@ -65,6 +70,8 @@ import { auditEntryView, buildDemoChain } from "./audit";
 import { evaluateBudget, historyStart } from "./budget";
 import { simulateSwap, type SwapUsage } from "./modelSwap";
 import { DEMO_PRICES, findPrice } from "./prices";
+import { DEMO_NO_ANSWER, DEMO_PROVIDER_KEYS, demoOutputText, demoPrompt, simulateReplay } from "./replay";
+import { modelProblem, promptProblem, readMaxTokens, REPLAY_PROVIDERS } from "../replay";
 
 export const DEMO_PROJECT_ID = "demo";
 export const DEMO_ORGANIZATION_ID = "demo";
@@ -814,10 +821,29 @@ function latencyOf(accs: readonly Acc[]): LatencyEstimate {
 export interface DemoOptions {
   /** The clock, in epoch milliseconds; tests pass a fixed one. */
   now?: () => number;
+  /** Waits while a simulated replay "runs"; tests pass one that does not wait. */
+  wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+/** A pause that ends early, with the abort's reason, when the request is aborted. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+  });
 }
 
 export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const clock = options.now ?? Date.now;
+  const wait = options.wait ?? pause;
   // Hours whose calls can no longer change, summarised once.
   const hours = new Map<number, Bucket>();
   // The same for whole days, for the Model Swap Simulator.
@@ -879,6 +905,23 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     signal?.throwIfAborted();
     return clock();
   };
+
+  /** A visible span of the demo project and what it recorded, or a 404 like the API's. */
+  function recordedSpan(projectId: string, traceId: string, spanId: string, now: number) {
+    checkProject(projectId);
+    const plan = findTrace(traceId);
+    if (plan === null || !visible(plan, now)) {
+      notFound("trace");
+    }
+
+    const index = plan.steps.findIndex((_, i) => spanIdOf(plan, i) === spanId);
+    const span = spansOf(plan).find((candidate) => candidate.spanId === spanId);
+    if (index < 0 || span === undefined) {
+      notFound("span");
+    }
+
+    return { span, content: stepContent(plan, index) };
+  }
 
   return {
     async me(signal) {
@@ -1454,6 +1497,83 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     async prices(signal): Promise<PriceList> {
       const now = begin(signal);
       return { at: iso(now), models: [...DEMO_PRICES] };
+    },
+
+    async providerKeys(projectId, signal): Promise<ProviderKeys> {
+      begin(signal);
+      checkProject(projectId);
+      return DEMO_PROVIDER_KEYS;
+    },
+    setProviderKey: async () => readOnly(),
+    removeProviderKey: async () => readOnly(),
+
+    async replayPreview(projectId, traceId, spanId, _at, signal): Promise<ReplayPreview> {
+      const { span, content } = recordedSpan(projectId, traceId, spanId, begin(signal));
+      const { prompt, problem } = demoPrompt(content.input);
+      return {
+        provider: span.provider,
+        model: span.model,
+        maxTokens: 1_024,
+        prompt,
+        problem: problem ?? (demoOutputText(content.output) === null ? DEMO_NO_ANSWER : null),
+      };
+    },
+
+    async replay(projectId, traceId, spanId, input: ReplayInput, _at, signal): Promise<ReplayResult> {
+      const now = begin(signal);
+      if (!(REPLAY_PROVIDERS as readonly string[]).includes(input.provider)) {
+        invalid("provider", "Replay calls openai or anthropic.");
+      }
+
+      const badModel = modelProblem(input.model);
+      if (badModel !== null) {
+        invalid("model", badModel);
+      }
+
+      const maxTokens = input.maxTokens ?? 1_024;
+      const badLimit = readMaxTokens(String(maxTokens)).problem;
+      if (badLimit !== null) {
+        invalid("maxTokens", badLimit);
+      }
+
+      const { span, content } = recordedSpan(projectId, traceId, spanId, now);
+      const edited = input.messages !== undefined;
+      let prompt: ReplayPrompt;
+      if (edited) {
+        const problem = promptProblem({ system: input.system ?? "", messages: input.messages ?? [] });
+        if (problem !== null) {
+          invalid("messages", problem);
+        }
+
+        prompt = { system: input.system?.trim() ? input.system : null, messages: input.messages ?? [] };
+      } else {
+        const reading = demoPrompt(content.input);
+        if (reading.prompt === null) {
+          throw new ApiError(422, "replay_unsupported", reading.problem ?? DEMO_NO_ANSWER, {}, "This span cannot be replayed.");
+        }
+
+        prompt = reading.prompt;
+      }
+
+      const output = demoOutputText(content.output);
+      if (output === null) {
+        throw new ApiError(422, "replay_unsupported", DEMO_NO_ANSWER, {}, "This span cannot be replayed.");
+      }
+
+      const original = {
+        provider: span.provider,
+        model: span.model,
+        output,
+        inputTokens: span.inputTokens,
+        outputTokens: span.outputTokens,
+        costUsd: span.costUsd,
+        durationMs: span.durationMs,
+        finishReason: null,
+      };
+      const replayed = simulateReplay({ recorded: original, prompt, edited, provider: input.provider, model: input.model, maxTokens, spanId });
+      // The answer arrives after a pause, a fraction of the simulated latency, so the panel shows its wait.
+      await wait(Math.min(1_200, 300 + replayed.durationMs / 4), signal);
+      return { original, replay: replayed, prompt, edited, maxTokens };
     },
 
     // The demo has no model key: questions are read by the dashboard's rules.

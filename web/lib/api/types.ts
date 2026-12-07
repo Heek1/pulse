@@ -584,3 +584,71 @@ export interface AlertSecret {
   rule: AlertRule;
   secret: string;
 }
+
+/** A project's key for one LLM provider, as the API shows it: never the key itself (docs/decisions/0035). */
+export interface ProviderKey {
+  provider: string;
+  /** The key's last four characters, to tell keys apart. */
+  hint: string;
+  updatedAt: string;
+}
+
+export interface ProviderKeys {
+  /** The providers Replay can call. */
+  providers: string[];
+  keys: ProviderKey[];
+}
+
+export type ReplayRole = "user" | "assistant";
+
+export interface ReplayTurn {
+  role: ReplayRole;
+  text: string;
+}
+
+/** A prompt Replay can send: system instructions and text turns. */
+export interface ReplayPrompt {
+  system: string | null;
+  messages: ReplayTurn[];
+}
+
+/** What a replay of a span would send, or why its recorded prompt cannot be replayed. */
+export interface ReplayPreview {
+  provider: string | null;
+  model: string | null;
+  /** The recorded token limit, or 1,024, held to 8,192. */
+  maxTokens: number;
+  prompt: ReplayPrompt | null;
+  /** Why the recorded prompt cannot be replayed as it is; null when it can. */
+  problem: string | null;
+}
+
+export interface ReplayInput {
+  provider: string;
+  model: string;
+  maxTokens?: number;
+  /** With `messages`, sent instead of the recorded prompt. */
+  system?: string | null;
+  messages?: ReplayTurn[];
+}
+
+/** One side of a replay: the recorded call or the new one. */
+export interface ReplaySide {
+  provider: string | null;
+  model: string | null;
+  output: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  durationMs: number;
+  finishReason: string | null;
+}
+
+export interface ReplayResult {
+  original: ReplaySide;
+  replay: ReplaySide;
+  /** The prompt that was sent. */
+  prompt: ReplayPrompt;
+  edited: boolean;
+  maxTokens: number;
+}

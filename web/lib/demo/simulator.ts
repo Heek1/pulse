@@ -220,7 +220,7 @@ export const PRICES: Readonly<Record<string, { provider: string; input: number; 
 };
 
 /** Time to the first token and per generated token; real calls vary around these. */
-const SPEED: Readonly<Record<string, { firstTokenMs: number; msPerToken: number }>> = {
+export const SPEED: Readonly<Record<string, { firstTokenMs: number; msPerToken: number }>> = {
   "claude-sonnet-5-5": { firstTokenMs: 650, msPerToken: 11 },
   "claude-haiku-5-5": { firstTokenMs: 260, msPerToken: 4 },
   "gpt-4.1": { firstTokenMs: 520, msPerToken: 13 },

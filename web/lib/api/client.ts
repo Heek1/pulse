@@ -8,6 +8,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly fields: Readonly<Record<string, readonly string[]>> = {},
+    /** The problem's short summary, when it has one beside the message. */
+    readonly title?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -90,6 +92,7 @@ async function toError(response: Response): Promise<ApiError> {
     text(problem.code) ?? `http_${response.status}`,
     Object.values(fields).flat()[0] ?? text(problem.detail) ?? text(problem.title) ?? `The request failed (${response.status}).`,
     fields,
+    text(problem.title),
   );
 }
 
@@ -272,6 +275,13 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     removeAlert: (id, ruleId) => request("DELETE", path`/v1/projects/${id}/alerts/${ruleId}`),
     rotateAlertSecret: (id, ruleId) => request("POST", path`/v1/projects/${id}/alerts/${ruleId}/secret`),
     testAlert: (id, ruleId) => request("POST", path`/v1/projects/${id}/alerts/${ruleId}/test`),
+    providerKeys: (id, signal) => get(path`/v1/projects/${id}/provider-keys`, signal),
+    setProviderKey: (id, provider, key) => request("PUT", path`/v1/projects/${id}/provider-keys/${provider}`, { key }),
+    removeProviderKey: (id, provider) => request("DELETE", path`/v1/projects/${id}/provider-keys/${provider}`),
+    replayPreview: (id, traceId, spanId, at, signal) =>
+      get(path`/v1/projects/${id}/traces/${traceId}/spans/${spanId}/replay` + queryString({ at }), signal),
+    replay: (id, traceId, spanId, input, at, signal) =>
+      request("POST", path`/v1/projects/${id}/traces/${traceId}/spans/${spanId}/replay` + queryString({ at }), input, signal),
     prices: (signal) => get("/v1/prices", signal),
     askStatus: (signal) => get("/v1/ask", signal),
     ask: (id, question, signal) => request("POST", path`/v1/projects/${id}/ask`, { question }, signal),

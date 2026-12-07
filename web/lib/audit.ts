@@ -1,6 +1,7 @@
 import { conditionText, formatAlertValue, listText, METRIC_TEXT, windowChoice } from "./alerts";
 import type { AlertMetric, AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
 import { formatCost, formatDate } from "./format";
+import { providerLabel } from "./replay";
 
 /**
  * The audit log's hash chain as the API computes it (docs/decisions/0024): each
@@ -232,6 +233,10 @@ function exportText(d: Readonly<Record<string, string>>, inProject: string): str
   return parts.join(", ");
 }
 
+function providerName(provider: string | undefined): string {
+  return provider === undefined ? "provider" : providerLabel(provider);
+}
+
 /** What an entry did, in a sentence; `projectName` names projects the reader can see. */
 export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) => string | undefined): string {
   const d = entry.details ?? {};
@@ -293,6 +298,15 @@ export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) 
       return `Made a new signing secret for the alert ${alert}${inProject}`;
     case "data.exported":
       return exportText(d, inProject);
+    case "provider_key.set":
+      return `${d.replaced === "true" ? "Replaced" : "Added"} the ${providerName(d.provider)} key for Replay${inProject}`;
+    case "provider_key.removed":
+      return `Removed the ${providerName(d.provider)} key for Replay${inProject}`;
+    case "replay.run": {
+      const limit = d.maxTokens ? `, up to ${Number(d.maxTokens).toLocaleString("en-US")} tokens` : "";
+      const edited = d.edited === "true" ? " with an edited prompt" : "";
+      return `Replayed a call${inProject} on ${d.model ?? "a model"} (${providerName(d.provider)})${edited}${limit}`;
+    }
     default:
       return entry.action;
   }

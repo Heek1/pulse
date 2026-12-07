@@ -211,6 +211,18 @@ describe("describeAuditEntry", () => {
     expect(exported({ content: "true" }, "gone")).toBe("Exported traces");
   });
 
+  it("reads provider keys and replays without any key or prompt", () => {
+    const inP1 = { projectId: "p1" };
+    expect(say(entry("provider_key.set", { provider: "openai", replaced: "false" }, inP1))).toBe("Added the OpenAI key for Replay in Support bot");
+    expect(say(entry("provider_key.set", { provider: "anthropic", replaced: "true" }, inP1))).toBe("Replaced the Anthropic key for Replay in Support bot");
+    expect(say(entry("provider_key.removed", { provider: "openai" }, inP1))).toBe("Removed the OpenAI key for Replay in Support bot");
+    const run = { traceId: "0193a0b411117000800000000000abcd", spanId: "0000000000000002", provider: "openai", model: "gpt-4.1-mini", maxTokens: "2048" };
+    expect(say(entry("replay.run", { ...run, edited: "false" }, inP1))).toBe("Replayed a call in Support bot on gpt-4.1-mini (OpenAI), up to 2,048 tokens");
+    expect(say(entry("replay.run", { ...run, provider: "anthropic", model: "claude-haiku-5-5", edited: "true" }, inP1))).toBe(
+      "Replayed a call in Support bot on claude-haiku-5-5 (Anthropic) with an edited prompt, up to 2,048 tokens",
+    );
+  });
+
   it("falls back to the action for what it does not know", () => {
     expect(say(entry("budget.paused", { limit: "5" }))).toBe("budget.paused");
     expect(say(entry("member.added", null))).toBe("Added @? as a member");

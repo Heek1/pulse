@@ -33,8 +33,9 @@ There is nothing to sign up for.
 |---|---|---|
 | **Heartbeat** | An ECG of dots driven by real traffic. Each beat is five seconds of requests: taller when busier, amber when slower than usual, red when one failed, flat when nothing arrives. Click a beat to open its request. New requests are pushed to the open page over SignalR about a second after they are stored. | In the dashboard |
 | **Privacy Shield** | The SDK replaces emails, phone numbers, card numbers, IBANs, API keys and JWTs with placeholders before data leaves your app; the same value always gets the same placeholder. The dashboard shows how many values of each kind were masked, hour by hour and by span name, and warns when your own redact hook failed. Pulse only ever receives the counts. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/privacy/). | In the SDK and the dashboard |
-| **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). Replaying calls with your own provider key comes later. | In the dashboard |
-| **Audit log** | Every change to members, projects and keys goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
+| **Model Swap Simulator** | What would the last 30 days have cost on another model? Pulse re-prices the recorded calls per day, feature and user, and estimates latency from that model's own calls. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/models/swap/). To try one call for real, use Replay. | In the dashboard |
+| **Replay** | Run a recorded model call again on another model, or with an edited prompt, and see both answers side by side: the words that differ are marked, with the tokens, cost and latency of each. Replay uses the project's own OpenAI or Anthropic key, which Pulse stores encrypted and never sends back to the browser. Only owners run replays; each one is rate-limited and written to the audit log. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/traces/): open a request, choose a model call and press Replay (the demo calls no model and simulates the answer). | In the dashboard |
+| **Audit log** | Every change to members, projects and keys, and every replay, goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
 | **Budget Guard** | Daily and monthly budgets, with a cone of where spend is likely to end. Once a budget is used up the SDK does what the dashboard says: warns, switches to the cheaper model paired with the one asked for, or stops the call with `BudgetExceeded`. Each call it changed is marked on its trace. The SDK never waits for Pulse, and runs calls as asked when Pulse is down. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/budget/). | In the SDK and the dashboard |
 | **Alerts** | Rules on a project's error rate, p95 latency, cost or calls over a window of a minute to a day. When a rule starts or stops holding, the workers call your webhook with a JSON body signed with the rule's own secret, and keep trying for two hours if your endpoint is down. Webhooks go only to public HTTPS addresses, checked after the name is resolved. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/alerts/). | In the dashboard |
 | **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. Rules in your browser read it with no model key. With an Anthropic key set, Claude reads it on the server; it sees the question, never trace content, and its answer passes an allow-list before it runs. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
@@ -108,7 +109,8 @@ The body, the other headers and a Node.js version are in the
   name, user, session or tag. A request opens as a waterfall of its steps, each
   with its input, output, tokens and cost. **Export** downloads what the list
   shows as JSON Lines, with or without prompts and outputs, and the audit log
-  records who took it.
+  records who took it. Owners can **Replay** a model call on another model or
+  with an edited prompt, using the project's own provider key.
 - **Models** shows what each model costs, how fast it answers (median and p95)
   and how often it fails, over the last hour, day, week or month.
 - **Privacy Shield** shows what the SDK masked over the last day, week or
@@ -228,11 +230,13 @@ docs/       architecture, threat model, operations, API references and decision 
   every page, session cookies that scripts cannot read, and CSRF checks on every
   change.
 - **Personal data is masked in the SDK**, before it leaves your app.
-- **Webhooks stay out of private networks.** The workers send them over HTTPS
-  only, resolve the host themselves, refuse private, loopback and link-local
-  addresses unless the operator allows a network, connect to the address they
-  checked, and follow no redirects. Each request is signed with its rule's own
-  secret, which is stored encrypted.
+- **Provider keys for Replay are encrypted at rest** with ASP.NET Data
+  Protection. The browser only ever sees their last four characters.
+- **Webhooks and replays stay out of private networks.** Pulse sends them over
+  HTTPS only, resolves the host itself, refuses private, loopback and
+  link-local addresses unless the operator allows a network, connects to the
+  address it checked, and follows no redirects. Each webhook is signed with its
+  rule's own secret, which is stored encrypted.
 - **A checked supply chain.** CodeQL, gitleaks and dependency review run on
   every pull request. Actions and dependencies are pinned, and Dependabot keeps
   them current. Containers are distroless, pinned by digest, and run as an
@@ -251,7 +255,7 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   with signed webhooks.
 - **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention
   and export (done), a TypeScript SDK (done), Pulse observing itself with
-  OpenTelemetry (done), Replay, and a published load test.
+  OpenTelemetry (done), Replay (done), and a published load test.
 
 ## Contributing
 

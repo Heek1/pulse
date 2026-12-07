@@ -6,8 +6,9 @@ import { signIn } from "./sign-in";
 /**
  * The first five minutes of Pulse: sign in with GitHub, create an API key,
  * send a trace with it and find that trace in the dashboard, export it, open it,
- * price it on another model, ask about it in plain words, see what the SDK
- * masked in it, set a budget and add an alert rule.
+ * open Replay on its model call and add a provider key, price it on another
+ * model, ask about it in plain words, see what the SDK masked in it, set a
+ * budget and add an alert rule.
  */
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -45,6 +46,13 @@ function traceBody(name: string) {
           model: "gpt-4.1",
           inputTokens: 1_000,
           outputTokens: 500,
+          input: {
+            messages: [
+              { role: "system", content: "Answer in one sentence." },
+              { role: "user", content: "Where is my order?" },
+            ],
+          },
+          output: { content: "It ships tomorrow." },
           // What the SDK's Privacy Shield replaced in this call: counts, never the values.
           attributes: { "pulse.privacy.email": 2, "pulse.privacy.phone": 1 },
         },
@@ -138,6 +146,30 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(spans.getByRole("listitem").filter({ hasText: name })).toBeVisible();
     await expect(spans.getByRole("listitem").filter({ hasText: "chat" })).toBeVisible();
     await expect(page.getByText("gpt-4.1").first()).toBeVisible();
+  });
+
+  await test.step("Replay shows the recorded prompt of the model call", async () => {
+    await page.getByRole("list", { name: "Spans, in order" }).getByRole("button", { name: /chat, LLM/ }).click();
+    await page.getByRole("button", { name: "Replay", exact: true }).click();
+    const replay = page.getByRole("dialog", { name: "Replay “chat”" });
+    await expect(replay.getByText("Where is my order?")).toBeVisible();
+    await expect(replay.getByText("Answer in one sentence.")).toBeVisible();
+    // No provider key yet; the replay itself is never run here, since it would call a real provider.
+    await expect(replay.getByRole("option", { name: "OpenAI (no key yet)" })).toBeAttached();
+    await page.keyboard.press("Escape");
+    await expect(replay).toBeHidden();
+  });
+
+  await test.step("an owner adds a provider key for Replay", async () => {
+    await project.getByRole("link", { name: "Settings" }).click();
+    const keys = page.getByRole("region", { name: "Provider keys" });
+    await keys.getByRole("button", { name: "Add the OpenAI key" }).click();
+    const adding = page.getByRole("dialog", { name: "Add OpenAI key" });
+    // A made-up key: Pulse only encrypts and stores it, and nothing here calls OpenAI.
+    await adding.getByLabel("OpenAI API key").fill(`e2e-${"k".repeat(24)}`);
+    await adding.getByRole("button", { name: "Save key" }).click();
+    await expect(page.getByText("OpenAI key …kkkk saved.")).toBeVisible();
+    await expect(keys.getByRole("cell", { name: "…kkkk" })).toBeVisible();
   });
 
   await test.step("the model swap simulator prices the call on another model", async () => {

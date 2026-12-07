@@ -12,8 +12,9 @@ import { SelectField, TextField } from "@/components/ui/Field";
 import { FormStack, PageHeader, Section, Table } from "@/components/ui/Page";
 import { Badge, ErrorState, Notice, NotFoundState, SkeletonRows } from "@/components/ui/States";
 import { ApiError, errorMessage } from "@/lib/api/client";
-import { RETENTION_DAYS, type ApiKey, type CreatedApiKey } from "@/lib/api/types";
+import { RETENTION_DAYS, type ApiKey, type CreatedApiKey, type ProviderKey } from "@/lib/api/types";
 import { formatAgo, formatDate, formatDateTime, plural } from "@/lib/format";
+import { keyProblem, providerLabel } from "@/lib/replay";
 import { useQuery } from "@/lib/useQuery";
 import styles from "./settings.module.css";
 
@@ -264,6 +265,233 @@ function KeysSection({ projectId, owner }: { projectId: string; owner: boolean }
   );
 }
 
+/** Sets or replaces a provider key. The key goes to the API once and is never shown again, here or anywhere. */
+function ProviderKeyForm({
+  projectId,
+  provider,
+  replacing,
+  onSaved,
+  onCancel,
+}: {
+  projectId: string;
+  provider: string;
+  replacing: boolean;
+  onSaved: (key: ProviderKey) => void;
+  onCancel: () => void;
+}) {
+  const api = useApi();
+  const [key, setKey] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const pasted = key.trim();
+    const found = keyProblem(pasted);
+    setProblem(found);
+    if (found !== null) {
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.setProviderKey(projectId, provider, pasted));
+    } catch (failure) {
+      setError(failure);
+      setBusy(false);
+    }
+  }
+
+  const keyError = problem ?? fieldError(error, "key");
+  return (
+    <FormStack onSubmit={submit}>
+      <TextField
+        label={`${providerLabel(provider)} API key`}
+        name="key"
+        type="password"
+        value={key}
+        onChange={(event) => {
+          setKey(event.target.value);
+          setProblem(null);
+        }}
+        hint="Pulse encrypts it and never shows it again. Only its last four characters are kept in view."
+        error={keyError}
+        autoComplete="off"
+        spellCheck={false}
+        mono
+        required
+        autoFocus
+      />
+      {error !== null && !keyError && <Notice tone="error">{errorMessage(error)}</Notice>}
+      <DialogActions>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="primary" busy={busy} disabled={key.trim() === ""}>
+          {replacing ? "Replace key" : "Save key"}
+        </Button>
+      </DialogActions>
+    </FormStack>
+  );
+}
+
+function RemoveProviderKeyForm({
+  projectId,
+  provider,
+  onRemoved,
+  onCancel,
+}: {
+  projectId: string;
+  provider: string;
+  onRemoved: () => void;
+  onCancel: () => void;
+}) {
+  const api = useApi();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.removeProviderKey(projectId, provider);
+      onRemoved();
+    } catch (failure) {
+      setError(failure);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {error !== null && <Notice tone="error">{errorMessage(error)}</Notice>}
+      <DialogActions>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant="danger" onClick={remove} busy={busy}>
+          Remove key
+        </Button>
+      </DialogActions>
+    </>
+  );
+}
+
+/** The project's own keys for OpenAI and Anthropic, which Replay calls with (docs/decisions/0035). */
+function ProviderKeysSection({ projectId, owner }: { projectId: string; owner: boolean }) {
+  const api = useApi();
+  const load = useCallback((signal: AbortSignal) => api.providerKeys(projectId, signal), [api, projectId]);
+  const { data, error, loading, reload } = useQuery(`provider-keys:${projectId}`, load);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const stored = (provider: string) => data?.keys.find((k) => k.provider === provider);
+
+  return (
+    <Section
+      title="Provider keys"
+      labelledBy="provider-keys"
+      description="Replay re-runs a recorded call on another model with the project's own OpenAI or Anthropic key, so the provider bills the project. Keys are encrypted and never shown again; replays are rate-limited and recorded in the audit log."
+    >
+      {message && <Notice tone="success">{message}</Notice>}
+      {loading ? (
+        <SkeletonRows rows={2} label="Loading provider keys" />
+      ) : error && !data ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : data ? (
+        <Table label="Provider keys">
+          <thead>
+            <tr>
+              <th scope="col">Provider</th>
+              <th scope="col">Key</th>
+              <th scope="col">Set</th>
+              {owner && (
+                <th scope="col">
+                  <span className="visually-hidden">Actions</span>
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {data.providers.map((provider) => {
+              const key = stored(provider);
+              return (
+                <tr key={provider}>
+                  <td className={styles.keyName}>{providerLabel(provider)}</td>
+                  <td>{key ? <code className={styles.prefix}>…{key.hint}</code> : <span className="muted">No key</span>}</td>
+                  <td>
+                    {key ? (
+                      <time dateTime={key.updatedAt} title={formatDateTime(key.updatedAt)}>
+                        {formatDate(key.updatedAt)}
+                      </time>
+                    ) : (
+                      <span className="muted">–</span>
+                    )}
+                  </td>
+                  {owner && (
+                    <td className={styles.actionCell}>
+                      <div className={styles.rowActions}>
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(provider)} aria-label={`${key ? "Replace" : "Add"} the ${providerLabel(provider)} key`}>
+                          {key ? "Replace" : "Add key"}
+                        </Button>
+                        {key && (
+                          <Button variant="ghost" size="sm" onClick={() => setRemoving(provider)} aria-label={`Remove the ${providerLabel(provider)} key`}>
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </Table>
+      ) : null}
+      {!owner && <p className={styles.footnote}>Only owners of the organisation can add, replace or remove these keys.</p>}
+
+      <Dialog
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={editing && stored(editing) ? `Replace the ${providerLabel(editing)} key` : `Add ${editing ? providerLabel(editing) : ""} key`}
+        description="Paste a key from the provider's console. Give it access only to the models you want to try: Replay spends from it."
+      >
+        {editing && (
+          <ProviderKeyForm
+            projectId={projectId}
+            provider={editing}
+            replacing={stored(editing) !== undefined}
+            onCancel={() => setEditing(null)}
+            onSaved={(key) => {
+              setMessage(`${providerLabel(key.provider)} key …${key.hint} saved.`);
+              setEditing(null);
+              reload();
+            }}
+          />
+        )}
+      </Dialog>
+
+      <Dialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={`Remove the ${removing ? providerLabel(removing) : ""} key?`}
+        description="Pulse deletes its encrypted copy. Replays on this provider stop until an owner adds a key again; the key itself keeps working at the provider until you revoke it there."
+      >
+        {removing && (
+          <RemoveProviderKeyForm
+            projectId={projectId}
+            provider={removing}
+            onCancel={() => setRemoving(null)}
+            onRemoved={() => {
+              setMessage(`${providerLabel(removing)} key removed.`);
+              setRemoving(null);
+              reload();
+            }}
+          />
+        )}
+      </Dialog>
+    </Section>
+  );
+}
+
 function ProjectSection({ context, owner, onSaved }: { context: ProjectContext; owner: boolean; onSaved: () => void }) {
   const api = useApi();
   const { project } = context;
@@ -375,9 +603,10 @@ export default function ProjectSettingsPage() {
     <>
       <PageHeader title="Project settings" description={`${context.project.name}, in ${context.organization.name}.`} />
       <KeysSection projectId={context.project.id} owner={owner} />
+      <ProviderKeysSection projectId={context.project.id} owner={owner} />
       <ProjectSection key={context.project.id} context={context} owner={owner} onSaved={reload} />
       <p className={styles.auditNote}>
-        Creating and revoking keys and changing these settings are recorded in the{" "}
+        Creating and revoking keys, setting provider keys, running replays and changing these settings are recorded in the{" "}
         <Link href={`/organizations/${context.organization.id}#audit`}>audit log of {context.organization.name}</Link>, where
         anyone in the organisation can verify that nothing was changed or removed since.
       </p>
