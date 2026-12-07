@@ -47,6 +47,13 @@ internal static class DashboardProblems
         "Request refused.",
         "Changes must come from the dashboard itself, with the X-CSRF-Token header from GET /auth/csrf.");
 
+    /// <summary>An export requested by another site (decision 0031).</summary>
+    public static ProblemDetails ExportCrossSite() => Create(
+        StatusCodes.Status403Forbidden,
+        "export_cross_site",
+        "Request refused.",
+        "Exports start from the dashboard's own pages, or from a client that sends the session cookie itself.");
+
     /// <summary>A live connection opened by another site (decision 0027).</summary>
     public static ProblemDetails LiveCrossSite() => Create(
         StatusCodes.Status403Forbidden,

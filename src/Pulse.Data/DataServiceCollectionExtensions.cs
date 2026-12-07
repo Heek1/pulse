@@ -92,6 +92,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<ISpanBatchWriter>(serviceProvider => serviceProvider.GetRequiredService<SpanBatchWriter>());
         services.TryAddSingleton<LivePublisher>();
         services.TryAddSingleton<TraceReader>();
+        services.TryAddSingleton<TraceExporter>();
         services.TryAddSingleton<ModelMetricsReader>();
         services.TryAddSingleton<PrivacyMetricsReader>();
         services.TryAddSingleton<ModelSwapReader>();

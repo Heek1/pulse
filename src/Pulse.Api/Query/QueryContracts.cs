@@ -248,6 +248,9 @@ internal sealed record ModelSwapRequest(TimeWindow Window, string TargetProvider
 /// <summary>A parsed trace-list request.</summary>
 internal sealed record TraceListRequest(TraceFilter Filter, TraceOrder Order, TraceCursor? After, int Limit);
 
+/// <summary>A parsed export request (decision 0031).</summary>
+internal sealed record ExportRequest(TraceFilter Filter, TraceCursor? After, bool Content);
+
 /// <summary>
 /// Query-string parameters of the query API. Each parser returns <c>null</c> when
 /// the input is valid, or the <c>400 validation_failed</c> response that names
@@ -647,6 +650,34 @@ internal static class QueryInput
             return Invalid("limit", $"A whole number from 1 to {TraceReader.MaxPageSize}.");
         }
 
+        return null;
+    }
+
+    /// <summary>The traces filters, a <c>cursor</c> from an earlier export, and <c>content</c> (default true).</summary>
+    public static IResult? Export(IQueryCollection query, DateTimeOffset now, out ExportRequest request)
+    {
+        request = null!;
+        if (Traces(query, now, out var filter) is { } filterError)
+        {
+            return filterError;
+        }
+
+        if (Cursor(query, out var after) is { } cursorError)
+        {
+            return cursorError;
+        }
+
+        if (Single(query, "content", out var text) is { } contentError)
+        {
+            return contentError;
+        }
+
+        if (text is not (null or "true" or "false"))
+        {
+            return Invalid("content", "Use true or false.");
+        }
+
+        request = new ExportRequest(filter, after, text != "false");
         return null;
     }
 

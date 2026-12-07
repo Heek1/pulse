@@ -33,6 +33,7 @@ internal static class ManagementEndpoints
         AlertEndpoints.Map(v1);
         AskEndpoints.Map(v1);
         QueryEndpoints.Map(v1);
+        ExportEndpoints.Map(v1);
     }
 }
 
