@@ -622,6 +622,9 @@ each export is recorded in the audit log as `data.exported`.
 - The file streams as it is read. A failure part-way closes the connection, and
   the file then ends without a final newline.
 
+The Traces page's **Export** asks for the list's range and filters this way and
+saves the file; the static demo builds the same lines in the browser.
+
 ### Ask Pulse with a model
 
 With `Pulse:Ask:AnthropicApiKey` set, Claude turns an Ask Pulse question into

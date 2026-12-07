@@ -200,6 +200,17 @@ describe("describeAuditEntry", () => {
     );
   });
 
+  it("reads an export with its window in UTC, its filters and what it left out", () => {
+    const exported = (details: Record<string, string>, projectId = "p1") => say(entry("data.exported", details, { projectId }));
+    const window = { from: "2026-12-06T09:00:00.0000000Z", to: "2026-12-07T09:00:00.0000000Z" };
+
+    expect(exported({ ...window, content: "true" })).toBe("Exported traces in Support bot from 6 Dec 2026 09:00 to 7 Dec 2026 09:00 UTC");
+    expect(exported({ ...window, content: "false", filters: "status=error; model=gpt-5", continued: "true" })).toBe(
+      "Exported traces in Support bot from 6 Dec 2026 09:00 to 7 Dec 2026 09:00 UTC, matching status=error; model=gpt-5, without prompts or outputs, continuing an earlier export",
+    );
+    expect(exported({ content: "true" }, "gone")).toBe("Exported traces");
+  });
+
   it("falls back to the action for what it does not know", () => {
     expect(say(entry("budget.paused", { limit: "5" }))).toBe("budget.paused");
     expect(say(entry("member.added", null))).toBe("Added @? as a member");

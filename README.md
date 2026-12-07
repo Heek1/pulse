@@ -105,7 +105,9 @@ The body, the other headers and a Node.js version are in the
 
 - **Traces** lists requests as they arrive, filtered by time, status, model,
   name, user, session or tag. A request opens as a waterfall of its steps, each
-  with its input, output, tokens and cost.
+  with its input, output, tokens and cost. **Export** downloads what the list
+  shows as JSON Lines, with or without prompts and outputs, and the audit log
+  records who took it.
 - **Models** shows what each model costs, how fast it answers (median and p95)
   and how often it fails, over the last hour, day, week or month.
 - **Privacy Shield** shows what the SDK masked over the last day, week or
@@ -231,8 +233,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **Since then:** the Privacy Shield page, the Model Swap Simulator, the audit
   log, Budget Guard, Ask Pulse, live updates pushed over SignalR, and alerts
   with signed webhooks.
-- **v1.0:** OTLP ingest with the GenAI semantic conventions (done), a
-  TypeScript SDK, Replay, retention and export, and a published load test.
+- **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention
+  and export (done), a TypeScript SDK, Replay, and a published load test.
 
 ## Contributing
 

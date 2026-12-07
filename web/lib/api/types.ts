@@ -179,6 +179,21 @@ export interface TraceQuery extends TraceFilterQuery {
   cursor?: string;
 }
 
+/** Which traces to export: the list's filters, and whether to include prompts and outputs. */
+export interface ExportQuery extends TraceFilterQuery {
+  content: boolean;
+}
+
+/** A file of traces from the export (docs/api/dashboard.md, "Export"), as JSON Lines. */
+export interface TraceExport {
+  file: Blob;
+  fileName: string;
+  /** Traces in the file. */
+  traces: number;
+  /** False when the file stopped at the export's limit and ends with a cursor line. */
+  complete: boolean;
+}
+
 /** Totals over the traces a filter matches; percentiles are of trace durations. */
 export interface TraceTotals {
   from: string;

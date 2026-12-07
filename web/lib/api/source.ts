@@ -12,6 +12,7 @@ import type {
   BudgetInput,
   BudgetResponse,
   CreatedApiKey,
+  ExportQuery,
   Me,
   Member,
   MetricsQuery,
@@ -26,6 +27,7 @@ import type {
   Role,
   SpanContent,
   TraceDetail,
+  TraceExport,
   TraceFilterQuery,
   TraceList,
   TraceQuery,
@@ -62,6 +64,8 @@ export interface PulseApi {
 
   traces(projectId: string, query: TraceQuery, signal?: AbortSignal): Promise<TraceList>;
   traceTotals(projectId: string, query: TraceFilterQuery, signal?: AbortSignal): Promise<TraceTotals>;
+  /** The traces a filter matches as a JSON Lines file, oldest first; the API records the export in the audit log. */
+  exportTraces(projectId: string, query: ExportQuery, signal?: AbortSignal): Promise<TraceExport>;
   trace(projectId: string, traceId: string, at?: string, signal?: AbortSignal): Promise<TraceDetail>;
   spanContent(projectId: string, traceId: string, spanId: string, at?: string, signal?: AbortSignal): Promise<SpanContent>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;

@@ -1,6 +1,6 @@
 import { conditionText, formatAlertValue, listText, METRIC_TEXT, windowChoice } from "./alerts";
 import type { AlertMetric, AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
-import { formatCost } from "./format";
+import { formatCost, formatDate } from "./format";
 
 /**
  * The audit log's hash chain as the API computes it (docs/decisions/0024): each
@@ -202,6 +202,36 @@ function alertChanges(d: Readonly<Record<string, string>>): string[] {
   return changes;
 }
 
+/** A moment of an export's window to the minute, in UTC: "6 Dec 2026 09:00". */
+function exportTime(iso: string | undefined): string | null {
+  if (iso === undefined || !Number.isFinite(Date.parse(iso))) {
+    return null;
+  }
+
+  const time = new Date(iso).toISOString().slice(11, 16);
+  return `${formatDate(iso, undefined, "UTC")} ${time}`;
+}
+
+/** "Exported traces in Support bot from 6 Dec 2026 09:00 to 7 Dec 2026 09:00 UTC, matching status=error, without prompts or outputs". */
+function exportText(d: Readonly<Record<string, string>>, inProject: string): string {
+  const from = exportTime(d.from);
+  const to = exportTime(d.to);
+  const parts = [`Exported traces${inProject}${from !== null && to !== null ? ` from ${from} to ${to} UTC` : ""}`];
+  if (d.filters) {
+    parts.push(`matching ${d.filters}`);
+  }
+
+  if (d.content === "false") {
+    parts.push("without prompts or outputs");
+  }
+
+  if (d.continued === "true") {
+    parts.push("continuing an earlier export");
+  }
+
+  return parts.join(", ");
+}
+
 /** What an entry did, in a sentence; `projectName` names projects the reader can see. */
 export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) => string | undefined): string {
   const d = entry.details ?? {};
@@ -261,6 +291,8 @@ export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) 
       return `Removed the alert ${alert}${inProject}`;
     case "alert.secret_rotated":
       return `Made a new signing secret for the alert ${alert}${inProject}`;
+    case "data.exported":
+      return exportText(d, inProject);
     default:
       return entry.action;
   }
