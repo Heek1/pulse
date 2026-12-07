@@ -1,0 +1,38 @@
+{
+  "name": "pulse-llm",
+  "version": "0.1.0",
+  "description": "Observability for LLM applications: traces, cost, latency and privacy, with zero runtime dependencies.",
+  "license": "MIT",
+  "author": "Vladyslav Yuzevych",
+  "homepage": "https://github.com/Heek1/pulse/tree/main/sdk/typescript",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Heek1/pulse.git",
+    "directory": "sdk/typescript"
+  },
+  "bugs": "https://github.com/Heek1/pulse/issues",
+  "keywords": ["llm", "observability", "tracing", "openai", "anthropic", "privacy"],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

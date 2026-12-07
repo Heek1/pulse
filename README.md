@@ -18,7 +18,8 @@
 Pulse shows what the language models inside your product are doing: every model
 call and agent step, what it was asked and what it answered, what it cost, how
 long it took and where it failed. Your app sends it spans with a two-line
-Python SDK that masks personal data before anything leaves the process. Pulse
+Python or TypeScript SDK that masks personal data before anything leaves the
+process. Pulse
 stores them reliably and shows them in a fast, keyboard-first dashboard.
 
 The [live demo](https://heek1.github.io/pulse/) is the real dashboard, running
@@ -156,7 +157,18 @@ make up FAKE_GITHUB=1
 
    Install the SDK with `pip install ./sdk/python` until it is published. It
    also wraps Anthropic and Gemini clients and records your own steps; see the
-   [SDK guide](sdk/python). Any other language can post to the
+   [SDK guide](sdk/python). On Node.js, the [TypeScript SDK](sdk/typescript)
+   does the same:
+
+   ```ts
+   import * as pulse from "pulse-llm";
+   import OpenAI from "openai";
+
+   pulse.init({ apiKey: "pk_..." }); // or set PULSE_API_KEY
+   const openai = pulse.wrap(new OpenAI()); // every model call becomes a span
+   ```
+
+   Any other language can post to the
    [ingest API](docs/api/ingest.md), and apps already instrumented with
    OpenTelemetry can point their OTLP exporter at `/v1/traces`; the GenAI
    semantic conventions become Pulse spans
@@ -169,7 +181,7 @@ Without `make` (on Windows, for example), start the same stack with
 
 ```mermaid
 flowchart LR
-    APP["Your app<br/>Python SDK or OpenTelemetry"] -- "batches of spans" --> API["Ingest API<br/>ASP.NET Core 10"]
+    APP["Your app<br/>Python or TypeScript SDK, or OpenTelemetry"] -- "batches of spans" --> API["Ingest API<br/>ASP.NET Core 10"]
     API -- "XADD" --> RS[("Redis Stream")]
     RS -- "consumer group" --> W["Worker<br/>.NET 10"]
     W -- "COPY, once per span" --> PG[("PostgreSQL 17<br/>daily partitions")]
@@ -192,7 +204,7 @@ reasoning behind each choice is in [`docs/decisions/`](docs/decisions/).
 ```
 src/        .NET services: Pulse.Api, Pulse.Worker, Pulse.Core, Pulse.Data
 tests/      unit tests and Testcontainers integration tests
-sdk/        the Python SDK
+sdk/        the Python and TypeScript SDKs
 web/        the Next.js dashboard, the landing page and the static demo
 deploy/     Docker Compose files
 examples/   the traffic simulator
@@ -234,7 +246,7 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   log, Budget Guard, Ask Pulse, live updates pushed over SignalR, and alerts
   with signed webhooks.
 - **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention
-  and export (done), a TypeScript SDK, Replay, and a published load test.
+  and export (done), a TypeScript SDK (done), Replay, and a published load test.
 
 ## Contributing
 

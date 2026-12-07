@@ -1,0 +1,146 @@
+/**
+ * Pulse: observability for LLM applications.
+ *
+ *     import * as pulse from "pulse-llm";
+ *     import OpenAI from "openai";
+ *
+ *     pulse.init({ apiKey: "pk_..." });         // or set PULSE_API_KEY
+ *     const openai = pulse.wrap(new OpenAI());  // also Anthropic clients
+ *
+ *     await pulse.trace({ name: "answer_ticket", userRef: "user-42" }, async () => {
+ *       const docs = await pulse.span({ name: "search", kind: "retrieval" }, () => search(question));
+ *       return openai.chat.completions.create({ model: "gpt-5", messages: [...] });
+ *     });
+ *
+ * Until `init` is called with an API key every span is a no-op, so instrumented
+ * code runs unchanged in tests and local scripts. Nothing in this package throws
+ * into your application because Pulse is down or misconfigured.
+ */
+
+import { Client } from "./client.js";
+import { isSendableApiKey, type PulseOptions, resolveConfig } from "./config.js";
+import { log, setLogger } from "./log.js";
+import { SHAPES } from "./providers.js";
+import { KINDS, type Span, type SpanKind, type TraceInfo } from "./span.js";
+import { currentSpan, runInSpan } from "./tracer.js";
+import { VERSION } from "./version.js";
+import { wrap as wrapClient } from "./wrap.js";
+
+export type { Logger } from "./log.js";
+export type { PulseOptions } from "./config.js";
+export type { Detector, PrivacyShieldOptions } from "./privacy.js";
+export type { AttributeValue, Span, SpanKind } from "./span.js";
+export { Client, currentSpan, VERSION };
+
+export interface SpanOptions {
+  /** Shown in the waterfall; defaults to the function's name. */
+  name?: string;
+  /** What the step does: chain (default), llm, tool, retrieval or agent. */
+  kind?: SpanKind;
+}
+
+export interface TraceOptions extends SpanOptions {
+  /** Your reference for the end user, such as an id; never an email (Privacy Shield would mask it anyway). */
+  userRef?: string;
+  /** Groups traces of one conversation or session. */
+  sessionRef?: string;
+  /** Up to 20 labels to filter by. */
+  tags?: Iterable<string>;
+  /** Small JSON values to filter and group by. */
+  metadata?: Readonly<Record<string, unknown>>;
+}
+
+let active = new Client(resolveConfig({ enabled: false }, {}));
+let exitHook = false;
+
+/**
+ * Configures Pulse for this process. Options override `PULSE_*` environment
+ * variables. Calling `init` again replaces the previous configuration.
+ *
+ * Privacy Shield is on by default: emails, phone numbers, IBANs, card numbers,
+ * API keys and JWTs in captured content are replaced by stable placeholders
+ * before they leave the process. Pass `privacy: { ... }` to tune it, or `false`.
+ *
+ * Throws a `RangeError` if an option cannot work, such as a sample rate above 1.
+ */
+export function init(options: PulseOptions = {}): Client {
+  const config = resolveConfig(options);
+  setLogger(options.logger);
+  const previous = active;
+  active = new Client(config);
+  void previous.shutdown();
+  if (config.enabled && config.apiKey === undefined) {
+    log.warn("no API key (set PULSE_API_KEY); spans will not be sent");
+  } else if (config.enabled && config.apiKey !== undefined && !isSendableApiKey(config.apiKey)) {
+    // Never log the key itself: it is a secret.
+    log.warn(
+      "the API key contains spaces or invisible characters, often left by copying and pasting; copy it again. Spans will not be sent",
+    );
+  }
+
+  if (!exitHook) {
+    exitHook = true;
+    // Sends what is queued when the event loop runs dry. Call shutdown() yourself
+    // before process.exit() or on a signal: neither fires this event.
+    process.once("beforeExit", () => void active.shutdown());
+  }
+
+  return active;
+}
+
+function checkKind(kind: SpanKind): SpanKind {
+  if (!KINDS.has(kind)) {
+    throw new RangeError(`unknown span kind "${String(kind)}"; choose from ${[...KINDS].join(", ")}`);
+  }
+
+  return kind;
+}
+
+/**
+ * Runs `fn` as a trace: a root span that every span started inside it, across
+ * `await`, belongs to. Returns what `fn` returns; a promise is passed through, and
+ * the span ends when it settles. Inside another trace this starts a child span.
+ */
+export function trace<T>(nameOrOptions: string | TraceOptions, fn: (span: Span) => T): T {
+  const options: TraceOptions = typeof nameOrOptions === "string" ? { name: nameOrOptions } : nameOrOptions;
+  const name = options.name ?? (fn.name || "trace");
+  const info: TraceInfo = {
+    name,
+    userRef: options.userRef,
+    sessionRef: options.sessionRef,
+    tags: [...(options.tags ?? [])],
+    metadata: { ...options.metadata },
+  };
+  return runInSpan(() => active.tracer, name, checkKind(options.kind ?? "chain"), info, fn);
+}
+
+/** Runs `fn` as one step of the current trace (or starts a trace if there is none). */
+export function span<T>(nameOrOptions: string | SpanOptions, fn: (span: Span) => T): T {
+  const options: SpanOptions = typeof nameOrOptions === "string" ? { name: nameOrOptions } : nameOrOptions;
+  const name = options.name ?? (fn.name || "span");
+  return runInSpan(() => active.tracer, name, checkKind(options.kind ?? "chain"), null, fn);
+}
+
+/**
+ * Records every model call made through `client` as an `llm` span: model, token
+ * counts, latency, time to first token for streams, and (with content capture on)
+ * the prompt and the answer. Supports OpenAI (chat completions, responses,
+ * embeddings) and Anthropic (messages) clients, streamed or not, plus clients
+ * with the same API layout (pass `provider`).
+ *
+ * The returned object behaves like `client`. A client Pulse does not recognise is
+ * returned unchanged. `wrap` can be called before `init`.
+ */
+export function wrap<T>(client: T, options: { provider?: string } = {}): T {
+  return wrapClient(client, () => active.tracer, SHAPES, options.provider);
+}
+
+/** Sends queued spans now; resolves to false if the timeout expired first. */
+export function flush(timeoutMs?: number): Promise<boolean> {
+  return active.flush(timeoutMs);
+}
+
+/** Flushes and stops sending. Call it before `process.exit()`. */
+export function shutdown(timeoutMs?: number): Promise<void> {
+  return active.shutdown(timeoutMs);
+}

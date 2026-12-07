@@ -1,0 +1,194 @@
+# pulse-llm
+
+TypeScript SDK for [Pulse](https://github.com/Heek1/pulse): observability for
+LLM applications. Zero runtime dependencies, Node.js 22.12+, ESM (and `require` works too).
+
+```ts
+import * as pulse from "pulse-llm";
+import OpenAI from "openai";
+
+pulse.init({ apiKey: "pk_..." }); // or set PULSE_API_KEY
+const openai = pulse.wrap(new OpenAI()); // every model call becomes a span
+
+export function answer(ticket: string) {
+  return pulse.trace({ name: "answer_ticket", userRef: "user-42", tags: ["support"] }, async () => {
+    await pulse.span({ name: "search", kind: "retrieval" }, async (span) => {
+      span.setAttribute("documents", 5);
+    });
+    const reply = await openai.chat.completions.create({
+      model: "gpt-5-mini",
+      messages: [{ role: "user", content: ticket }],
+    });
+    return reply.choices[0]?.message.content;
+  });
+}
+```
+
+Until it is published on npm, build a package from this folder and install that:
+
+```bash
+cd sdk/typescript && npm ci && npm pack   # writes pulse-llm-0.1.0.tgz
+cd your-app && npm install ../pulse/sdk/typescript/pulse-llm-0.1.0.tgz
+```
+
+## Traces and spans
+
+`pulse.trace(options, fn)` runs `fn` as a trace, and `pulse.span(options, fn)`
+runs it as one step of the current trace. Both return what `fn` returns. When
+`fn` returns a promise, the span ends when the promise settles, and an error
+marks the span failed before it reaches your code unchanged.
+
+| Option | For | Default |
+|---|---|---|
+| `name` | Shown in the waterfall | the function's name |
+| `kind` | `chain`, `llm`, `tool`, `retrieval` or `agent` | `chain` |
+| `userRef`, `sessionRef` | Your references for the user and the conversation (trace only) | |
+| `tags`, `metadata` | Up to 20 labels and small JSON values to filter by (trace only) | |
+
+A string instead of the options object is the name. Inside `fn`, the span lets
+you add what you know, for example about a model call Pulse does not wrap:
+
+```ts
+await pulse.span({ name: "summarise", kind: "llm" }, async (span) => {
+  span.setModel("mistral", "mistral-small-latest"); // provider and model, for pricing
+  span.setInput(messages);
+  const reply = await callMistral(messages); // your own HTTP call
+  span.setUsage(reply.usage.prompt_tokens, reply.usage.completion_tokens);
+  span.setOutput(reply.choices[0].message);
+  span.setAttribute("retries", 0);
+});
+```
+
+`pulse.currentSpan()` returns the span of the code that is running. The
+current span follows your code across `await`, timers and callbacks
+(`AsyncLocalStorage`), so concurrent requests never mix.
+
+## Model clients
+
+`pulse.wrap(client)` returns an object that behaves exactly like `client` and
+records each model call as an `llm` span: provider, model, token counts, latency,
+finish reason, and (with content capture on) the prompt and the answer.
+
+| Client | Recorded methods |
+|---|---|
+| `OpenAI`, `AzureOpenAI` ([openai](https://www.npmjs.com/package/openai)) | `chat.completions.create`, `responses.create`, `embeddings.create` |
+| `Anthropic`, `AnthropicBedrock`, `AnthropicVertex` ([@anthropic-ai/sdk](https://www.npmjs.com/package/@anthropic-ai/sdk)) | `messages.create` |
+| OpenAI-compatible clients (Groq, …) | as OpenAI; pass `{ provider: "groq" }` to name the provider |
+
+- **The SDK's promise stays intact.** `await` gives the provider's result
+  unchanged, and its own methods, such as `.withResponse()`, still work.
+- **Streams** (`stream: true`) hand every chunk through unchanged. The span ends
+  when the stream is read to the end, when you leave the loop early (marked
+  `pulse.stream.incomplete`), or when it fails. It also records the time to
+  the first token. OpenAI streams report token counts only when you pass
+  `stream_options: { include_usage: true }`. Only iterating the stream is
+  recorded; `tee()` and `toReadableStream()` reach the original stream.
+- **Outputs** use one shape for every provider, the same as the Python SDK's:
+  `{ role: "assistant", content: "...", tool_calls: [{ id, name, arguments }] }`.
+- **Never in the way:** provider errors reach your code unchanged (and mark
+  the span failed); if Pulse cannot read a response, the call still returns it.
+  A client Pulse does not recognise is returned as is. `wrap` works before
+  `init`, and costs nothing while Pulse is not configured.
+- Prompt caching and reasoning token counts are recorded as attributes
+  (`pulse.usage.cache_read_tokens`, `pulse.usage.reasoning_tokens`, …).
+
+Design notes: [decision 0032](../../docs/decisions/0032-typescript-sdk.md).
+
+## Guarantees
+
+- **Never breaks your app.** SDK errors are caught and reported as warnings
+  (`console.warn` by default, or pass `logger`). If Pulse is down, your code
+  runs exactly as before. `init` throws only for options that cannot work,
+  such as a sample rate above 1.
+- **Never blocks.** Spans are queued and sent every 2 seconds or 100 spans,
+  gzip-compressed, with retries that honour `Retry-After`. The queue is
+  bounded; when it is full the oldest spans are dropped and counted. The SDK's
+  timers never keep your process alive.
+- **Sends what is queued at exit.** When the event loop runs dry, queued spans
+  are sent before the process ends. `process.exit()` and signals skip that, so
+  call `await pulse.shutdown()` first. In serverless functions, call
+  `await pulse.flush()` before you return.
+- **No-op until configured.** Without `init()` and an API key, spans cost
+  almost nothing and send nothing, so it is safe in tests and scripts.
+- **Every span fits the ingest contract.** Pulse rejects a whole batch when one
+  span is invalid, so the SDK cleans each span before it is queued. Names lose
+  control characters, and attributes are cut to 64 values within 16 KiB.
+  Content is copied when captured, so later changes to your objects do not
+  leak in. Content over 32 KiB is replaced by a preview marker, and requests
+  are split to stay under 1 MiB.
+
+## Privacy Shield
+
+On by default, and the same as in the Python SDK: the same detectors, and the
+same placeholder for the same value under the same key. Before anything leaves
+your process, these are masked:
+
+- captured content (prompts and outputs);
+- error messages and text attributes;
+- user and session references, tags and trace metadata.
+
+```text
+"Refund jane@example.com, card 4111 1111 1111 1111"
+→ "Refund <email:hcnhbkijpj>, card <card:aakodmboic>"
+```
+
+| Detector | Finds |
+|---|---|
+| `secret` | API keys (OpenAI, Anthropic, Stripe, AWS, GitHub, GitLab, Slack, Google, Pulse) and PEM private keys |
+| `jwt` | JSON Web Tokens |
+| `email` | E-mail addresses |
+| `iban` | IBANs with a valid ISO 13616 checksum |
+| `card` | Card numbers that pass the Luhn check |
+| `phone` | International numbers (`+…` or `00…`) and North American formats |
+
+- **Same value, same placeholder.** Placeholders are an HMAC of the value, so
+  you can still see that two calls concern the same customer, but nobody who
+  only sees the traces can recover the value. The key is derived from your API
+  key. To keep placeholders stable when you rotate keys, set
+  `PULSE_PRIVACY_KEY` (or `privacy: { key }`).
+- **Only the recorded copy is masked.** Your provider still receives the real
+  request.
+- Each span counts what was masked (`pulse.privacy.email: 2`, …), so the
+  dashboard can show what was blocked, by type, without seeing the values.
+- Patterns cannot find everything (names and street addresses, for example). Add
+  your own patterns, a `redact` function, or turn content capture off:
+
+```ts
+pulse.init({
+  privacy: {
+    detect: ["secret", "jwt", "email", "card"], // default: all
+    patterns: { order: /ORD-\d{6}/ }, // → <order:…>
+    redact: (text) => text.replaceAll("Acme Corp", "<client>"), // runs last; if it throws, the text is dropped
+  },
+});
+```
+
+## Configuration
+
+| Option | Environment variable | Default |
+|---|---|---|
+| `apiKey` | `PULSE_API_KEY` | none: nothing is sent |
+| `endpoint` | `PULSE_ENDPOINT` | `http://localhost:8080` |
+| `enabled` | `PULSE_ENABLED` | `true` |
+| `sampleRate` (whole traces) | `PULSE_SAMPLE_RATE` | `1` |
+| `captureContent` | `PULSE_CAPTURE_CONTENT` | `true` |
+| `privacy` | `PULSE_PRIVACY` | `true` |
+| `privacyKey` | `PULSE_PRIVACY_KEY` | derived from the API key |
+
+Also `flushIntervalMs`, `maxBatchSpans`, `maxQueueSpans`, `maxRetries`,
+`requestTimeoutMs`, `shutdownTimeoutMs`, `fetch` (for proxies and tests) and
+`logger`. Options win over environment variables.
+
+## Not yet
+
+Budget Guard, Gemini clients and browsers are in the Python SDK only for now;
+[decision 0032](../../docs/decisions/0032-typescript-sdk.md) says why.
+
+## Development
+
+```bash
+npm ci
+npm run typecheck && npm test && npm run build
+```
+
+MIT licensed.
