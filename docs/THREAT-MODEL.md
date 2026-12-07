@@ -169,7 +169,7 @@ flowchart LR
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
-| **I** | Provider keys stolen from the database | Encrypted at rest with ASP.NET Data Protection (key ring outside the table), never logged, never returned to clients | 🗓 M6 |
+| **I** | Provider keys stolen from the database | Encrypted at rest with ASP.NET Data Protection (key ring outside the table), each ciphertext bound to its project and provider; never logged, never returned to clients (only the last four characters); set and removed by owners, audited without the key (decision 0035). The key ring is in the same database, so a full dump also needs the ring protected (section 6) | ✅ M6 |
 | **D** | Replay abused to burn the customer's provider credits | Owner-only, rate-limited per project, each call audit-logged | 🗓 M6 |
 | **S** | Replay used as an SSRF proxy | Fixed allow-list of provider base URLs; no user-supplied endpoints | 🗓 M6 |
 
@@ -210,4 +210,5 @@ flowchart LR
 | Key revocation takes up to 60 s | Keys are cached to keep ingest off the database | Publish revocations over Redis to evict caches immediately (M5) |
 | Privacy Shield is pattern-based | Free-text PII (names, addresses) is not reliably detectable with patterns | Document clearly; `capture_content=False` for strict environments |
 | Per-IP limits see the proxy, not the client, behind a reverse proxy | Trusting `X-Forwarded-For` from anyone would let clients pick their own address | Configure forwarded headers for known proxies only in the deployment milestone (M4) |
+| The Data Protection key ring sits in the same database as the provider keys and webhook secrets it encrypts | One `pg_dump` of the whole database holds both ciphertext and keys; the ring has no key-encryption key by default | Protect the ring with a certificate or a key vault the operator supplies, so a dump alone is not enough (M6 threat-model pass) |
 | Trace content is stored in PostgreSQL `jsonb` unencrypted | Encrypting at rest per column breaks search and adds key management | Rely on disk encryption of the managed database; retention by partition drop |

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Pulse.Api.Ask;
 using Pulse.Api.Auth;
 using Pulse.Api.Query;
+using Pulse.Api.Replay;
 using Pulse.Core.Tenancy;
 using Pulse.Data;
 using Pulse.Data.Entities;
@@ -34,6 +35,7 @@ internal static class ManagementEndpoints
         AskEndpoints.Map(v1);
         QueryEndpoints.Map(v1);
         ExportEndpoints.Map(v1);
+        ProviderKeyEndpoints.Map(v1);
     }
 }
 

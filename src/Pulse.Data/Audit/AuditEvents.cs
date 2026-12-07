@@ -157,6 +157,19 @@ public static class AuditEvents
         return new AuditEvent(AuditActions.DataExported, projectId, Details: details);
     }
 
+    /// <summary>A provider key set for a project (decision 0035): which provider, and whether it replaced one. Never the key or its hint.</summary>
+    public static AuditEvent ProviderKeySet(Guid projectId, string provider, bool replaced) => new(
+        AuditActions.ProviderKeySet,
+        projectId,
+        provider,
+        new Dictionary<string, string> { ["provider"] = provider, ["replaced"] = replaced ? "true" : "false" });
+
+    public static AuditEvent ProviderKeyRemoved(Guid projectId, string provider) => new(
+        AuditActions.ProviderKeyRemoved,
+        projectId,
+        provider,
+        new Dictionary<string, string> { ["provider"] = provider });
+
     private static Dictionary<string, string> AlertDetails(AlertRule rule) => new()
     {
         ["name"] = rule.Name,

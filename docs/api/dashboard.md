@@ -198,6 +198,40 @@ GET /v1/projects/0193…/budget
 - Spend is the cost of model calls from the price list, so calls to models
   without a price do not count, and it trails the calls by seconds.
 
+## Provider keys
+
+A project's own keys for the LLM providers Replay calls
+([decision 0035](../decisions/0035-replay-with-project-provider-keys.md)).
+Pulse never pays for a project's calls: Replay uses these keys only. Members
+see which providers have a key; owners set and remove them. No response, log
+line or audit entry carries a key.
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /v1/projects/{id}/provider-keys` | member | The providers Replay can call and the keys the project has for them |
+| `PUT /v1/projects/{id}/provider-keys/{provider}` | owner | Sets or replaces the key for `openai` or `anthropic` |
+| `DELETE /v1/projects/{id}/provider-keys/{provider}` | owner | Removes it (`204`, idempotent) |
+
+```json
+PUT /v1/projects/0193…/provider-keys/openai
+{ "key": "…" }
+
+200 { "provider": "openai", "hint": "a1B2", "updatedAt": "2026-12-07T18:25:10+00:00" }
+
+GET /v1/projects/0193…/provider-keys
+200 {
+  "providers": [ "openai", "anthropic" ],
+  "keys": [ { "provider": "openai", "hint": "a1B2", "updatedAt": "2026-12-07T18:25:10+00:00" } ]
+}
+```
+
+- **`key`:** 20 to 512 printable ASCII characters, no spaces. Only the shape
+  is checked; the first replay shows whether the provider accepts it.
+- **`hint`:** the key's last four characters, to tell keys apart.
+- **At rest** the key is encrypted with ASP.NET Data Protection and bound to
+  its project and provider. Changes are audited as `provider_key.set` (with
+  `replaced`) and `provider_key.removed`, naming the provider only.
+
 ## Alerts
 
 Rules that watch a project's numbers and call a webhook when one crosses a
