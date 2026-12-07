@@ -81,7 +81,7 @@ Every change above is recorded in the organisation's audit log, in the same
 transaction as the change: organisation created or renamed, member added, role
 changed, member removed (or left), project created or updated, key created or
 revoked, budget set or removed, alert rule created, changed, removed or given a new secret,
-from the dashboard or the `create-key` command. A change that does
+provider key set or removed, replay run, from the dashboard or the `create-key` command. A change that does
 nothing (the same name again, a key already revoked) records nothing. Entries
 form a hash chain: each holds the SHA-256 of the one before, so editing,
 removing or reordering an entry shows up
@@ -117,7 +117,10 @@ for an entry).
 `windowMinutes`, `enabled` and `webhookHost`, the webhook's host only, since
 its path can hold a token); `alert.updated` the rule's name and what changed;
 `alert.removed` and `alert.secret_rotated` its name. Their `subject` is the
-rule's id.
+rule's id. `provider_key.set` holds the `provider` and whether it `replaced`
+a key, `provider_key.removed` the `provider`; their `subject` is the
+provider. `replay.run` holds the `traceId`, `spanId`, `provider`, `model`,
+`maxTokens` and whether the prompt was `edited`; its `subject` is the span.
 
 ```json
 GET /v1/organizations/0193…/audit/verify
@@ -231,6 +234,85 @@ GET /v1/projects/0193…/provider-keys
 - **At rest** the key is encrypted with ASP.NET Data Protection and bound to
   its project and provider. Changes are audited as `provider_key.set` (with
   `replaced`) and `provider_key.removed`, naming the provider only.
+
+## Replay
+
+Re-runs a recorded model call on another model, or with an edited prompt,
+with the project's own provider key, and answers with both sides: output,
+tokens, cost and latency
+([decision 0035](../decisions/0035-replay-with-project-provider-keys.md)).
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /v1/projects/{id}/traces/{traceId}/spans/{spanId}/replay` | member | The prompt a replay would send, and the recorded provider, model and token limit; or why the span cannot be replayed |
+| `POST /v1/projects/{id}/traces/{traceId}/spans/{spanId}/replay` | owner | Runs the replay and answers with both sides |
+
+```json
+GET /v1/projects/0193…/traces/0193a0b4…abcd/spans/0000000000000002/replay
+200 {
+  "provider": "openai", "model": "gpt-4.1", "maxTokens": 256,
+  "prompt": {
+    "system": "Be brief.",
+    "messages": [ { "role": "user", "text": "Where is my order?" } ]
+  },
+  "problem": null
+}
+
+POST /v1/projects/0193…/traces/0193a0b4…abcd/spans/0000000000000002/replay
+{ "provider": "openai", "model": "gpt-4.1-mini" }
+
+200 {
+  "original": {
+    "provider": "openai", "model": "gpt-4.1", "output": "It ships tomorrow.",
+    "inputTokens": 1000, "outputTokens": 500, "costUsd": 0.006,
+    "durationMs": 1200, "finishReason": "stop"
+  },
+  "replay": {
+    "provider": "openai", "model": "gpt-4.1-mini-2025-04-14", "output": "Tomorrow.",
+    "inputTokens": 1000, "outputTokens": 100, "costUsd": 0.00056,
+    "durationMs": 840.5, "finishReason": "stop"
+  },
+  "prompt": { "system": "Be brief.", "messages": [ { "role": "user", "text": "Where is my order?" } ] },
+  "edited": false,
+  "maxTokens": 256
+}
+```
+
+- **`provider`** is `openai` or `anthropic`, and the project needs a
+  [provider key](#provider-keys) for it. **`model`** is the provider's model
+  id. **`maxTokens`** (1 to 8,192) is optional: by default it is the span's
+  recorded `gen_ai.request.max_tokens`, or 1,024, held to 8,192.
+- **Editing the prompt.** Send `system` (optional) and `messages`, a list of
+  `{ "role": "user" | "assistant", "text": "…" }` with at least one user
+  turn, to send that instead of the recorded prompt. Sampling settings are
+  not carried over.
+- **What can be replayed.** Text conversations in the shapes the SDKs and
+  OpenTelemetry's GenAI conventions record: OpenAI chat and Responses,
+  Anthropic Messages, Gemini contents and `gen_ai.input.messages`. A span
+  with images, files, tool calls or tool results, or whose prompt was stored
+  truncated, cannot be replayed as recorded: the preview's `problem` says why.
+  An edited prompt still can be.
+- **Costs** come from the same price catalog as the traces. The replay is
+  not recorded as a span: it does not count towards the project's cost,
+  budgets or alerts.
+- **Outbound calls** go only to `api.openai.com` and `api.anthropic.com`,
+  fenced like webhooks: no private, loopback or link-local addresses, no
+  proxy or redirects, a 10-second connect timeout, a 60-second limit for the
+  whole call, at most 1 MiB of answer, no retries.
+- **Audit.** Each run is recorded as `replay.run` before the call goes out,
+  with the trace, span, provider, model, token limit and whether the prompt
+  was edited: never the prompt, the output or the key.
+- **Errors:**
+  - `422 replay_unsupported` when the recorded prompt cannot be replayed
+    (`detail` says why); `400 validation_failed` for an edited one.
+  - `409 provider_key_missing` or `provider_key_unreadable` when the project
+    has no usable key for the provider.
+  - `429 rate_limited`, with `Retry-After`, past 10 replays a minute for the
+    project or 60 for the instance.
+  - `502 replay_failed` (or `504` when the provider did not answer in time),
+    with a `failure` field: `key_rejected`, `refused`, `rate_limited`,
+    `timeout`, `network`, `unreadable` or `provider_error`. The provider's
+    own error is never passed on.
 
 ## Alerts
 
@@ -788,6 +870,8 @@ Every `POST`, `PUT`, `PATCH` and `DELETE` must:
 | `Pulse:Ask:RefusalFallback` | `Pulse__Ask__RefusalFallback` | `true` by default: a question the model declines goes on to the API's default fallback model in the same request. |
 | `Pulse:Ask:QuestionsPerMinute`, `InstanceQuestionsPerMinute` | `Pulse__Ask__…` | Questions a minute per user (10) and for the whole instance (120). |
 | `Pulse:Ask:TimeoutSeconds` | `Pulse__Ask__TimeoutSeconds` | How long a question may take, retry included (30). |
+| `Pulse:Replay:RunsPerMinute`, `InstanceRunsPerMinute` | `Pulse__Replay__…` | Replays a minute per project (10) and for the whole instance (60). |
+| `Pulse:Replay:TimeoutSeconds` | `Pulse__Replay__TimeoutSeconds` | How long a replay may take, from 5 to 300 (60). |
 | `Pulse:Alerts:AllowedNetworks` | `Pulse__Alerts__AllowedNetworks__0`, `__1`, … | Networks, in CIDR (`10.20.0.0/16`), that webhooks may reach although they are private, local or reserved: for receivers on your own network. Empty by default. Set the same list on the API and the workers. |
 
 Register the OAuth App at GitHub → Settings → Developer settings → OAuth Apps
@@ -863,7 +947,8 @@ alert rules, remove one first.
 
 `429`: too many tests of one alert rule in the last hour (the deliveries list
 shows how the last ones went), too many Ask Pulse questions a minute, from
-the user or the whole instance, or more than 3 exports a minute (wait for
+the user or the whole instance, too many replays a minute, from the project
+or the whole instance, or more than 3 exports a minute (wait for
 `Retry-After`).
 
 ### ask_model_off
@@ -884,6 +969,30 @@ model, user, session, tags, name, duration or cost.
 
 `502`: the model's answer did not pass the allow-list of fields and limits, so
 it was not used.
+
+### replay_unsupported
+
+`422`: the span's recorded prompt cannot be replayed: it holds images, files,
+tool calls or tool results, it was stored truncated, or it is in a shape
+Replay does not read. `detail` says which. Edit the prompt to replay it as
+text.
+
+### provider_key_missing
+
+`409`: the project has no key for the provider. An owner adds one in the
+project's settings.
+
+### provider_key_unreadable
+
+`409`: the stored key can no longer be decrypted, because Pulse's Data
+Protection keys changed since it was saved. An owner sets it again.
+
+### replay_failed
+
+`502`, or `504` when the provider did not answer in time: the replay call
+failed. `failure` says how (`key_rejected`, `refused`, `rate_limited`,
+`timeout`, `network`, `unreadable`, `provider_error`); the provider's own
+error text is never passed on.
 
 ### github_sign_in_disabled
 

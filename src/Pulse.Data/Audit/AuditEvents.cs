@@ -170,6 +170,25 @@ public static class AuditEvents
         provider,
         new Dictionary<string, string> { ["provider"] = provider });
 
+    /// <summary>
+    /// A replay about to call a provider with the project's key (decision 0035): the span,
+    /// the provider and model, the token limit and whether the prompt was edited. Never
+    /// the prompt, the output or the key.
+    /// </summary>
+    public static AuditEvent ReplayRun(Guid projectId, string traceId, string spanId, string provider, string model, int maxTokens, bool edited) => new(
+        AuditActions.ReplayRun,
+        projectId,
+        spanId,
+        new Dictionary<string, string>
+        {
+            ["traceId"] = traceId,
+            ["spanId"] = spanId,
+            ["provider"] = provider,
+            ["model"] = model,
+            ["maxTokens"] = maxTokens.ToString(CultureInfo.InvariantCulture),
+            ["edited"] = edited ? "true" : "false",
+        });
+
     private static Dictionary<string, string> AlertDetails(AlertRule rule) => new()
     {
         ["name"] = rule.Name,
