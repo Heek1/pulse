@@ -3,7 +3,7 @@ requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "pulse-sdk"
+name = "pulse-llm"
 version = "0.1.0"
 description = "Observability for LLM applications: traces, cost, latency and privacy, with zero runtime dependencies."
 readme = "README.md"

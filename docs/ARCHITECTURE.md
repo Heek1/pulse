@@ -44,7 +44,7 @@ flowchart LR
 
 | Part | Responsibility | Tech |
 |---|---|---|
-| **SDK** | Wrap model clients and functions, build spans, batch and send them in the background | Python package `pulse-sdk`, npm package `@pulse/sdk` |
+| **SDK** | Wrap model clients and functions, build spans, batch and send them in the background | `pulse-llm` on PyPI (imported as `pulse`) and on npm |
 | **Ingest API** | Authenticate the API key, validate and size-limit the batch, push to the stream, answer `202` fast | ASP.NET Core 10 minimal API |
 | **Redis Stream** | Buffer between ingest and storage; absorbs bursts; lets workers fail and resume | Redis 7 Streams + consumer group |
 | **Workers** | Price spans, write them in bulk, update rollups, evaluate alert rules, publish live events | .NET `BackgroundService`, Npgsql binary `COPY` |
@@ -232,7 +232,7 @@ pulse/
 │   └── Pulse.IntegrationTests/   # Testcontainers: real Postgres + Redis
 │                                 # (layout decisions: docs/decisions/0004)
 ├── sdk/
-│   ├── python/             # pulse-sdk (PyPI)
+│   ├── python/             # pulse-llm (PyPI)
 │   └── typescript/         # pulse-llm (npm)
 ├── web/                    # Next.js dashboard
 ├── deploy/

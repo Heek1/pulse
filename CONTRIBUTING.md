@@ -74,6 +74,9 @@ at a dashboard other than `http://localhost:3000`.
 4. Open a pull request and fill in the template. CI must be green before merge;
    pull requests are squash-merged.
 
+The SDKs are released by a workflow when a release tag is pushed; see
+[`docs/RELEASING.md`](docs/RELEASING.md).
+
 ## Commit messages
 
 [Conventional Commits](https://www.conventionalcommits.org/), in English:

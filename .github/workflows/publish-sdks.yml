@@ -1,0 +1,187 @@
+name: Publish SDKs
+
+# Publishes an SDK when its release tag is pushed (docs/decisions/0033):
+#
+#   python-sdk/v0.1.0      → PyPI, pulse-llm
+#   typescript-sdk/v0.1.0  → npm,  pulse-llm
+#
+# Both registries trust this workflow through OpenID Connect ("trusted
+# publishing"), so no registry token exists in the repository or its secrets.
+# Each SDK is built and tested in a job that cannot publish; only the publish
+# job, in its own GitHub environment, may request an OIDC token, and it runs
+# no project code: it uploads the files the build job made.
+
+on:
+  push:
+    tags:
+      - "python-sdk/v*"
+      - "typescript-sdk/v*"
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  python-build:
+    name: Build the Python SDK
+    if: startsWith(github.ref_name, 'python-sdk/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Check that the tag matches the version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          module=$(python -c 'import re; print(re.search(r"__version__ = \"(.+)\"", open("src/pulse/_version.py").read()).group(1))')
+          if [ "$TAG" != "python-sdk/v$version" ] || [ "$module" != "$version" ]; then
+            echo "::error::Tag $TAG, pyproject.toml $version and _version.py $module must agree."
+            exit 1
+          fi
+
+      - name: Install pinned tools and the SDK
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements-dev.txt -r requirements-release.txt
+          python -m pip install --disable-pip-version-check --no-deps --no-build-isolation -e .
+
+      - name: Lint, type-check and test
+        run: |
+          ruff check .
+          ruff format --check .
+          mypy
+          python -m pytest
+
+      - name: Build the wheel and sdist
+        run: hatchling build -d "$RUNNER_TEMP/dist"
+
+      - name: Keep the files for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-sdk-dist
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  python-publish:
+    name: Publish the Python SDK to PyPI
+    needs: python-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pulse-llm/
+    permissions:
+      id-token: write # trusted publishing; also signs the attestations
+    steps:
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-sdk-dist
+          path: dist/
+
+      - name: Publish with trusted publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  typescript-build:
+    name: Build the TypeScript SDK
+    if: startsWith(github.ref_name, 'typescript-sdk/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Check that the tag matches the version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "$TAG" != "typescript-sdk/v$version" ]; then
+            echo "::error::Tag $TAG does not match version $version in package.json."
+            exit 1
+          fi
+
+      - name: Install (locked, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Type-check, test and build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/package"
+
+      - name: Keep the package for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typescript-sdk-package
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          retention-days: 7
+
+  typescript-publish:
+    name: Publish the TypeScript SDK to npm
+    needs: typescript-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/pulse-llm
+    permissions:
+      id-token: write # trusted publishing; also signs the provenance statement
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+
+      - name: Check that npm supports trusted publishing (11.5.1 or later)
+        run: |
+          version=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]; then
+            echo "::error::npm $version cannot publish with OIDC; it needs 11.5.1 or later."
+            exit 1
+          fi
+
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: typescript-sdk-package
+          path: package/
+
+      - name: Publish with trusted publishing and provenance
+        run: npm publish package/pulse-llm-*.tgz --access public --provenance --ignore-scripts
