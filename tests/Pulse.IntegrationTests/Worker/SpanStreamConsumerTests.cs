@@ -1,5 +1,6 @@
 extern alias worker;
 
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,6 +15,7 @@ using Pulse.Data.Redis;
 using Pulse.IntegrationTests.Infrastructure;
 using StackExchange.Redis;
 using SpanStreamConsumer = worker::Pulse.Worker.SpanStreamConsumer;
+using WorkerMetrics = worker::Pulse.Worker.WorkerMetrics;
 using WorkerOptions = worker::Pulse.Worker.WorkerOptions;
 
 namespace Pulse.IntegrationTests.Worker;
@@ -56,6 +58,56 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
         (await SpanCountAsync()).ShouldBe(2);
         (await Redis.StreamLengthAsync(Keys.SpanStream)).ShouldBe(0);
         (await Redis.StreamPendingAsync(Keys.SpanStream, Group)).PendingMessageCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task StoredSpans_AreCountedByOutcome_OnThePulseMeter()
+    {
+        var meters = _host.Services.GetRequiredService<IMeterFactory>();
+        var counted = new List<(long Spans, object? Outcome)>();
+        var batches = 0;
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Scope == meters && instrument.Meter.Name == "Pulse")
+                {
+                    meterListener.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            if (instrument.Name == "pulse.worker.spans")
+            {
+                lock (counted)
+                {
+                    counted.Add((value, tags.ToArray().Single(tag => tag.Key == "pulse.outcome").Value));
+                }
+            }
+        });
+        listener.SetMeasurementEventCallback<double>((instrument, _, _, _) =>
+        {
+            if (instrument.Name == "pulse.worker.batch.duration")
+            {
+                Interlocked.Increment(ref batches);
+            }
+        });
+        listener.Start();
+        var consumer = await ConsumerAsync(RealWriter);
+        var envelope = Envelope(TraceA);
+
+        await AppendAsync(envelope);
+        (await consumer.ProcessNextAsync(Ct)).ShouldBe(1);
+        await AppendAsync(envelope);
+        (await consumer.ProcessNextAsync(Ct)).ShouldBe(1);
+
+        lock (counted)
+        {
+            counted.ShouldBe([(1L, "stored"), (1L, "duplicate")]);
+        }
+
+        batches.ShouldBe(2);
     }
 
     [Fact]
@@ -184,6 +236,7 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
             Keys,
             writer,
             _host.Services.GetRequiredService<LivePublisher>(),
+            new WorkerMetrics(_host.Services.GetRequiredService<IMeterFactory>()),
             TimeProvider.System,
             Options.Create(new WorkerOptions { ClaimIdleMilliseconds = (int)ClaimIdle.TotalMilliseconds, MaxFailures = 3 }),
             NullLogger<SpanStreamConsumer>.Instance);

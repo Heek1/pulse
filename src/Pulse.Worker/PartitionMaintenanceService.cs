@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Pulse.Data.Partitions;
 using Pulse.Data.Sessions;
+using Pulse.Hosting.Telemetry;
 
 namespace Pulse.Worker;
 
@@ -30,6 +32,8 @@ internal sealed partial class PartitionMaintenanceService(
     /// <summary>One maintenance pass; never throws except on shutdown.</summary>
     internal async Task<bool> RunOnceAsync(CancellationToken cancellationToken)
     {
+        // A root span per round, so its database commands are traced (docs/decisions/0034).
+        using var activity = PulseTelemetry.Source.StartActivity("pulse.partitions.maintain");
         try
         {
             await partitions.MaintainAsync(cancellationToken);
@@ -39,6 +43,7 @@ internal sealed partial class PartitionMaintenanceService(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.GetType().Name);
             LogFailed(logger, exception);
             return false;
         }

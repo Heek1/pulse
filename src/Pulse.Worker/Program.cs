@@ -1,6 +1,7 @@
 using Pulse.Data;
 using Pulse.Data.Alerts;
 using Pulse.Hosting;
+using Pulse.Hosting.Telemetry;
 using Pulse.Worker;
 
 // Container health check: `dotnet Pulse.Worker.dll --probe http://127.0.0.1:8080/readyz`.
@@ -24,6 +25,7 @@ if (CreateKeyCommand.IsRequested(args))
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddPulseServiceDefaults();
+builder.AddPulseTelemetry("pulse-worker");
 builder.Services.AddPulseData(clientName: "pulse-worker");
 builder.Services.AddHostedService<PartitionMaintenanceService>();
 builder.Services.AddHostedService<BudgetGuardService>();
@@ -34,6 +36,7 @@ builder.Services.AddOptions<WorkerOptions>()
     .BindConfiguration(WorkerOptions.Section)
     .ValidateDataAnnotations()
     .ValidateOnStart();
+builder.Services.AddSingleton<WorkerMetrics>();
 builder.Services.AddSingleton<SpanStreamConsumer>();
 builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<SpanStreamConsumer>());
 

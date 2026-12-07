@@ -19,6 +19,7 @@ internal static class IngestEndpoint
         HttpContext http,
         RedisRateLimiter limiter,
         SpanStreamProducer stream,
+        IngestMetrics metrics,
         IOptions<IngestOptions> options,
         TimeProvider time,
         CancellationToken cancellationToken)
@@ -113,6 +114,7 @@ internal static class IngestEndpoint
             return IngestProblems.Result(http, IngestProblems.Backpressure(), TimeSpan.FromSeconds(settings.BackpressureRetryAfterSeconds));
         }
 
+        metrics.Accepted(IngestMetrics.Pulse, validation.Spans.Count);
         return TypedResults.Accepted((string?)null, new IngestAccepted(validation.Spans.Count));
     }
 

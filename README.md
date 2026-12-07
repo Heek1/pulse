@@ -198,6 +198,10 @@ moved to a dead-letter stream, and messages from a worker that crashed are
 taken over by another. The dashboard reads through a query API that only ever
 returns the projects you belong to.
 
+Pulse observes itself too. Set an OTLP endpoint and the API and the worker send
+their own traces and metrics to any OpenTelemetry backend, or to a project in
+Pulse ([how](docs/OBSERVING-PULSE.md)).
+
 The design is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and the
 reasoning behind each choice is in [`docs/decisions/`](docs/decisions/).
 
@@ -208,7 +212,7 @@ sdk/        the Python and TypeScript SDKs
 web/        the Next.js dashboard, the landing page and the static demo
 deploy/     Docker Compose files
 examples/   the traffic simulator
-docs/       architecture, threat model, API references and decision records
+docs/       architecture, threat model, operations, API references and decision records
 ```
 
 ## Security
@@ -246,7 +250,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   log, Budget Guard, Ask Pulse, live updates pushed over SignalR, and alerts
   with signed webhooks.
 - **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention
-  and export (done), a TypeScript SDK (done), Replay, and a published load test.
+  and export (done), a TypeScript SDK (done), Pulse observing itself with
+  OpenTelemetry (done), Replay, and a published load test.
 
 ## Contributing
 

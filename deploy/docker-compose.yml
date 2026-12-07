@@ -30,6 +30,12 @@ x-pulse-service: &pulse-service
   environment: &pulse-environment
     ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=pulse;Username=pulse;Password=${POSTGRES_PASSWORD:-pulse-dev-password}
     ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD:-pulse-dev-password}
+    # Pulse's own traces and metrics over OTLP, off while the endpoint is empty
+    # (docs/OBSERVING-PULSE.md).
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
+    OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+    OTEL_METRICS_EXPORTER: ${OTEL_METRICS_EXPORTER:-}
   healthcheck:
     test: ["CMD", "/app/pulse", "--probe", "http://127.0.0.1:8080/readyz"]
     interval: 10s

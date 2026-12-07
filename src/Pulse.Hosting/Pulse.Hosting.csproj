@@ -12,6 +12,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Pulse's own traces and metrics over OTLP, off unless an endpoint is set (docs/decisions/0034). -->
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Pulse.UnitTests" />
   </ItemGroup>
 </Project>

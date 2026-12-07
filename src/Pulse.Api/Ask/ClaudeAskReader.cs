@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Anthropic;
@@ -6,6 +7,7 @@ using Anthropic.Models.Beta;
 using Anthropic.Models.Beta.Messages;
 using Microsoft.Extensions.Options;
 using Pulse.Core.Ask;
+using Pulse.Hosting.Telemetry;
 
 namespace Pulse.Api.Ask;
 
@@ -103,6 +105,14 @@ internal sealed partial class ClaudeAskReader : IAskReader, IDisposable
             Fallbacks = _options.RefusalFallback ? (BetaFallbacksParam)new Default() : null,
         };
 
+        // A GenAI client span (OpenTelemetry semantic conventions), so a Pulse that observes
+        // itself shows this call with its tokens and cost. Never the question: it is the user's text.
+        using var activity = PulseTelemetry.Source.StartActivity($"chat {_options.Model}", ActivityKind.Client);
+        activity?.SetTag("gen_ai.operation.name", "chat");
+        activity?.SetTag("gen_ai.provider.name", "anthropic");
+        activity?.SetTag("gen_ai.request.model", _options.Model);
+        activity?.SetTag("gen_ai.request.max_tokens", MaxTokens);
+
         // The SDK's timeout is per attempt; this one bounds the whole question, retry included.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(_options.TimeoutSeconds));
@@ -113,13 +123,27 @@ internal sealed partial class ClaudeAskReader : IAskReader, IDisposable
         }
         catch (AnthropicException exception)
         {
+            Fail(activity, exception.GetType().Name);
             LogFailed(_logger, exception.GetType().Name);
             return AskReading.Failed;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            Fail(activity, "timeout");
             LogFailed(_logger, "timeout");
             return AskReading.Failed;
+        }
+
+        if (activity is not null)
+        {
+            activity.SetTag("gen_ai.response.id", message.ID);
+            activity.SetTag("gen_ai.response.model", message.Model.Raw());
+            activity.SetTag("gen_ai.usage.input_tokens", message.Usage.InputTokens);
+            activity.SetTag("gen_ai.usage.output_tokens", message.Usage.OutputTokens);
+            if (message.StopReason is { } stopReason)
+            {
+                activity.SetTag("gen_ai.response.finish_reasons", new[] { stopReason.Raw() });
+            }
         }
 
         if (message.StopReason == BetaStopReason.Refusal)
@@ -152,6 +176,12 @@ internal sealed partial class ClaudeAskReader : IAskReader, IDisposable
             LogFailed(_logger, "not_json");
             return AskReading.Failed;
         }
+    }
+
+    private static void Fail(Activity? activity, string errorType)
+    {
+        activity?.SetTag("error.type", errorType);
+        activity?.SetStatus(ActivityStatusCode.Error, errorType);
     }
 
     // The question is never logged: it is the user's own text.

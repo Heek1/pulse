@@ -11,6 +11,7 @@ internal static class IngestServiceCollectionExtensions
     {
         services.AddProblemDetails();
         services.AddExceptionHandler<StoreUnavailableExceptionHandler>();
+        services.AddSingleton<IngestMetrics>();
 
         services.AddOptions<IngestOptions>()
             .BindConfiguration(IngestOptions.Section)

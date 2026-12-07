@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Pulse.Core.Alerts;
 using Pulse.Data.Alerts;
+using Pulse.Hosting.Telemetry;
 
 namespace Pulse.Worker;
 
@@ -22,6 +24,8 @@ internal sealed partial class AlertEvaluationService(AlertEvaluator evaluator, T
     /// <summary>One round; never throws except on shutdown.</summary>
     internal async Task<bool> RunOnceAsync(CancellationToken cancellationToken)
     {
+        // A root span per round, so its database commands are traced (docs/decisions/0034).
+        using var activity = PulseTelemetry.Source.StartActivity("pulse.alerts.evaluate");
         try
         {
             await evaluator.RunAsync(cancellationToken);
@@ -29,6 +33,7 @@ internal sealed partial class AlertEvaluationService(AlertEvaluator evaluator, T
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.GetType().Name);
             LogFailed(logger, exception);
             return false;
         }
