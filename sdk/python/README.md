@@ -1,7 +1,8 @@
-# pulse-sdk
+# pulse-llm
 
 Python SDK for [Pulse](https://github.com/Heek1/pulse): observability for LLM
-applications. Zero runtime dependencies, Python 3.11+.
+applications. Zero runtime dependencies, Python 3.11+. The distribution is
+called `pulse-llm`; the module you import is `pulse`.
 
 ```python
 import pulse
@@ -17,6 +18,12 @@ def answer(ticket: str) -> str:
         span.set_attribute("documents", 5)
     response = client.chat.completions.create(model="gpt-4.1-mini", messages=[{"role": "user", "content": ticket}])
     return response.choices[0].message.content
+```
+
+Until it is published on PyPI, install it from a checkout:
+
+```bash
+pip install ./sdk/python
 ```
 
 ## Model clients

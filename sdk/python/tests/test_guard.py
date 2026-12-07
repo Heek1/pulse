@@ -234,7 +234,7 @@ def test_the_state_is_requested_with_the_project_key() -> None:
     ((url, headers),) = fetch.requests
     assert url == "https://pulse.test/v1/guard"
     assert headers["Authorization"] == "Bearer pk_test"
-    assert headers["User-Agent"].startswith("pulse-sdk-python/")
+    assert headers["User-Agent"].startswith("pulse-llm-python/")
 
 
 # -- through a wrapped client ------------------------------------------------------------------------

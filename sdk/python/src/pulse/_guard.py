@@ -178,7 +178,7 @@ class Guard:
         self._headers = {
             "Authorization": f"Bearer {api_key}",
             "Accept": "application/json",
-            "User-Agent": f"pulse-sdk-python/{__version__}",
+            "User-Agent": f"pulse-llm-python/{__version__}",
         }
         self._on_error = on_error
         self._timeout = timeout

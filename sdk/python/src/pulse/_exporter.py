@@ -156,7 +156,7 @@ class BatchExporter:
         headers = {
             "Content-Type": "application/json",
             "Content-Encoding": "gzip",
-            "User-Agent": f"pulse-sdk-python/{__version__}",
+            "User-Agent": f"pulse-llm-python/{__version__}",
         }
         if self._config.api_key:
             headers["Authorization"] = f"Bearer {self._config.api_key}"
