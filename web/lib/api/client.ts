@@ -1,5 +1,5 @@
 import type { PulseApi } from "./source";
-import type { AuditQuery, MetricsQuery, ModelSwapQuery, TraceFilterQuery, TraceQuery } from "./types";
+import type { AuditQuery, ExportQuery, MetricsQuery, ModelSwapQuery, TraceExport, TraceFilterQuery, TraceQuery } from "./types";
 
 /** A failed API call, from the API's problem document (docs/api/dashboard.md, "Errors"). */
 export class ApiError extends Error {
@@ -93,6 +93,50 @@ async function toError(response: Response): Promise<ApiError> {
   );
 }
 
+/** The name in a `Content-Disposition: attachment; filename="…"` header, if it has one. */
+function attachmentName(header: string | null): string | undefined {
+  const name = /filename="([^"]+)"/.exec(header ?? "")?.[1];
+  return name === undefined || name.trim() === "" ? undefined : name;
+}
+
+const NEWLINE = 0x0a;
+
+/**
+ * Reads an export response into a file, counting its lines as they arrive. The
+ * API ends a file that stopped at its limit with a `{"next": cursor}` line
+ * (docs/decisions/0031); every other line is one trace.
+ */
+export async function readExport(response: Response): Promise<TraceExport> {
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let lines = 0;
+  const reader = response.body?.getReader();
+  for (;;) {
+    const read = reader === undefined ? { done: true as const, value: undefined } : await reader.read();
+    if (read.done) {
+      break;
+    }
+
+    const chunk = new Uint8Array(read.value);
+    chunks.push(chunk);
+    for (let at = chunk.indexOf(NEWLINE); at >= 0; at = chunk.indexOf(NEWLINE, at + 1)) {
+      lines += 1;
+    }
+  }
+
+  const file = new Blob(chunks, { type: "application/x-ndjson" });
+
+  // A cursor line is short; the tail of the file holds all of it.
+  const tail = (await file.slice(Math.max(0, file.size - 1024)).text()).trimEnd();
+  const last = tail.slice(tail.lastIndexOf("\n") + 1);
+  const complete = !last.startsWith('{"next"');
+  return {
+    file,
+    fileName: attachmentName(response.headers.get("content-disposition")) ?? "pulse-traces.jsonl",
+    traces: complete ? lines : lines - 1,
+    complete,
+  };
+}
+
 export interface HttpApiOptions {
   /** Defaults to the browser's fetch; tests pass their own. */
   fetch?: typeof fetch;
@@ -156,6 +200,21 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
 
   const get = <T>(url: string, signal?: AbortSignal) => request<T>("GET", url, undefined, signal);
 
+  /** A GET whose body is a file, not JSON; failures read like any other call's. */
+  async function download(url: string, signal?: AbortSignal): Promise<Response> {
+    const response = await send(url, { method: "GET", credentials: "same-origin", cache: "no-store", signal });
+    if (response.ok) {
+      return response;
+    }
+
+    if (response.status === 401) {
+      csrf = null;
+      options.onUnauthorized?.();
+    }
+
+    throw await toError(response);
+  }
+
   return {
     me: (signal) => get("/v1/me", signal),
     providers: (signal) => get("/auth/providers", signal),
@@ -189,6 +248,11 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     traceTotals: (id, query: TraceFilterQuery, signal) => {
       const { tags, ...rest } = query;
       return get(path`/v1/projects/${id}/traces/summary` + queryString({ ...rest, tag: tags }), signal);
+    },
+    exportTraces: async (id, query: ExportQuery, signal) => {
+      const { tags, content, ...rest } = query;
+      const url = path`/v1/projects/${id}/export` + queryString({ ...rest, tag: tags, content: content ? undefined : "false" });
+      return readExport(await download(url, signal));
     },
     trace: (id, traceId, at, signal) => get(path`/v1/projects/${id}/traces/${traceId}` + queryString({ at }), signal),
     spanContent: (id, traceId, spanId, at, signal) =>

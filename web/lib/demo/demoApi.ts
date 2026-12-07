@@ -35,6 +35,7 @@ import type {
   SpanContent,
   Trace,
   TraceDetail,
+  TraceExport,
   TraceFilterQuery,
   TraceList,
   TraceTotals,
@@ -389,6 +390,51 @@ function spansOf(plan: TracePlan): Span[] {
   };
   visit(0, 0);
   return spans;
+}
+
+/** The most traces one export holds, as in the API. */
+const EXPORT_LIMIT = 10_000;
+
+/** One line of an export, with the fields in the API's order (docs/decisions/0031). */
+function exportLine(plan: TracePlan, content: boolean): object {
+  const trace = summary(plan);
+  const indexOf = new Map(plan.steps.map((_, index) => [spanIdOf(plan, index), index]));
+  return {
+    traceId: trace.traceId,
+    name: trace.name,
+    startedAt: trace.startedAt,
+    endedAt: trace.endedAt,
+    status: trace.status,
+    userRef: trace.userRef,
+    sessionRef: trace.sessionRef,
+    tags: trace.tags,
+    metadata: plan.metadata,
+    spanCount: trace.spanCount,
+    errorCount: trace.errorCount,
+    inputTokens: trace.inputTokens,
+    outputTokens: trace.outputTokens,
+    costUsd: trace.costUsd,
+    spans: spansOf(plan).map((span) => {
+      const captured = stepContent(plan, indexOf.get(span.spanId)!);
+      return {
+        spanId: span.spanId,
+        parentSpanId: span.parentSpanId,
+        kind: span.kind,
+        name: span.name,
+        startedAt: span.startedAt,
+        endedAt: span.endedAt,
+        status: span.status,
+        errorMessage: span.errorMessage,
+        provider: span.provider,
+        model: span.model,
+        inputTokens: span.inputTokens,
+        outputTokens: span.outputTokens,
+        costUsd: span.costUsd,
+        attributes: Object.keys(captured.attributes).length > 0 ? captured.attributes : null,
+        ...(content ? { input: captured.input, output: captured.output } : {}),
+      };
+    }),
+  };
 }
 
 // --- Metrics ------------------------------------------------------------------------
@@ -1030,6 +1076,43 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         costUsd: round(totals.costUsd, 8),
         p50Ms: percentileOf(durations, 0.5),
         p95Ms: percentileOf(durations, 0.95),
+      };
+    },
+
+    async exportTraces(projectId, query, signal): Promise<TraceExport> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const matches = matcher(query);
+      const found: TracePlan[] = [];
+      await eachTrace(window.from, window.to, now, slicer(signal), (plan, trace) => {
+        if (matches(plan, trace)) {
+          found.push(plan);
+        }
+      });
+
+      // Oldest first, then by trace id, as the API writes them.
+      found.sort((a, b) => newestFirst(summary(b), summary(a)));
+      const chosen = found.slice(0, EXPORT_LIMIT);
+      const tick = slicer(signal);
+      const lines: string[] = [];
+      for (const plan of chosen) {
+        await tick();
+        lines.push(`${JSON.stringify(exportLine(plan, query.content))}\n`);
+      }
+
+      const complete = found.length <= EXPORT_LIMIT;
+      if (!complete) {
+        lines.push(`${JSON.stringify({ next: cursorOf(summary(chosen[chosen.length - 1]!)) })}\n`);
+      }
+
+      // The API's file name: pulse-<slug>-<from>-<to>.jsonl, times as yyyyMMddTHHmm in UTC.
+      const stamp = (ms: number) => iso(ms).slice(0, 16).replace(/[-:]/g, "");
+      return {
+        file: new Blob(lines, { type: "application/x-ndjson" }),
+        fileName: `pulse-${PROJECT.slug}-${stamp(window.from)}-${stamp(window.to)}.jsonl`,
+        traces: chosen.length,
+        complete,
       };
     },
 

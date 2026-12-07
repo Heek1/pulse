@@ -312,6 +312,75 @@ describe("one trace", () => {
   });
 });
 
+describe("exporting traces", () => {
+  const linesOf = async (file: Blob) =>
+    (await file.text())
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+  it("writes the window's traces oldest first, one per line, with their spans and what they captured", async () => {
+    const window = { from: iso(NOW - 4 * MINUTE_MS), to: iso(NOW - 2 * MINUTE_MS) };
+    const listed = (await api.traces(P, { ...window, limit: 100 })).items;
+    const exported = await api.exportTraces(P, { ...window, content: true });
+    const lines = await linesOf(exported.file);
+
+    expect(exported).toMatchObject({ traces: listed.length, complete: true });
+    expect(exported.fileName).toBe("pulse-support-assistant-20261202T1526-20261202T1528.jsonl");
+    expect(lines.map((line) => line.traceId)).toEqual(listed.map((t) => t.traceId).reverse());
+
+    const [first] = lines;
+    const trace = listed.find((t) => t.traceId === first!.traceId)!;
+    expect(Object.keys(first!)).toEqual([
+      "traceId",
+      "name",
+      "startedAt",
+      "endedAt",
+      "status",
+      "userRef",
+      "sessionRef",
+      "tags",
+      "metadata",
+      "spanCount",
+      "errorCount",
+      "inputTokens",
+      "outputTokens",
+      "costUsd",
+      "spans",
+    ]);
+    expect(first).toMatchObject({ startedAt: trace.startedAt, status: trace.status, costUsd: trace.costUsd });
+    const spans = first!.spans as Record<string, unknown>[];
+    expect(spans).toHaveLength(trace.spanCount);
+    expect(spans.some((span) => span.kind === "llm" && JSON.stringify(span.input).includes("messages"))).toBe(true);
+  });
+
+  it("applies the filters and leaves out prompts and outputs when asked", async () => {
+    const exported = await api.exportTraces(P, { from: iso(NOW - HOUR_MS), status: "error", content: false });
+    const lines = await linesOf(exported.file);
+
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((line) => line.status === "error")).toBe(true);
+    const spans = lines.flatMap((line) => line.spans as Record<string, unknown>[]);
+    expect(spans.some((span) => "input" in span || "output" in span)).toBe(false);
+    expect(spans.some((span) => span.model !== null)).toBe(true);
+  });
+
+  it("stops at 10,000 traces with a line to continue from", async () => {
+    const exported = await api.exportTraces(P, { content: false });
+    const lines = await linesOf(exported.file);
+
+    expect(exported).toMatchObject({ traces: 10_000, complete: false });
+    expect(lines).toHaveLength(10_001);
+    expect(Object.keys(lines[10_000]!)).toEqual(["next"]);
+    expect(Date.parse(lines[0]!.startedAt as string)).toBeGreaterThanOrEqual(NOW - DAY_MS);
+  });
+
+  it("refuses what the API refuses", async () => {
+    expect((await failure(api.exportTraces("other", { content: true }))).code).toBe("not_found");
+    expect((await failure(api.exportTraces(P, { from: iso(NOW), to: iso(NOW - 1), content: true }))).field("from")).toBeDefined();
+  });
+});
+
 describe("model metrics", () => {
   it("picks the finest interval with at most 200 points", () => {
     expect(defaultInterval(HOUR_MS)).toBe("1m");

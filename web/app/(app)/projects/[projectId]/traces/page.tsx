@@ -6,6 +6,7 @@ import { Heartbeat } from "@/components/heartbeat/Heartbeat";
 import { FirstTrace } from "@/components/onboarding/FirstTrace";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
+import { ExportDialog } from "@/components/traces/ExportDialog";
 import { TraceFilters } from "@/components/traces/TraceFilters";
 import { TraceTable } from "@/components/traces/TraceTable";
 import { Button } from "@/components/ui/Button";
@@ -70,6 +71,7 @@ function Traces({ projectId, query }: { projectId: string; query: string }) {
   const pathname = usePathname();
   const filters = useMemo(() => filtersFromParams(new URLSearchParams(query)), [query]);
   const [live, setLive] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const feed = useTraceFeed(projectId, filters, live);
   const models = useModelOptions(projectId, filters.range);
   const search = useRef<HTMLInputElement>(null);
@@ -137,11 +139,13 @@ function Traces({ projectId, query }: { projectId: string; query: string }) {
                 Load more
               </Button>
             )}
+            <Button onClick={() => setExporting(true)}>Export</Button>
             <p className={styles.keys}>
               <kbd>J</kbd> <kbd>K</kbd> move, <kbd>Enter</kbd> opens, <kbd>/</kbd> searches
             </p>
           </div>
           {feed.moreError !== undefined && <Notice tone="error">{errorMessage(feed.moreError)}</Notice>}
+          <ExportDialog projectId={projectId} filters={filters} open={exporting} onClose={() => setExporting(false)} />
         </>
       ) : filtered ? (
         <EmptyState title="No traces match these filters">

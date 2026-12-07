@@ -1,4 +1,4 @@
-import type { SpanStatus, Trace, TraceQuery } from "@/lib/api/types";
+import type { SpanStatus, Trace, TraceFilterQuery, TraceQuery } from "@/lib/api/types";
 import { DEMO } from "@/lib/demo/mode";
 
 /** Time windows the traces list offers, newest first. */
@@ -84,7 +84,8 @@ export function windowFor(range: TraceRange, now: number): { from: string; to: s
   return { from: new Date(now - ms).toISOString(), to: new Date(now).toISOString() };
 }
 
-export function traceQuery(filters: TraceFilters, window: { from: string; to: string }, cursor?: string): TraceQuery {
+/** Which traces the filters pick in a window, as the list and the export read them. */
+export function traceFilterQuery(filters: TraceFilters, window: { from: string; to: string }): TraceFilterQuery {
   return {
     from: window.from,
     to: window.to,
@@ -94,9 +95,11 @@ export function traceQuery(filters: TraceFilters, window: { from: string; to: st
     user: filters.user,
     session: filters.session,
     tags: filters.tags.length > 0 ? filters.tags : undefined,
-    limit: 50,
-    cursor,
   };
+}
+
+export function traceQuery(filters: TraceFilters, window: { from: string; to: string }, cursor?: string): TraceQuery {
+  return { ...traceFilterQuery(filters, window), limit: 50, cursor };
 }
 
 /** Newest first, then by id: the order the API pages in. */

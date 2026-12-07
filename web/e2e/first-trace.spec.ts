@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { signIn } from "./sign-in";
 
 /**
  * The first five minutes of Pulse: sign in with GitHub, create an API key,
- * send a trace with it and find that trace in the dashboard, then open it,
+ * send a trace with it and find that trace in the dashboard, export it, open it,
  * price it on another model, ask about it in plain words, see what the SDK
  * masked in it, set a budget and add an alert rule.
  */
@@ -106,6 +107,26 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     });
     expect(response.status()).toBe(202);
     await expect(page.getByRole("link", { name: next, exact: true })).toBeVisible({ timeout: 10_000 });
+  });
+
+  await test.step("the traces download as JSON Lines", async () => {
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const exporting = page.getByRole("dialog", { name: "Export traces" });
+    await exporting.getByLabel("Prompts and outputs").selectOption("omit");
+    const download = page.waitForEvent("download");
+    await exporting.getByRole("button", { name: "Download" }).click();
+    const file = await download;
+
+    expect(file.suggestedFilename()).toMatch(/^pulse-[a-z0-9-]+-\d{8}T\d{4}-\d{8}T\d{4}\.jsonl$/);
+    const lines = (await readFile(await file.path(), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { traceId: string; spans: Record<string, unknown>[] });
+    const exported = lines.find((line) => line.traceId === traceId);
+    expect(exported?.spans).toHaveLength(2);
+    expect(exported?.spans.some((span) => "input" in span)).toBe(false);
+    await expect(exporting.getByText(/^Downloaded \d+ traces? as pulse-/)).toBeVisible();
+    await exporting.getByRole("button", { name: "Close" }).click();
   });
 
   await test.step("the trace opens as a waterfall", async () => {

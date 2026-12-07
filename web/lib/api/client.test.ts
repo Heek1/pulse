@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, createHttpApi, errorMessage, queryString } from "./client";
+import { ApiError, createHttpApi, errorMessage, queryString, readExport } from "./client";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
 
@@ -201,6 +201,75 @@ describe("Ask Pulse with a model", () => {
     ]);
     expect(calls[2]!.headers["X-CSRF-Token"]).toBe("t1");
     expect(JSON.parse(calls[2]!.body!)).toEqual({ question: "errors today" });
+  });
+});
+
+describe("Export", () => {
+  /** A response whose body arrives in the given pieces, as a stream does. */
+  const streamed = (pieces: string[], headers: Record<string, string> = {}) => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const piece of pieces) {
+          controller.enqueue(encoder.encode(piece));
+        }
+
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "application/x-ndjson", ...headers } });
+  };
+
+  it("asks for the list's filters, leaving out prompts only when told to", async () => {
+    const { fetch, calls } = fakeFetch(() => streamed([]));
+    const api = createHttpApi({ fetch });
+
+    await api.exportTraces("p/1", { from: "2026-12-06T00:00:00Z", status: "error", tags: ["a", "b"], content: true });
+    await api.exportTraces("p1", { model: "gpt-5", content: false });
+
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["GET", "/v1/projects/p%2F1/export?from=2026-12-06T00%3A00%3A00Z&status=error&tag=a&tag=b"],
+      ["GET", "/v1/projects/p1/export?model=gpt-5&content=false"],
+    ]);
+  });
+
+  it("counts the traces across pieces and keeps the file name the API gave", async () => {
+    const lines = ['{"traceId":"a","spans":[]}\n', '{"traceId":"b",', '"spans":[]}\n{"traceId":"c","spans":[]}\n'];
+    const result = await readExport(
+      streamed(lines, { "content-disposition": 'attachment; filename="pulse-support-20261206T0000-20261207T0000.jsonl"' }),
+    );
+
+    expect(result.traces).toBe(3);
+    expect(result.complete).toBe(true);
+    expect(result.fileName).toBe("pulse-support-20261206T0000-20261207T0000.jsonl");
+    expect(await result.file.text()).toBe(lines.join(""));
+    expect(result.file.type).toBe("application/x-ndjson");
+  });
+
+  it("notices a file that stopped at the limit", async () => {
+    const long = `{"traceId":"a","name":"${"x".repeat(5000)}","spans":[]}\n`;
+    const result = await readExport(streamed([long, '{"next":"MjAyNi0xMi0wNlQ"}\n']));
+
+    expect(result).toMatchObject({ traces: 1, complete: false, fileName: "pulse-traces.jsonl" });
+  });
+
+  it("reads an empty export as an empty file", async () => {
+    const result = await readExport(streamed([]));
+
+    expect(result).toMatchObject({ traces: 0, complete: true });
+    expect(result.file.size).toBe(0);
+  });
+
+  it("reads a refused export like any other failure", async () => {
+    const onUnauthorized = vi.fn();
+    const { fetch } = fakeFetch(() => problem(429, "rate_limited", "Too many exports; try again in a minute."));
+
+    await expect(createHttpApi({ fetch, onUnauthorized }).exportTraces("p1", { content: true })).rejects.toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      message: "Too many exports; try again in a minute.",
+    });
+    expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
 
