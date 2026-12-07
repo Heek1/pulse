@@ -175,7 +175,7 @@ make up FAKE_GITHUB=1
    ([how](docs/api/ingest.md#opentelemetry-otlp)).
 
 Without `make` (on Windows, for example), start the same stack with
-`docker compose -f compose.yaml -f deploy/docker-compose.fake-github.yml up -d --build --wait`.
+`docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build --wait`.
 
 ## How it works
 

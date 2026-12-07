@@ -159,8 +159,12 @@ jobs:
 
       - name: make up FAKE_GITHUB=1 adds the fake GitHub to the stack
         run: |
-          make --dry-run up FAKE_GITHUB=1 | grep -F -- '-f compose.yaml -f deploy/docker-compose.fake-github.yml'
-          docker compose -f compose.yaml -f deploy/docker-compose.fake-github.yml config --services | grep -qx fake-github
+          make --dry-run up FAKE_GITHUB=1 | grep -F -- '-f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml'
+          # Relative paths resolve from the first file's folder: the fake GitHub's
+          # code must be mounted from this repository, not from beside it.
+          source=$(docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml config --format json \
+            | jq -r '.services["fake-github"].volumes[0].source')
+          test "$source" = "$PWD/web/e2e/fake-github"
 
       - name: Build images and start the stack
         run: docker compose up --build --detach --wait --wait-timeout 240
