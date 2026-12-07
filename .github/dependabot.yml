@@ -57,6 +57,23 @@ updates:
       python-dev-tools:
         patterns: ["*"]
 
+  - package-ecosystem: npm
+    directory: /sdk/typescript
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      typescript-sdk-dev-tools:
+        patterns: ["*"]
+    ignore:
+      # @types/node follows the oldest Node.js the SDK supports (engines in package.json).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: docker
     directory: /
     schedule:

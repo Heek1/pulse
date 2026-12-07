@@ -138,8 +138,8 @@ and the older names many instrumentations still send.
 
 JSON sent as a string attribute (as `gen_ai.input.messages` usually is) is
 stored as JSON. Instrumentations record message content only when asked to,
-and Pulse stores it as sent: Privacy Shield redaction runs in the Python SDK,
-not on this endpoint.
+and Pulse stores it as sent: Privacy Shield redaction runs in the Python and TypeScript
+SDKs, not on this endpoint.
 
 Pulse stores every span in the request, not only model calls, so the trace tree
 stays whole. To send only model calls from a large app, filter in a collector.
