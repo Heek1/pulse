@@ -199,7 +199,7 @@ The dashboard's server forwards `/auth/*` and `/v1/*` to the API at run time, se
 - **Secrets** only from environment variables; nothing in the repository.
 - **Outbound requests** (alert webhooks) leave from the workers only, over HTTPS, to addresses checked after DNS resolution, with no proxy or redirects, short timeouts and the response body never read; each is signed with its rule's own secret ([decision 0028](decisions/0028-alerts-with-signed-webhooks.md)).
 - **Data retention** per project, enforced by dropping partitions daily.
-- Pulse traces itself with OpenTelemetry, and the dashboard shows Pulse's own health.
+- Pulse reports its own traces and metrics over OTLP when an endpoint is set, to any OpenTelemetry backend or to a Pulse project; its exporter's requests are not traced, and the worker stores spans without tracing it, so self-observation cannot feed itself ([decision 0034](decisions/0034-pulse-observing-itself.md), [docs/OBSERVING-PULSE.md](OBSERVING-PULSE.md)).
 
 ---
 

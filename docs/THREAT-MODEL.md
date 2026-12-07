@@ -182,7 +182,16 @@ flowchart LR
 | **I** | Secrets committed to the repository | gitleaks over full history on every PR and push; GitHub secret scanning with push protection | ✅ M0 |
 | **T** | Tampered tool binaries in CI | gitleaks and actionlint downloaded with SHA-256 verification | ✅ M0 |
 | **E** | Container breakout or privilege escalation | Distroless chiseled images, non-root UID, read-only root filesystem, all capabilities dropped, `no-new-privileges`; asserted in CI | ✅ M0 |
-| **T** | Malicious SDK release | Publishing from tagged CI only, trusted publishing / provenance once registry accounts exist | 🗓 M6 (needs Vlad's registry accounts) |
+| **T** | Malicious SDK release | Publishing only from a release tag through `publish-sdks.yml`: the build job runs with read-only permissions, and the publish job alone can mint an OIDC token, in a protected environment; trusted publishing with PyPI attestations and npm provenance, no registry token stored (decision 0033) | ✅ workflow (M6); 🗓 first release (needs Vlad's registry accounts) |
+
+### 4.10 Pulse's own telemetry
+
+| | Threat | Mitigation | Status |
+|---|---|---|---|
+| **I** | Self-telemetry carries tenant data to the telemetry backend | Off unless the operator sets an OTLP endpoint. Spans hold routes, ids, SQL text without parameter values, status codes, durations, and the Ask Pulse model's name and token counts; never trace content, questions, keys, cookies or headers; the instrumentation redacts query-string values (decision 0034) | ✅ M6 |
+| **D** | Self-observation feeds itself: each export is traced and exported, and the worker's storage of Pulse's spans is traced and stored | Requests from Pulse's exporter (user agent `Pulse-Self-Telemetry`) and the health probes are not traced; client spans that would start a trace are dropped, so the worker's storage commands never are; storage is described by metrics only; tested end to end (`SelfTelemetryTests`) | ✅ M6 |
+| **R** | A client sends the self-telemetry user agent to keep its requests out of Pulse's own traces | Only the span is skipped: the request is still authenticated, rate-limited and counted in the metrics | ✅ accepted (decision 0034) |
+| **I** | The key in `OTEL_EXPORTER_OTLP_HEADERS` leaks | Read from the environment (`.env` is git-ignored) by the OpenTelemetry SDK; Pulse never logs it | ✅ M6 |
 
 ## 5. Assumptions and out of scope
 

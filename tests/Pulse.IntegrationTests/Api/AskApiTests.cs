@@ -1,10 +1,12 @@
 extern alias api;
 
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Pulse.Core.Ask;
 using Pulse.Data.Ingest;
+using Pulse.Hosting.Telemetry;
 using Pulse.IntegrationTests.Infrastructure;
 using ClaudeAskReader = api::Pulse.Api.Ask.ClaudeAskReader;
 
@@ -93,6 +95,63 @@ public sealed class AskApiTests(InfrastructureFixture infrastructure) : IAsyncLi
         output.GetProperty("effort").GetString().ShouldBe("low");
         output.GetProperty("format").GetProperty("type").GetString().ShouldBe("json_schema");
         output.GetProperty("format").GetProperty("schema").GetRawText().ShouldBe(JsonDocument.Parse(AskPrompt.OutputSchema).RootElement.GetRawText());
+    }
+
+    [Fact]
+    public async Task TheModelCall_IsAGenAiClientSpan_WithoutTheQuestion()
+    {
+        const string Question = "which customer complained about refunds";
+        var spans = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == PulseTelemetry.Name,
+            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.DisplayName.StartsWith("chat ", StringComparison.Ordinal))
+                {
+                    lock (spans)
+                    {
+                        spans.Add(activity);
+                    }
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using var host = await StartAsync();
+        var octocat = await host.SignInAsync(1, "octocat", Ct);
+        var path = $"/v1/projects/{(await octocat.PersonalAsync(Ct)).ProjectId}/ask";
+
+        _anthropic.Body = FakeAnthropic.Message("""{ "window": "24h" }""");
+        await octocat.SendJsonAsync(HttpMethod.Post, path, new { question = Question }, HttpStatusCode.OK, Ct);
+        _anthropic.Status = HttpStatusCode.InternalServerError;
+        await octocat.SendJsonAsync(HttpMethod.Post, path, new { question = Question }, HttpStatusCode.BadGateway, Ct);
+
+        Activity[] recorded;
+        lock (spans)
+        {
+            recorded = [.. spans];
+        }
+
+        recorded.Length.ShouldBe(2);
+        var read = recorded[0];
+        (read.DisplayName, read.Kind, read.Status).ShouldBe(("chat claude-opus-5-5", ActivityKind.Client, ActivityStatusCode.Unset));
+        read.GetTagItem("gen_ai.operation.name").ShouldBe("chat");
+        read.GetTagItem("gen_ai.provider.name").ShouldBe("anthropic");
+        read.GetTagItem("gen_ai.request.model").ShouldBe("claude-opus-5-5");
+        read.GetTagItem("gen_ai.usage.input_tokens").ShouldBe(900L);
+        read.GetTagItem("gen_ai.usage.output_tokens").ShouldBe(60L);
+        ((string[])read.GetTagItem("gen_ai.response.finish_reasons")!).ShouldBe(["end_turn"]);
+
+        var failed = recorded[1];
+        failed.Status.ShouldBe(ActivityStatusCode.Error);
+        failed.GetTagItem("error.type").ShouldNotBeNull();
+
+        // The question is the user's own text: it never goes on a span.
+        foreach (var span in recorded)
+        {
+            span.TagObjects.ShouldAllBe(tag => !(tag.Value ?? "").ToString()!.Contains("refunds", StringComparison.Ordinal));
+        }
     }
 
     [Theory]

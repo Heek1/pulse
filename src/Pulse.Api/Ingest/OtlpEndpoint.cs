@@ -24,6 +24,7 @@ internal static class OtlpEndpoint
         HttpContext http,
         RedisRateLimiter limiter,
         SpanStreamProducer stream,
+        IngestMetrics metrics,
         IOptions<IngestOptions> options,
         TimeProvider time,
         CancellationToken cancellationToken)
@@ -142,8 +143,11 @@ internal static class OtlpEndpoint
                     "Pulse is catching up on stored spans; retry after the time in Retry-After.", protobuf,
                     TimeSpan.FromSeconds(settings.BackpressureRetryAfterSeconds));
             }
+
+            metrics.Accepted(IngestMetrics.Otlp, chunk.Length);
         }
 
+        metrics.Rejected(rejected);
         return Body(OtlpResponse.Success(rejected, message, protobuf), StatusCodes.Status200OK, protobuf);
     }
 

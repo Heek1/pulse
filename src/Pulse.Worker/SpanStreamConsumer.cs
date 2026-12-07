@@ -30,6 +30,7 @@ internal sealed partial class SpanStreamConsumer(
     RedisKeys keys,
     ISpanBatchWriter writer,
     LivePublisher live,
+    WorkerMetrics metrics,
     TimeProvider time,
     IOptions<WorkerOptions> options,
     ILogger<SpanStreamConsumer> logger) : BackgroundService
@@ -154,7 +155,9 @@ internal sealed partial class SpanStreamConsumer(
     {
         try
         {
+            var started = time.GetTimestamp();
             var result = await writer.WriteAsync([.. batch.Select(b => b.Envelope)], cancellationToken);
+            metrics.Stored(result, time.GetElapsedTime(started));
             LogStored(logger, batch.Count, result.Received, result.Inserted, result.Expired);
             done.AddRange(batch.Select(b => b.Entry.Id));
             await live.PublishAsync(result.Traces);
@@ -179,7 +182,9 @@ internal sealed partial class SpanStreamConsumer(
         {
             try
             {
+                var started = time.GetTimestamp();
                 var result = await writer.WriteAsync([envelope], cancellationToken);
+                metrics.Stored(result, time.GetElapsedTime(started));
                 done.Add(entry.Id);
                 await live.PublishAsync(result.Traces);
             }
@@ -251,6 +256,7 @@ internal sealed partial class SpanStreamConsumer(
     private async Task DeadLetterAsync(IDatabase database, StreamEntry entry, string error, int failures)
     {
         LogDeadLettered(logger, entry.Id.ToString(), error);
+        metrics.DeadLettered();
         var message = error.Length > 1_000 ? error[..1_000] : error;
         await database.StreamAddAsync(keys.DeadLetterStream,
         [

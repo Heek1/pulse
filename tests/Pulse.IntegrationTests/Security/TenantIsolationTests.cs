@@ -1,5 +1,6 @@
 extern alias api;
 extern alias worker;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -18,6 +19,7 @@ using Pulse.Data.Tenancy;
 using Pulse.IntegrationTests.Infrastructure;
 using StackExchange.Redis;
 using SpanStreamConsumer = worker::Pulse.Worker.SpanStreamConsumer;
+using WorkerMetrics = worker::Pulse.Worker.WorkerMetrics;
 using WorkerOptions = worker::Pulse.Worker.WorkerOptions;
 
 namespace Pulse.IntegrationTests.Security;
@@ -149,6 +151,7 @@ public sealed class TenantIsolationTests(InfrastructureFixture infrastructure) :
             app.Services.GetRequiredService<RedisKeys>(),
             app.Services.GetRequiredService<ISpanBatchWriter>(),
             app.Services.GetRequiredService<LivePublisher>(),
+            new WorkerMetrics(app.Services.GetRequiredService<IMeterFactory>()),
             TimeProvider.System,
             Options.Create(new WorkerOptions()),
             NullLogger<SpanStreamConsumer>.Instance);
