@@ -237,7 +237,9 @@ docs/       architecture, threat model, operations, API references and decision 
   change.
 - **Personal data is masked in the SDK**, before it leaves your app.
 - **Provider keys for Replay are encrypted at rest** with ASP.NET Data
-  Protection. The browser only ever sees their last four characters.
+  Protection. The browser only ever sees their last four characters. In
+  production, give Pulse a certificate and the key ring is encrypted too, so a
+  copy of the database alone opens nothing.
 - **Webhooks and replays stay out of private networks.** Pulse sends them over
   HTTPS only, resolves the host itself, refuses private, loopback and
   link-local addresses unless the operator allows a network, connects to the

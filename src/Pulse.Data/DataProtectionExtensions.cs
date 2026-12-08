@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Pulse.Data;
@@ -14,4 +15,22 @@ public static class DataProtectionExtensions
         services.AddDataProtection()
             .SetApplicationName(ApplicationName)
             .PersistKeysToDbContext<PulseDbContext>();
+
+    /// <summary>
+    /// Encrypts each key with the operator's certificate before it is stored, so a copy of the
+    /// database alone opens no provider key or webhook secret (decision 0039).
+    /// Does nothing when no certificate is configured.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The configured certificate cannot be used.</exception>
+    public static IServiceCollection AddPulseKeyRingCertificate(this IServiceCollection services, IConfiguration configuration)
+    {
+        if (KeyRingCertificates.Load(configuration) is { } certificates)
+        {
+            services.AddDataProtection()
+                .ProtectKeysWithCertificate(certificates.Current)
+                .UnprotectKeysWithAnyCertificate([.. certificates.All]);
+        }
+
+        return services;
+    }
 }
