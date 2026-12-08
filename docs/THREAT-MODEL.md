@@ -103,7 +103,7 @@ flowchart LR
 | **D** | Flood from one key or IP | Redis token bucket per key and per IP, `429` + `Retry-After` | ✅ M1 (decision 0010) |
 | **D** | Workers fall behind, stream grows without bound | Stream length limit → `429` backpressure (SDK keeps the batch and retries) | ✅ M1 (decision 0010) |
 | **D** | Every app process polls the guard state and loads the database | `GET /v1/guard` reads one Redis key and never PostgreSQL; its own token buckets per key and per IP; the worker evaluates each budget once per 30 seconds whatever the number of callers | ✅ M5 (decision 0026) |
-| **E** | Revoked key keeps working | Key cache ≤ 60 s; revocation is effective within a minute (documented, tested) | ✅ M1 |
+| **E** | Revoked key keeps working | The instance that revokes a key, or deletes its project, forgets it at once and announces it on a Redis channel, so every API instance drops its cached verification immediately; without Redis (which ingest needs anyway) the 60-second cache still bounds it (decision 0037, `ManagementApiTests`, `ApiKeyTests`) | ✅ M1, instant in M6 |
 
 ### 4.3 Redis (stream, pub/sub, rate limits)
 
@@ -130,7 +130,7 @@ flowchart LR
 |---|---|---|---|
 | **I** | Cross-tenant reads | Every query takes `project_id` derived from key or membership; repository methods require it; an adversarial integration suite tries cross-tenant reads/writes and must fail closed | ✅ write path (M1, `TenantIsolationTests`), read path (M3, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) |
 | **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); sort orders are fixed fragments chosen from an enum; Ask Pulse compiles to the same typed filter, never SQL (decision 0023) | ✅ M1, M3; 🗓 Ask Pulse (M5) |
-| **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); an export so data can be kept elsewhere before it expires (decision 0031); delete endpoint | ✅ partitions (M1), ✅ export (M6), 🗓 delete |
+| **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); an export so data can be kept elsewhere before it expires (decision 0031); owners delete a project with its slug as confirmation: its keys, budget, alerts and provider keys go at once, spans still on their way are dropped, and the workers remove its telemetry in batches (decision 0037, `ProjectPurgerTests`) | ✅ partitions (M1), export and delete (M6) |
 | **D** | Unbounded queries | Every telemetry query is time-bounded (at most 92 days) with storage-day slack for partition pruning, keyset pages of at most 100 traces, at most 2 000 spans per trace response, span content one span at a time, metrics from per-minute rollups (at most 500 points per series), 15-second command timeouts (decision 0017) | ✅ M3 |
 | **R** | Admin changes cannot be attributed | Hash-chained audit log per organisation, written in the same transaction as each change to members, projects, keys, budgets, alert rules and provider keys, and each replay before it calls the provider; members read and verify it (decision 0024) | ✅ M5 |
 | **T** | The audit log is edited to hide a change | Each entry holds the SHA-256 of the one before and a head row tracks the newest entry, so a changed, removed or reordered entry shows at the first broken link; a trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`; the head hash can be copied elsewhere, and each browser that verifies the chain remembers the newest hash it saw and warns if that entry later differs, to detect a consistent rewrite of the whole chain | ✅ M5 (rewrite by a database owner: detectable only against a copied head) |
@@ -208,7 +208,6 @@ flowchart LR
 
 | Risk | Why it remains | Plan |
 |---|---|---|
-| Key revocation takes up to 60 s | Keys are cached to keep ingest off the database | Publish revocations over Redis to evict caches immediately (M5) |
 | Privacy Shield is pattern-based | Free-text PII (names, addresses) is not reliably detectable with patterns | Document clearly; `capture_content=False` for strict environments |
 | Per-IP limits see the proxy, not the client, behind a reverse proxy | Trusting `X-Forwarded-For` from anyone would let clients pick their own address | Configure forwarded headers for known proxies only in the deployment milestone (M4) |
 | The Data Protection key ring sits in the same database as the provider keys and webhook secrets it encrypts | One `pg_dump` of the whole database holds both ciphertext and keys; the ring has no key-encryption key by default | Protect the ring with a certificate or a key vault the operator supplies, so a dump alone is not enough (M6 threat-model pass) |

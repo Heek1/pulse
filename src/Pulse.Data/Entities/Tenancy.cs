@@ -130,3 +130,16 @@ public sealed class AuditHead
 
     public required string Hash { get; set; }
 }
+
+/// <summary>
+/// A deleted project whose telemetry the workers are still removing
+/// (docs/decisions/0037). The row goes once nothing of the project is left.
+/// </summary>
+public sealed class DeletedProject
+{
+    public Guid ProjectId { get; set; }
+
+    public Guid OrganizationId { get; set; }
+
+    public DateTimeOffset DeletedAt { get; set; }
+}

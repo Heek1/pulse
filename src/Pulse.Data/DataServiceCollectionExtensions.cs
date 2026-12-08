@@ -102,11 +102,13 @@ public static class DataServiceCollectionExtensions
 
         services.TryAddSingleton<ApiKeyHasher>();
         services.TryAddSingleton<ApiKeyAuthenticator>();
+        services.TryAddSingleton<KeyRevocations>();
         services.TryAddScoped<ApiKeyIssuer>();
 
         services.TryAddScoped<SessionStore>();
         services.TryAddScoped<UserProvisioner>();
         services.TryAddScoped<MembershipEditor>();
+        services.TryAddSingleton<ProjectPurger>();
         services.TryAddScoped<AuditLog>();
 
         services.AddHealthChecks()

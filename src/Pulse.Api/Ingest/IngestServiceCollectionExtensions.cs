@@ -12,6 +12,7 @@ internal static class IngestServiceCollectionExtensions
         services.AddProblemDetails();
         services.AddExceptionHandler<StoreUnavailableExceptionHandler>();
         services.AddSingleton<IngestMetrics>();
+        services.AddHostedService<KeyRevocationListener>();
 
         services.AddOptions<IngestOptions>()
             .BindConfiguration(IngestOptions.Section)

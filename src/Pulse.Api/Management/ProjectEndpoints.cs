@@ -27,6 +27,7 @@ internal static partial class ProjectEndpoints
         v1.MapPost("/organizations/{organizationId:guid}/projects", CreateAsync);
         v1.MapGet("/projects/{projectId:guid}", GetAsync);
         v1.MapPatch("/projects/{projectId:guid}", UpdateAsync);
+        v1.MapDelete("/projects/{projectId:guid}", DeleteAsync);
         v1.MapGet("/projects/{projectId:guid}/keys", ListKeysAsync);
         v1.MapPost("/projects/{projectId:guid}/keys", CreateKeyAsync);
         v1.MapDelete("/projects/{projectId:guid}/keys/{keyId:guid}", RevokeKeyAsync);
@@ -180,6 +181,49 @@ internal static partial class ProjectEndpoints
         return TypedResults.Ok(ToView(project));
     }
 
+    /// <summary>
+    /// Deletes a project and everything in it (decision 0037). The caller confirms
+    /// with the project's slug. Its keys, budget, alert rules and provider keys go
+    /// in the same transaction and its keys stop working at once; the workers then
+    /// remove its traces and rollups. The audit entry stays.
+    /// </summary>
+    private static async Task<IResult> DeleteAsync(
+        Guid projectId,
+        string? confirm,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        AuditLog audit,
+        KeyRevocations revocations,
+        TimeProvider time,
+        ILogger<ManagementLog> logger,
+        CancellationToken cancellationToken)
+    {
+        var access = await TenantAccess.ProjectAsync(db, principal, projectId, cancellationToken);
+        if (TenantAccess.Deny(access?.Role, ownerOnly: true) is { } denied)
+        {
+            return denied;
+        }
+
+        var project = access!.Project;
+        if (!string.Equals(confirm, project.Slug, StringComparison.Ordinal))
+        {
+            return DashboardProblems.Result(DashboardProblems.ValidationFailed("confirm", "The project's slug, to confirm the deletion."));
+        }
+
+        var actorId = DashboardClaims.SignedInUserId(principal);
+        await audit.InTransactionAsync(async () =>
+        {
+            db.DeletedProjects.Add(new DeletedProject { ProjectId = project.Id, OrganizationId = project.OrganizationId, DeletedAt = time.GetUtcNow() });
+            db.Projects.Remove(project);
+            await db.SaveChangesAsync(cancellationToken);
+            return await audit.AppendAsync(project.OrganizationId, AuditActor.User(actorId), AuditEvents.ProjectDeleted(project), cancellationToken);
+        }, cancellationToken);
+
+        await revocations.AnnounceAsync(KeyRevocation.Project(projectId));
+        LogProjectDeleted(logger, actorId, projectId);
+        return TypedResults.NoContent();
+    }
+
     private static async Task<IResult> ListKeysAsync(
         Guid projectId, ClaimsPrincipal principal, PulseDbContext db, CancellationToken cancellationToken)
     {
@@ -229,13 +273,14 @@ internal static partial class ProjectEndpoints
         return TypedResults.Created((string?)null, new CreatedApiKey(issued.Id, name, issued.Prefix, issued.Key));
     }
 
-    /// <summary>Revoking is idempotent; keys stop working within the authenticator's cache time.</summary>
+    /// <summary>Revoking is idempotent; the key stops working at once on every API instance (decision 0037).</summary>
     private static async Task<IResult> RevokeKeyAsync(
         Guid projectId,
         Guid keyId,
         ClaimsPrincipal principal,
         PulseDbContext db,
         ApiKeyIssuer issuer,
+        KeyRevocations revocations,
         ILogger<ManagementLog> logger,
         CancellationToken cancellationToken)
     {
@@ -253,6 +298,7 @@ internal static partial class ProjectEndpoints
         var actorId = DashboardClaims.SignedInUserId(principal);
         if (await issuer.RevokeAsync(projectId, keyId, AuditActor.User(actorId), cancellationToken))
         {
+            await revocations.AnnounceAsync(KeyRevocation.Key(keyId));
             LogKeyRevoked(logger, actorId, keyId, projectId);
         }
 
@@ -274,4 +320,7 @@ internal static partial class ProjectEndpoints
 
     [LoggerMessage(Level = LogLevel.Information, Message = "User {ActorId} revoked API key {KeyId} of project {ProjectId}")]
     private static partial void LogKeyRevoked(ILogger logger, Guid actorId, Guid keyId, Guid projectId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "User {ActorId} deleted project {ProjectId}; its telemetry is being removed")]
+    private static partial void LogProjectDeleted(ILogger logger, Guid actorId, Guid projectId);
 }
