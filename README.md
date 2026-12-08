@@ -230,7 +230,8 @@ docs/       architecture, threat model, operations, API references and decision 
   may read from the key or your membership, never from the request alone. An
   adversarial test suite tries to cross that line on every change.
 - **Limits on everything that comes in:** strict schemas, batches of at most
-  1 MiB and 500 spans, and rate limits per key and per address.
+  1 MiB and 500 spans, and rate limits per key and per address. Behind a
+  reverse proxy, the address is the client's, read only from proxies you list.
 - **A locked-down dashboard:** a Content-Security-Policy with a new nonce for
   every page, session cookies that scripts cannot read, and CSRF checks on every
   change.

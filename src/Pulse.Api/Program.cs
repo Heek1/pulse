@@ -28,6 +28,7 @@ builder.Services.AddPulseReplay();
 
 var app = builder.Build();
 
+app.UsePulseTrustedProxies();
 app.UsePulseSecurityHeaders();
 app.UseExceptionHandler();
 app.UsePulsePublicOrigin();
