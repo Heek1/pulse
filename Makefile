@@ -4,7 +4,9 @@
 # FAKE_GITHUB=1 adds a fake GitHub to sign in to, so the dashboard works without
 # a GitHub OAuth App (deploy/docker-compose.fake-github.yml). Anyone who can
 # reach it can sign in as anyone, so use it only on your own machine.
-COMPOSE ?= docker compose $(if $(FAKE_GITHUB),-f compose.yaml -f deploy/docker-compose.fake-github.yml)
+# Compose resolves relative paths from the first file's folder, so the
+# override's ../web path needs deploy/docker-compose.yml first, not compose.yaml.
+COMPOSE ?= docker compose $(if $(FAKE_GITHUB),-f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml)
 # Options for the simulator, for example SIMULATOR_ARGS="--hours 6 --no-live".
 SIMULATOR_ARGS ?=
 
