@@ -111,6 +111,10 @@ updates:
       # Lift this once it does.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # The SignalR client follows the server's ASP.NET Core major, which stays on
+      # the .NET 10 LTS line (docs/decisions/0002).
+      - dependency-name: "@microsoft/signalr"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /web
@@ -142,6 +146,9 @@ updates:
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
       - dependency-name: "redis"
+        update-types: ["version-update:semver-major"]
+      # The demo simulator runs on the dashboard's Node.js major (web/Dockerfile).
+      - dependency-name: "node"
         update-types: ["version-update:semver-major"]
 
   # No `dotnet-sdk` entry: global.json is a minimum, not a pin. CI installs the
