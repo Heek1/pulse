@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useState, type FormEvent } from "react";
 import { FirstTrace } from "@/components/onboarding/FirstTrace";
 import { useApi } from "@/components/providers/ApiProvider";
@@ -590,6 +591,93 @@ function ProjectSection({ context, owner, onSaved }: { context: ProjectContext; 
   );
 }
 
+function DeleteProjectForm({ context, onCancel }: { context: ProjectContext; onCancel: () => void }) {
+  const api = useApi();
+  const { reload } = useMe();
+  const router = useRouter();
+  const { project, organization } = context;
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const matches = typed === project.slug;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!matches) {
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteProject(project.id, typed);
+      // The organisation's page lists what is left; its audit log shows the deletion first.
+      router.replace(`/organizations/${organization.id}`);
+      reload();
+    } catch (failure) {
+      setError(failure);
+      setBusy(false);
+    }
+  }
+
+  const confirmError = fieldError(error, "confirm");
+  return (
+    <FormStack onSubmit={submit}>
+      <TextField
+        label={`Type ${project.slug} to confirm`}
+        name="confirm"
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
+        error={confirmError}
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        mono
+        required
+      />
+      {error !== null && !confirmError && <Notice tone="error">{errorMessage(error)}</Notice>}
+      <DialogActions>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="danger" busy={busy} disabled={!matches}>
+          Delete project
+        </Button>
+      </DialogActions>
+    </FormStack>
+  );
+}
+
+function DeleteProjectSection({ context }: { context: ProjectContext }) {
+  const [open, setOpen] = useState(false);
+  const { project } = context;
+
+  return (
+    <Section
+      title="Delete this project"
+      labelledBy="delete-title"
+      description="Removes the project and everything in it, for good."
+      actions={
+        <Button variant="danger" onClick={() => setOpen(true)}>
+          Delete project
+        </Button>
+      }
+    >
+      <p className={styles.dangerNote}>
+        Its keys stop working at once, its budget, alert rules and provider keys go with it, and its traces are removed
+        within minutes. To keep the traces, <Link href={`/projects/${project.id}/traces`}>export them from Traces</Link>{" "}
+        first. The audit log keeps its record of the project.
+      </p>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`Delete “${project.name}”?`}
+        description="This cannot be undone. Apps still sending with its keys will be refused."
+      >
+        <DeleteProjectForm context={context} onCancel={() => setOpen(false)} />
+      </Dialog>
+    </Section>
+  );
+}
+
 export default function ProjectSettingsPage() {
   const { reload } = useMe();
   const context = useCurrentProject();
@@ -605,8 +693,10 @@ export default function ProjectSettingsPage() {
       <KeysSection projectId={context.project.id} owner={owner} />
       <ProviderKeysSection projectId={context.project.id} owner={owner} />
       <ProjectSection key={context.project.id} context={context} owner={owner} onSaved={reload} />
+      {owner && <DeleteProjectSection key={`delete-${context.project.id}`} context={context} />}
       <p className={styles.auditNote}>
-        Creating and revoking keys, setting provider keys, running replays and changing these settings are recorded in the{" "}
+        Creating and revoking keys, setting provider keys, running replays, changing these settings and deleting the project
+        are recorded in the{" "}
         <Link href={`/organizations/${context.organization.id}#audit`}>audit log of {context.organization.name}</Link>, where
         anyone in the organisation can verify that nothing was changed or removed since.
       </p>

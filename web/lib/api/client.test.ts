@@ -142,6 +142,17 @@ describe("createHttpApi", () => {
     expect(calls[0]!.url).toBe("/v1/projects/p%2F1/traces?status=error&cursor=x&tag=a+b&tag=c");
   });
 
+  it("deletes a project with its slug as confirmation", async () => {
+    const { fetch, calls } = fakeFetch((call) => (call.url === "/auth/csrf" ? json(200, { token: "t" }) : new Response(null, { status: 204 })));
+
+    await createHttpApi({ fetch }).deleteProject("p/1", "web app");
+
+    expect(calls.map((c) => [c.method, c.url, c.headers["X-CSRF-Token"] ?? "-"])).toEqual([
+      ["GET", "/auth/csrf", "-"],
+      ["DELETE", "/v1/projects/p%2F1?confirm=web+app", "t"],
+    ]);
+  });
+
   it("asks for sorted lists, thresholds and totals", async () => {
     const { fetch, calls } = fakeFetch(() => json(200, {}));
     const api = createHttpApi({ fetch });

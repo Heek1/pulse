@@ -133,6 +133,9 @@ describe("describeAuditEntry", () => {
     expect(say(entry("project.created", { name: "Support bot", slug: "support-bot", retentionDays: "1" }))).toBe(
       "Created the project “Support bot”, keeping traces for 1 day",
     );
+    expect(say(entry("project.deleted", { name: "Old bot", slug: "old-bot" }, { projectId: "gone" }))).toBe(
+      "Deleted the project “Old bot” and all of its data",
+    );
     expect(say(entry("key.created", { name: "CI", prefix: "abcdefghij" }, { projectId: "p1" }))).toBe(
       "Created the key “CI” (pk_abcdefghij_…) in Support bot",
     );
