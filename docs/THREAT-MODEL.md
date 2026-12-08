@@ -94,6 +94,7 @@ flowchart LR
 |---|---|---|---|
 | **S** | Forged or guessed API keys | `pk_<prefix>_<secret>`, 256-bit secret, Argon2id hash, constant-time comparison, prefix lookup (decision 0009) | ✅ M1 |
 | **S** | Brute force of keys | Per-IP rate limit on authentication failures; keys high-entropy | ✅ M1 (decision 0010) |
+| **S** | A client forges `X-Forwarded-For` to spread guesses or traffic over made-up addresses, or behind a proxy every client shares one budget | Forwarded headers are ignored unless the operator lists the proxies in front of the API; then the client is the first address from the right that is not a listed proxy, so addresses a client writes itself are never reached; a list that does not parse stops the API from starting (decision 0038, `TrustedProxyTests`) | ✅ M6 |
 | **T** | Batch claims another project's `project_id` | `project_id` is taken **only** from the authenticated key; any client-supplied project field is rejected | ✅ M1 (decision 0010) |
 | **R** | Tenant denies sending data | Ingest accepted counts per key; `last_used_at` per key | ✅ `last_used_at` (M1), 🗓 counts |
 | **I** | Error messages reveal internals | Problem-details errors with stable codes, no stack traces; health endpoints expose status only | ✅ health (M0), ingest (M1) |
@@ -209,6 +210,6 @@ flowchart LR
 | Risk | Why it remains | Plan |
 |---|---|---|
 | Privacy Shield is pattern-based | Free-text PII (names, addresses) is not reliably detectable with patterns | Document clearly; `capture_content=False` for strict environments |
-| Per-IP limits see the proxy, not the client, behind a reverse proxy | Trusting `X-Forwarded-For` from anyone would let clients pick their own address | Configure forwarded headers for known proxies only in the deployment milestone (M4) |
+| Requests through the dashboard's own server count against its address | It passes on whatever `X-Forwarded-For` the browser sent, so it cannot be a trusted proxy (decision 0038) | Apps send to the API directly, not through the dashboard's origin |
 | The Data Protection key ring sits in the same database as the provider keys and webhook secrets it encrypts | One `pg_dump` of the whole database holds both ciphertext and keys; the ring has no key-encryption key by default | Protect the ring with a certificate or a key vault the operator supplies, so a dump alone is not enough (M6 threat-model pass) |
 | Trace content is stored in PostgreSQL `jsonb` unencrypted | Encrypting at rest per column breaks search and adds key management | Rely on disk encryption of the managed database; retention by partition drop |
