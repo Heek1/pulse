@@ -163,6 +163,13 @@ pulse.init({
 });
 ```
 
+## Keep the key on the server
+
+A Pulse API key can only send spans to its project and read that project's
+Budget Guard state, but anyone who holds it can do both. Keep it in your
+server's environment, never in a browser bundle or a mobile app. If a key
+leaks, revoke it in the project's settings: Pulse refuses it at once.
+
 ## Configuration
 
 | Option | Environment variable | Default |
@@ -181,8 +188,9 @@ Also `flushIntervalMs`, `maxBatchSpans`, `maxQueueSpans`, `maxRetries`,
 
 ## Not yet
 
-Budget Guard, Gemini clients and browsers are in the Python SDK only for now;
-[decision 0032](../../docs/decisions/0032-typescript-sdk.md) says why.
+Budget Guard and Gemini clients are in the Python SDK only for now. The SDK
+runs on Node.js, not in browsers or edge runtimes, because it sends with an API
+key; [decision 0032](../../docs/decisions/0032-typescript-sdk.md) says why.
 
 ## Development
 
