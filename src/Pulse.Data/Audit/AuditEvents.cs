@@ -41,6 +41,16 @@ public static class AuditEvents
     public static AuditEvent ProjectUpdated(Guid projectId, IReadOnlyDictionary<string, string> changes) =>
         new(AuditActions.ProjectUpdated, projectId, Details: changes);
 
+    /// <summary>A deleted project, named so the entry still reads after the project is gone (decision 0037).</summary>
+    public static AuditEvent ProjectDeleted(Project project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        return new AuditEvent(
+            AuditActions.ProjectDeleted,
+            project.Id,
+            Details: new Dictionary<string, string> { ["name"] = project.Name, ["slug"] = project.Slug });
+    }
+
     /// <summary>
     /// A budget as it now is (decision 0026). The pairs are listed while they fit the
     /// entry's <see cref="MaxDetailsLength"/>, and counted otherwise.

@@ -12,7 +12,8 @@ namespace Pulse.Data.ApiKeys;
 /// slow, so it runs only on a cache miss: a verified key is cached for
 /// <see cref="CacheDuration"/> under the SHA-256 of the full key (never the key
 /// itself), and concurrent misses for the same key share one verification.
-/// Consequently a revoked key stops working within one cache period.
+/// A revoked key stops working at once where <see cref="Forget"/> hears of it
+/// (decision 0037), and everywhere else within one cache period.
 /// </summary>
 public sealed partial class ApiKeyAuthenticator(
     NpgsqlDataSource dataSource,
@@ -26,6 +27,10 @@ public sealed partial class ApiKeyAuthenticator(
 
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<ApiKeyAuthentication>>> _inflight = new(StringComparer.Ordinal);
+
+    // Bumped by every Forget, so a verification that read the database before
+    // a revocation does not put the key back in the cache afterwards.
+    private long _generation;
 
     /// <summary>Authenticates a presented key (for example from <c>Authorization: Bearer</c>).</summary>
     public async Task<ApiKeyAuthentication> AuthenticateAsync(string? presentedKey, CancellationToken cancellationToken)
@@ -56,8 +61,22 @@ public sealed partial class ApiKeyAuthenticator(
         }
     }
 
+    /// <summary>Drops cached keys that <paramref name="revocation"/> covers, so their next request is checked again.</summary>
+    public void Forget(KeyRevocation revocation)
+    {
+        Interlocked.Increment(ref _generation);
+        foreach (var (digest, entry) in _cache)
+        {
+            if (entry.Result.Principal is { } principal && revocation.Covers(principal))
+            {
+                _cache.TryRemove(new KeyValuePair<string, CacheEntry>(digest, entry));
+            }
+        }
+    }
+
     private async Task<ApiKeyAuthentication> VerifyAsync(ApiKeyParts parts, string digest)
     {
+        var generation = Interlocked.Read(ref _generation);
         var record = await FindAsync(parts.Prefix);
         if (record is null)
         {
@@ -80,7 +99,11 @@ public sealed partial class ApiKeyAuthenticator(
             _cache.Clear();
         }
 
-        _cache[digest] = new CacheEntry(result, time.GetUtcNow() + CacheDuration);
+        if (Interlocked.Read(ref _generation) == generation)
+        {
+            _cache[digest] = new CacheEntry(result, time.GetUtcNow() + CacheDuration);
+        }
+
         await TouchAsync(record.KeyId);
         return result;
     }

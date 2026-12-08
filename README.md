@@ -258,9 +258,9 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **Since then:** the Privacy Shield page, the Model Swap Simulator, the audit
   log, Budget Guard, Ask Pulse, live updates pushed over SignalR, and alerts
   with signed webhooks.
-- **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention
-  and export (done), a TypeScript SDK (done), Pulse observing itself with
-  OpenTelemetry (done), Replay (done), and a published
+- **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention,
+  export and project deletion (done), a TypeScript SDK (done), Pulse observing
+  itself with OpenTelemetry (done), Replay (done), and a published
   [load test](docs/LOAD-TEST.md) (done).
 
 ## Contributing

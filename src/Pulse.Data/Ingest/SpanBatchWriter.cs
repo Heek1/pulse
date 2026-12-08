@@ -129,10 +129,19 @@ public sealed partial class SpanBatchWriter(
 
     private static async Task<List<StoredSpan>> InsertAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
+        // Spans of a deleted project are dropped (docs/decisions/0037). Locking the project
+        // rows FOR KEY SHARE until commit makes a concurrent delete wait for this batch,
+        // so the purge that follows the delete sees every span this batch stored.
         await using var command = new NpgsqlCommand(
             $"""
+            WITH live AS MATERIALIZED (
+                SELECT id FROM projects
+                WHERE id IN (SELECT DISTINCT project_id FROM {StagingTable})
+                FOR KEY SHARE
+            )
             INSERT INTO spans ({SpanColumns})
             SELECT {SpanColumns} FROM {StagingTable}
+            WHERE project_id IN (SELECT id FROM live)
             ON CONFLICT DO NOTHING
             RETURNING project_id, retention_days, day, trace_id, span_id, kind, started_at, ended_at, duration_ms,
                       status, provider, model, input_tokens, output_tokens, cost_usd, name,

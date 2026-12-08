@@ -53,6 +53,9 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
     /// <summary>Each project's own provider keys for Replay, encrypted (decision 0035).</summary>
     public DbSet<ProviderKey> ProviderKeys => Set<ProviderKey>();
 
+    /// <summary>Deleted projects whose telemetry is still being removed (decision 0037).</summary>
+    public DbSet<DeletedProject> DeletedProjects => Set<DeletedProject>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -126,6 +129,14 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
         });
 
         ConfigureAlerts(modelBuilder);
+
+        // No foreign key: the project row is gone by the time this one is read.
+        modelBuilder.Entity<DeletedProject>(entity =>
+        {
+            entity.ToTable("deleted_projects");
+            entity.HasKey(d => d.ProjectId);
+            entity.Property(d => d.ProjectId).ValueGeneratedNever();
+        });
 
         modelBuilder.Entity<ProviderKey>(entity =>
         {

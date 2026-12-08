@@ -8,7 +8,9 @@ using Pulse.Core.Retention;
 using Pulse.Core.Tenancy;
 using Pulse.Data.ApiKeys;
 using Pulse.Data.Entities;
+using Pulse.Data.Redis;
 using Pulse.IntegrationTests.Infrastructure;
+using StackExchange.Redis;
 using ProjectEndpoints = api::Pulse.Api.Management.ProjectEndpoints;
 
 namespace Pulse.IntegrationTests.Api;
@@ -72,7 +74,7 @@ public sealed class ManagementApiTests(InfrastructureFixture infrastructure) : I
     }
 
     [Fact]
-    public async Task RevokingAKey_StopsItAndIsIdempotent()
+    public async Task RevokingAKey_StopsItAtOnceAndIsIdempotent()
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);
         var (_, projectId) = await octocat.PersonalAsync(Ct);
@@ -85,13 +87,91 @@ public sealed class ManagementApiTests(InfrastructureFixture infrastructure) : I
 
         var listed = (await octocat.GetJsonAsync($"/v1/projects/{projectId}/keys", Ct)).EnumerateArray().ShouldHaveSingleItem();
         listed.GetProperty("revokedAt").GetDateTimeOffset().ShouldBe(_host.Time.GetUtcNow());
-        _host.Time.Advance(ApiKeyAuthenticator.CacheDuration + TimeSpan.FromSeconds(1));
+        // No waiting for the cached verification to expire (decision 0037).
         (await AuthenticateAsync(created.GetProperty("key").GetString()!)).Status.ShouldBe(ApiKeyAuthenticationStatus.Revoked);
 
         await ShouldBeProblemAsync(
             await octocat.SendAsync(HttpMethod.Delete, $"/v1/projects/{projectId}/keys/{Guid.CreateVersion7()}", null, Ct),
             HttpStatusCode.NotFound,
             "not_found");
+    }
+
+    [Fact]
+    public async Task ARevocationAnnouncedByAnotherInstance_StopsTheKeyHereAtOnce()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var created = await octocat.SendJsonAsync(HttpMethod.Post, $"/v1/projects/{projectId}/keys", new { name = "ci" }, HttpStatusCode.Created, Ct);
+        var key = created.GetProperty("key").GetString()!;
+        var keyId = created.GetProperty("id").GetGuid();
+        (await AuthenticateAsync(key)).Succeeded.ShouldBeTrue(); // cached here
+
+        // Another API instance revokes it: the database changes, and the news arrives on the channel.
+        await _host.WithDatabaseAsync(db => db.ApiKeys.Where(k => k.Id == keyId)
+            .ExecuteUpdateAsync(set => set.SetProperty(k => k.RevokedAt, _host.Time.GetUtcNow()), Ct));
+        (await AuthenticateAsync(key)).Succeeded.ShouldBeTrue(); // nothing announced yet
+
+        ApiKeyAuthentication result = null!;
+        await _host.WithServicesAsync(async services =>
+        {
+            var channel = services.GetRequiredService<RedisKeys>().KeyRevocationChannel;
+            var publisher = services.GetRequiredService<IConnectionMultiplexer>().GetSubscriber();
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            do
+            {
+                // Repeated until heard: the listener may still be subscribing.
+                await publisher.PublishAsync(channel, KeyRevocation.Key(keyId).ToString());
+                await Task.Delay(50, Ct);
+                result = await services.GetRequiredService<ApiKeyAuthenticator>().AuthenticateAsync(key, Ct);
+            }
+            while (result.Succeeded && DateTimeOffset.UtcNow < deadline);
+        });
+
+        result.Status.ShouldBe(ApiKeyAuthenticationStatus.Revoked);
+    }
+
+    [Fact]
+    public async Task DeletingAProject_TakesItsSlug_StopsItsKeysAtOnce_AndIsAudited()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var acme = await octocat.SendJsonAsync(HttpMethod.Post, "/v1/organizations", new { name = "Acme" }, HttpStatusCode.Created, Ct);
+        var acmeId = acme.GetProperty("id").GetGuid();
+        var project = await octocat.SendJsonAsync(HttpMethod.Post, $"/v1/organizations/{acmeId}/projects", new { name = "Web" }, HttpStatusCode.Created, Ct);
+        var projectId = project.GetProperty("id").GetGuid();
+        var kept = (await octocat.SendJsonAsync(HttpMethod.Post, $"/v1/organizations/{acmeId}/projects", new { name = "Mobile" }, HttpStatusCode.Created, Ct))
+            .GetProperty("id").GetGuid();
+        var key = (await octocat.SendJsonAsync(HttpMethod.Post, $"/v1/projects/{projectId}/keys", new { name = "web" }, HttpStatusCode.Created, Ct))
+            .GetProperty("key").GetString()!;
+        var keptKey = (await octocat.SendJsonAsync(HttpMethod.Post, $"/v1/projects/{kept}/keys", new { name = "mobile" }, HttpStatusCode.Created, Ct))
+            .GetProperty("key").GetString()!;
+        (await AuthenticateAsync(key)).Succeeded.ShouldBeTrue(); // cached
+
+        foreach (var path in new[] { $"/v1/projects/{projectId}", $"/v1/projects/{projectId}?confirm=Web", $"/v1/projects/{projectId}?confirm=mobile" })
+        {
+            var problem = await ShouldBeProblemAsync(await octocat.SendAsync(HttpMethod.Delete, path, null, Ct), HttpStatusCode.BadRequest, "validation_failed");
+            problem.GetProperty("errors").TryGetProperty("confirm", out _).ShouldBeTrue();
+        }
+
+        await octocat.SendJsonAsync(HttpMethod.Delete, $"/v1/projects/{projectId}?confirm=web", null, HttpStatusCode.NoContent, Ct);
+
+        (await AuthenticateAsync(key)).Status.ShouldBe(ApiKeyAuthenticationStatus.Unknown); // gone, without waiting for the cache
+        (await AuthenticateAsync(keptKey)).Succeeded.ShouldBeTrue();
+        await ShouldBeProblemAsync(await octocat.GetAsync($"/v1/projects/{projectId}", Ct), HttpStatusCode.NotFound, "not_found");
+        await ShouldBeProblemAsync(
+            await octocat.SendAsync(HttpMethod.Delete, $"/v1/projects/{projectId}?confirm=web", null, Ct), HttpStatusCode.NotFound, "not_found");
+        (await octocat.GetJsonAsync($"/v1/organizations/{acmeId}/projects", Ct)).EnumerateArray()
+            .Select(p => p.GetProperty("slug").GetString()).ShouldBe(["mobile"]);
+        (await _host.WithDatabaseAsync(db => db.ApiKeys.CountAsync(k => k.ProjectId == projectId, Ct))).ShouldBe(0);
+
+        var tombstone = await _host.WithDatabaseAsync(db => db.DeletedProjects.SingleAsync(Ct));
+        (tombstone.ProjectId, tombstone.OrganizationId, tombstone.DeletedAt).ShouldBe((projectId, acmeId, _host.Time.GetUtcNow()));
+
+        var entry = (await octocat.GetJsonAsync($"/v1/organizations/{acmeId}/audit", Ct)).GetProperty("items").EnumerateArray().First();
+        entry.GetProperty("action").GetString().ShouldBe("project.deleted");
+        entry.GetProperty("projectId").GetGuid().ShouldBe(projectId);
+        entry.GetProperty("details").Deserialize<Dictionary<string, string>>().ShouldBe(
+            new Dictionary<string, string> { ["name"] = "Web", ["slug"] = "web" });
+        (await octocat.GetJsonAsync($"/v1/organizations/{acmeId}/audit/verify", Ct)).GetProperty("intact").GetBoolean().ShouldBeTrue();
     }
 
     [Fact]
@@ -129,6 +209,7 @@ public sealed class ManagementApiTests(InfrastructureFixture infrastructure) : I
             (HttpMethod.Patch, $"/v1/projects/{projectId}", new { retentionDays = 1 }),
             (HttpMethod.Post, $"/v1/projects/{projectId}/keys", new { name = "mine" }),
             (HttpMethod.Delete, $"/v1/projects/{projectId}/keys/{keyId}", null),
+            (HttpMethod.Delete, $"/v1/projects/{projectId}?confirm=web", null),
             (HttpMethod.Post, $"/v1/organizations/{acmeId}/members", new { login = "octocat" }),
             (HttpMethod.Patch, $"/v1/organizations/{acmeId}/members/{added.GetProperty("userId").GetGuid()}", new { role = "owner" }),
         ];
@@ -164,6 +245,7 @@ public sealed class ManagementApiTests(InfrastructureFixture infrastructure) : I
             (HttpMethod.Patch, $"/v1/projects/{projectId}", new { name = "Pwned" }),
             (HttpMethod.Post, $"/v1/projects/{projectId}/keys", new { name = "pwned" }),
             (HttpMethod.Delete, $"/v1/projects/{projectId}/keys/{keyId}", null),
+            (HttpMethod.Delete, $"/v1/projects/{projectId}?confirm=default", null),
             // Someone else's key through hubot's own project.
             (HttpMethod.Delete, $"/v1/projects/{hubotProjectId}/keys/{keyId}", null),
             (HttpMethod.Get, $"/v1/organizations/{Guid.CreateVersion7()}/projects", null),
@@ -174,6 +256,7 @@ public sealed class ManagementApiTests(InfrastructureFixture infrastructure) : I
         }
 
         (await _host.WithDatabaseAsync(db => db.ApiKeys.SingleAsync(k => k.Id == keyId, Ct))).RevokedAt.ShouldBeNull();
+        (await _host.WithDatabaseAsync(db => db.Projects.AnyAsync(p => p.Id == projectId, Ct))).ShouldBeTrue();
         (await _host.WithDatabaseAsync(db => db.Memberships.CountAsync(m => m.OrganizationId == organizationId, Ct))).ShouldBe(1);
         (await _host.WithDatabaseAsync(db => db.Organizations.SingleAsync(o => o.Id == organizationId, Ct))).Name.ShouldBe("octocat");
         (await hubot.GetJsonAsync($"/v1/organizations/{hubotOrganizationId}/projects", Ct)).GetArrayLength().ShouldBe(1);

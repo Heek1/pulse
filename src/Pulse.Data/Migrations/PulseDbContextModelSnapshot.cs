@@ -472,6 +472,26 @@ namespace Pulse.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pulse.Data.Entities.DeletedProject", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<DateTimeOffset>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.HasKey("ProjectId")
+                        .HasName("pk_deleted_projects");
+
+                    b.ToTable("deleted_projects", (string)null);
+                });
+
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>
                 {
                     b.Property<Guid>("OrganizationId")

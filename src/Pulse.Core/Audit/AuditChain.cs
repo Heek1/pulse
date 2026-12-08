@@ -17,6 +17,9 @@ public static class AuditActions
     public const string MemberRemoved = "member.removed";
     public const string ProjectCreated = "project.created";
     public const string ProjectUpdated = "project.updated";
+
+    /// <summary>A project and all of its data deleted by an owner (decision 0037).</summary>
+    public const string ProjectDeleted = "project.deleted";
     public const string KeyCreated = "key.created";
     public const string KeyRevoked = "key.revoked";
     public const string BudgetUpdated = "budget.updated";
