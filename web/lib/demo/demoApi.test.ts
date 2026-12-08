@@ -768,3 +768,92 @@ describe("the demo's alerts", () => {
     expect((await failure(api.alerts("another"))).status).toBe(404);
   });
 });
+
+describe("Replay in the demo", () => {
+  const quick = createDemoApi({ now: () => NOW, wait: async () => {} });
+
+  async function llmSpan(name: string) {
+    for (const item of (await quick.traces(P, { limit: 100 })).items) {
+      const detail = await quick.trace(P, item.traceId);
+      const span = detail.spans.find((candidate) => candidate.name === name && candidate.status === "ok");
+      if (span !== undefined) {
+        return { traceId: item.traceId, at: item.startedAt, span };
+      }
+    }
+
+    throw new Error(`No ${name} call in the last 100 traces.`);
+  }
+
+  it("has a key for each provider it can call, and changes none", async () => {
+    const keys = await quick.providerKeys(P);
+
+    expect(keys.providers).toEqual(["openai", "anthropic"]);
+    expect(keys.keys.map((key) => key.provider)).toEqual(["openai", "anthropic"]);
+    expect(keys.keys.every((key) => key.hint.length === 4)).toBe(true);
+    expect((await failure(quick.setProviderKey(P, "openai", "test-" + "k".repeat(24)))).code).toBe("demo_read_only");
+    expect((await failure(quick.removeProviderKey(P, "openai"))).code).toBe("demo_read_only");
+  });
+
+  it("previews the recorded prompt of a model call", async () => {
+    const { traceId, at, span } = await llmSpan("reply");
+    const preview = await quick.replayPreview(P, traceId, span.spanId, at);
+
+    expect(preview).toMatchObject({ provider: "openai", model: "gpt-4.1", maxTokens: 1024, problem: null });
+    expect(preview.prompt!.system).not.toBeNull();
+    expect(preview.prompt!.messages.map((turn) => turn.role)).toEqual(["user"]);
+  });
+
+  it("explains why a call without a text answer, or a step that is not a call, cannot be replayed", async () => {
+    const plan = await llmSpan("plan");
+    expect((await quick.replayPreview(P, plan.traceId, plan.span.spanId, plan.at)).problem).toMatch(/recorded a text answer/);
+    const tool = await llmSpan("check_order");
+    const preview = await quick.replayPreview(P, tool.traceId, tool.span.spanId, tool.at);
+    expect(preview.prompt).toBeNull();
+    expect(preview.problem).toMatch(/not in a shape Replay knows/);
+    expect((await failure(quick.replay(P, plan.traceId, plan.span.spanId, { provider: "openai", model: "gpt-4.1-mini" }, plan.at))).code).toBe(
+      "replay_unsupported",
+    );
+  });
+
+  it("simulates a cheaper model's answer, priced and timed for that model", async () => {
+    const { traceId, at, span } = await llmSpan("reply");
+    const result = await quick.replay(P, traceId, span.spanId, { provider: "openai", model: "gpt-5-nano", maxTokens: 4096 }, at);
+
+    expect(result.original).toMatchObject({ provider: "openai", model: "gpt-4.1", inputTokens: span.inputTokens, costUsd: span.costUsd });
+    expect(result.replay).toMatchObject({ provider: "openai", model: "gpt-5-nano", inputTokens: span.inputTokens, finishReason: "stop" });
+    expect(result.replay.output!.length).toBeLessThanOrEqual(result.original.output!.length);
+    expect(result.replay.costUsd!).toBeLessThan(result.original.costUsd!);
+    expect(result).toMatchObject({ edited: false, maxTokens: 4096 });
+    // The same replay gives the same answer.
+    expect(await quick.replay(P, traceId, span.spanId, { provider: "openai", model: "gpt-5-nano", maxTokens: 4096 }, at)).toEqual(result);
+  });
+
+  it("stops at the token limit and sends an edited prompt", async () => {
+    const { traceId, at, span } = await llmSpan("reply");
+    const result = await quick.replay(
+      P,
+      traceId,
+      span.spanId,
+      { provider: "anthropic", model: "claude-haiku-5-5", maxTokens: 8, system: null, messages: [{ role: "user", text: "Where is my parcel?" }] },
+      at,
+    );
+
+    expect(result.replay).toMatchObject({ provider: "anthropic", outputTokens: 8, finishReason: "max_tokens" });
+    expect(result.replay.inputTokens).toBe(5);
+    expect(result.edited).toBe(true);
+    expect(result.prompt).toEqual({ system: null, messages: [{ role: "user", text: "Where is my parcel?" }] });
+  });
+
+  it("checks what it is sent the way the API does", async () => {
+    const { traceId, at, span } = await llmSpan("reply");
+    const run = (input: Parameters<typeof quick.replay>[3]) => failure(quick.replay(P, traceId, span.spanId, input, at));
+
+    expect((await run({ provider: "google", model: "gemini-2.5-flash" })).field("provider")).toMatch(/openai or anthropic/);
+    expect((await run({ provider: "openai", model: "" })).field("model")).toMatch(/model id/);
+    expect((await run({ provider: "openai", model: "gpt-5-nano", maxTokens: 9000 })).field("maxTokens")).toMatch(/8,192/);
+    expect((await run({ provider: "openai", model: "gpt-5-nano", messages: [{ role: "assistant", text: "Hi" }] })).field("messages")).toMatch(
+      /end with a user turn/,
+    );
+    expect((await failure(quick.replay(P, traceId, "0000000000000001", { provider: "openai", model: "gpt-5-nano" }, at))).code).toBe("not_found");
+  });
+});

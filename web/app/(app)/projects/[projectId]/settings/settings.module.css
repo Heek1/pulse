@@ -20,6 +20,12 @@
   width: 1%;
 }
 
+.rowActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
 .footnote {
   font-size: var(--text-xs);
   color: var(--text-muted);

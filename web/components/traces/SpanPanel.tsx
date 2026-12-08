@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "@/components/providers/ApiProvider";
+import { useCurrentProject } from "@/components/providers/MeProvider";
+import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/Copy";
 import { ErrorState, Notice, Skeleton } from "@/components/ui/States";
 import type { Span } from "@/lib/api/types";
@@ -10,6 +12,7 @@ import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
 import { useQuery } from "@/lib/useQuery";
 import { KindTag, ModelName } from "./Labels";
+import { ReplayDialog } from "./ReplayDialog";
 import styles from "./SpanPanel.module.css";
 
 interface SpanPanelProps {
@@ -84,6 +87,8 @@ export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose 
   const { data, error, loading, reload } = useQuery(`span:${traceId}:${span.spanId}`, load);
   const startsAt = Date.parse(span.startedAt) - traceStartMs;
   const tokens = (span.inputTokens ?? 0) + (span.outputTokens ?? 0);
+  const owner = useCurrentProject()?.organization.role === "owner";
+  const [replaying, setReplaying] = useState(false);
 
   // A new span starts at the top of the panel; on narrow screens, where the panel
   // sits under the waterfall, the page scrolls to it.
@@ -150,6 +155,25 @@ export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose 
           </div>
         )}
       </dl>
+
+      {span.kind === "llm" && (
+        <div className={styles.replay}>
+          <p className={styles.replayText}>Try this call on another model, or with an edited prompt.</p>
+          <Button size="sm" onClick={() => setReplaying(true)}>
+            Replay
+          </Button>
+          <ReplayDialog
+            key={span.spanId}
+            open={replaying}
+            onClose={() => setReplaying(false)}
+            projectId={projectId}
+            traceId={traceId}
+            at={at}
+            span={span}
+            owner={owner}
+          />
+        </div>
+      )}
 
       {loading ? (
         <div className={styles.loading} role="status" aria-label="Loading span content">

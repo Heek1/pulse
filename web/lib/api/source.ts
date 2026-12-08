@@ -23,7 +23,12 @@ import type {
   PriceList,
   PrivacyMetrics,
   Project,
+  ProviderKey,
+  ProviderKeys,
   Providers,
+  ReplayInput,
+  ReplayPreview,
+  ReplayResult,
   Role,
   SpanContent,
   TraceDetail,
@@ -83,6 +88,15 @@ export interface PulseApi {
   rotateAlertSecret(projectId: string, ruleId: string): Promise<AlertSecret>;
   /** Queues an alert.test delivery for the workers to send. */
   testAlert(projectId: string, ruleId: string): Promise<{ deliveryId: string }>;
+
+  /** The project's provider keys for Replay: which exist, never the keys themselves. */
+  providerKeys(projectId: string, signal?: AbortSignal): Promise<ProviderKeys>;
+  setProviderKey(projectId: string, provider: string, key: string): Promise<ProviderKey>;
+  removeProviderKey(projectId: string, provider: string): Promise<void>;
+  /** The prompt a replay of the span would send, or why it cannot be replayed. */
+  replayPreview(projectId: string, traceId: string, spanId: string, at?: string, signal?: AbortSignal): Promise<ReplayPreview>;
+  /** Re-runs the span's call with the project's own key; the API records it in the audit log first. */
+  replay(projectId: string, traceId: string, spanId: string, input: ReplayInput, at?: string, signal?: AbortSignal): Promise<ReplayResult>;
 
   prices(signal?: AbortSignal): Promise<PriceList>;
 

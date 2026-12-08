@@ -8,6 +8,10 @@
   color: var(--text);
 }
 
+.wide {
+  width: min(1120px, calc(100vw - 32px));
+}
+
 .dialog::backdrop {
   background: rgb(0 0 0 / 0.6);
   backdrop-filter: blur(2px);

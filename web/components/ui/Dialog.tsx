@@ -11,13 +11,15 @@ interface DialogProps {
   children: ReactNode;
   /** False while the dialog shows something that would be lost, such as a new key. */
   closeOnBackdrop?: boolean;
+  /** Wide dialogs hold side-by-side content, such as a replay's two answers. */
+  size?: "default" | "wide";
 }
 
 /**
  * A modal dialog on the native <dialog> element, which traps focus, closes on
  * Escape and returns focus to where it was.
  */
-export function Dialog({ open, onClose, title, description, children, closeOnBackdrop = true }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, closeOnBackdrop = true, size = "default" }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -38,7 +40,7 @@ export function Dialog({ open, onClose, title, description, children, closeOnBac
   return (
     <dialog
       ref={ref}
-      className={styles.dialog}
+      className={size === "wide" ? `${styles.dialog} ${styles.wide}` : styles.dialog}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onClose={onClose}
