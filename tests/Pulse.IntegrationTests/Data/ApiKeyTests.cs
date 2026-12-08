@@ -78,6 +78,37 @@ public sealed class ApiKeyTests(InfrastructureFixture infrastructure) : IAsyncLi
     }
 
     [Fact]
+    public async Task Forgetting_StopsCachedKeysAtOnce_ButOnlyThoseItCovers()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        var other = await _host.CreateProjectAsync(cancellationToken: Ct);
+        var first = await IssueAsync(project);
+        var second = await IssueAsync(project);
+        var elsewhere = await IssueAsync(other);
+        foreach (var issued in new[] { first, second, elsewhere })
+        {
+            (await Authenticator.AuthenticateAsync(issued.Key, Ct)).Succeeded.ShouldBeTrue();
+        }
+
+        // Revoked behind the cache's back: still served from it until forgotten.
+        (await RevokeAsync(other, elsewhere.Id)).ShouldBeTrue();
+        (await RevokeAsync(project, first.Id)).ShouldBeTrue();
+        Authenticator.Forget(KeyRevocation.Key(first.Id));
+        (await Authenticator.AuthenticateAsync(first.Key, Ct)).Status.ShouldBe(ApiKeyAuthenticationStatus.Revoked);
+        (await Authenticator.AuthenticateAsync(second.Key, Ct)).Succeeded.ShouldBeTrue();
+
+        await using (var delete = DataSource.CreateCommand("DELETE FROM projects WHERE id = @p"))
+        {
+            delete.Parameters.AddWithValue("p", project);
+            await delete.ExecuteNonQueryAsync(Ct);
+        }
+
+        Authenticator.Forget(KeyRevocation.Project(project));
+        (await Authenticator.AuthenticateAsync(second.Key, Ct)).Status.ShouldBe(ApiKeyAuthenticationStatus.Unknown);
+        (await Authenticator.AuthenticateAsync(elsewhere.Key, Ct)).Succeeded.ShouldBeTrue(); // another project's key: still cached
+    }
+
+    [Fact]
     public async Task Revocation_IsScopedToTheKeysOwnProject()
     {
         var owner = await _host.CreateProjectAsync(cancellationToken: Ct);

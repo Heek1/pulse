@@ -60,9 +60,10 @@ like an id that does not exist.
 | `POST /v1/organizations/{id}/projects` `{"name", "slug"?, "retentionDays"?}` | owner | Creates a project (`201`); the slug comes from the name unless given |
 | `GET /v1/projects/{id}` | member | One project |
 | `PATCH /v1/projects/{id}` `{"name"?, "retentionDays"?}` | owner | Renames it or changes retention (new traces only); the slug never changes |
+| `DELETE /v1/projects/{id}?confirm={slug}` | owner | Deletes the project and all of its data (`204`); see below |
 | `GET /v1/projects/{id}/keys` | member | The 100 newest keys: id, name, prefix, `createdAt`, `lastUsedAt`, `revokedAt` |
 | `POST /v1/projects/{id}/keys` `{"name"}` | owner | Creates a key (`201`); the response holds the full `key` — **the only time it is shown** |
-| `DELETE /v1/projects/{id}/keys/{keyId}` | owner | Revokes it (`204`, idempotent); ingest refuses it within 60 seconds |
+| `DELETE /v1/projects/{id}/keys/{keyId}` | owner | Revokes it (`204`, idempotent); ingest refuses it at once |
 
 ```json
 POST /v1/projects/0193…/keys   {"name": "production"}
@@ -75,11 +76,23 @@ lowercase letters, digits or dashes; `retentionDays` is 1, 7, 30 or 90. Limits:
 organisation, 20 active keys per project, request bodies up to 16 KiB (`413`
 above that). An organisation always keeps at least one owner.
 
+Deleting a project cannot be undone. `confirm` must be the project's slug
+(`400 validation_failed` otherwise), so a stray request deletes nothing. In
+one transaction the project, its keys, budget, alert rules (with their events
+and deliveries) and provider keys go, and the audit log records
+`project.deleted`; its keys stop working on every API instance at once, and
+spans of the project still on their way are dropped. Its traces, spans and
+rollups are then removed by the workers in batches, usually within minutes;
+until then they are unreachable, since every query needs the project. The
+audit log keeps its entries, because it belongs to the organisation
+([decision 0037](../decisions/0037-project-deletion-and-instant-key-revocation.md)).
+Export the data first if it is needed (`GET /v1/projects/{id}/export`).
+
 ## Audit log
 
 Every change above is recorded in the organisation's audit log, in the same
 transaction as the change: organisation created or renamed, member added, role
-changed, member removed (or left), project created or updated, key created or
+changed, member removed (or left), project created, updated or deleted, key created or
 revoked, budget set or removed, alert rule created, changed, removed or given a new secret,
 provider key set or removed, replay run, from the dashboard or the `create-key` command. A change that does
 nothing (the same name again, a key already revoked) records nothing. Entries
@@ -121,6 +134,8 @@ rule's id. `provider_key.set` holds the `provider` and whether it `replaced`
 a key, `provider_key.removed` the `provider`; their `subject` is the
 provider. `replay.run` holds the `traceId`, `spanId`, `provider`, `model`,
 `maxTokens` and whether the prompt was `edited`; its `subject` is the span.
+`project.deleted` holds the project's `name` and `slug`, so the entry still
+reads after the project is gone.
 
 ```json
 GET /v1/organizations/0193…/audit/verify

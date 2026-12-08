@@ -28,6 +28,7 @@ builder.AddPulseServiceDefaults();
 builder.AddPulseTelemetry("pulse-worker");
 builder.Services.AddPulseData(clientName: "pulse-worker");
 builder.Services.AddHostedService<PartitionMaintenanceService>();
+builder.Services.AddHostedService<ProjectPurgeService>();
 builder.Services.AddHostedService<BudgetGuardService>();
 builder.Services.AddPulseAlerts();
 builder.Services.AddHostedService<AlertEvaluationService>();
