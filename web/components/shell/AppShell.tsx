@@ -86,10 +86,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       {DEMO && (
-        <p className={styles.demoBar}>
+        <aside className={styles.demoBar} aria-label="About this demo">
           <span>Live demo: a simulated support assistant sends traces as you watch. Nothing you change here is saved.</span>{" "}
           <a href={REPOSITORY_URL}>Run Pulse yourself</a>
-        </p>
+        </aside>
       )}
       <header className={styles.bar}>
         <div className={styles.barInner}>

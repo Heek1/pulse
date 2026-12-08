@@ -226,9 +226,9 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
         <span className={styles.triggerLabel} aria-hidden="true">
           Jump to
         </span>
-        <kbd className={styles.triggerKey} aria-hidden="true">
-          {shortcut}
-        </kbd>
+        {/* Drawn by CSS from data-key, so the shortcut is not text of the button: its visible
+            label "Jump to" stays part of its name (WCAG 2.5.3); aria-keyshortcuts announces the keys. */}
+        <kbd className={styles.triggerKey} data-key={shortcut} aria-hidden="true" />
       </button>
 
       <dialog

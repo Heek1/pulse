@@ -30,12 +30,15 @@ export function ProjectSwitcher({ me, current, organizationId }: ProjectSwitcher
         aria-controls={panelId}
         onClick={toggle}
       >
+        {/* The spaces between the items are not drawn (the button is a flex box), but they
+            keep the words apart in its accessible name, so the name holds the visible text. */}
         <span className={styles.switcherOrg}>{organization?.name ?? "Projects"}</span>
         {current && (
           <>
+            {" "}
             <span className={styles.switcherSlash} aria-hidden="true">
               /
-            </span>
+            </span>{" "}
             <span className={styles.switcherProject}>{current.project.name}</span>
           </>
         )}
