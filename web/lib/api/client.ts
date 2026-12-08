@@ -239,6 +239,7 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     createProject: (id, input) => request("POST", path`/v1/organizations/${id}/projects`, input),
     project: (id, signal) => get(path`/v1/projects/${id}`, signal),
     updateProject: (id, input) => request("PATCH", path`/v1/projects/${id}`, input),
+    deleteProject: (id, confirm) => request("DELETE", path`/v1/projects/${id}` + queryString({ confirm })),
 
     keys: (id, signal) => get(path`/v1/projects/${id}/keys`, signal),
     createKey: (id, name) => request("POST", path`/v1/projects/${id}/keys`, { name }),

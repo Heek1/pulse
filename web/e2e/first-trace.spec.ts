@@ -241,4 +241,24 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(page.getByText(/^A test for Checkout errors is queued\./)).toBeVisible();
     await expect(page.getByRole("cell", { name: "Test", exact: true })).toBeVisible();
   });
+
+  await test.step("an owner deletes a project by typing its slug", async () => {
+    await page.getByRole("link", { name: "audit log of hubot" }).click();
+    await page.getByRole("button", { name: "New project" }).click();
+    const create = page.getByRole("dialog", { name: "New project" });
+    await create.getByLabel("Name").fill("Scratch");
+    await create.getByRole("button", { name: "Create project" }).click();
+    await expect(page.getByText("Scratch, in hubot.")).toBeVisible();
+
+    await page.getByRole("region", { name: "Delete this project" }).getByRole("button", { name: "Delete project" }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete “Scratch”?" });
+    const remove = confirm.getByRole("button", { name: "Delete project" });
+    await expect(remove).toBeDisabled();
+    await confirm.getByLabel("Type scratch to confirm").fill("scratch");
+    await remove.click();
+
+    await expect(page.getByRole("heading", { level: 1, name: "hubot" })).toBeVisible();
+    await expect(page.getByText("Deleted the project “Scratch” and all of its data")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Scratch", exact: true })).toHaveCount(0);
+  });
 });

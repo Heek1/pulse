@@ -91,6 +91,7 @@ describe("the demo workspace", () => {
       api.updateProject(P, { name: "Renamed" }),
       api.createKey(P, "New key"),
       api.revokeKey(P, "key-production"),
+      api.deleteProject(P, "support-assistant"),
       api.saveBudget(P, { monthlyUsd: 100, dailyUsd: null, policy: "warn", downgrades: [] }),
       api.removeBudget(P),
     ];

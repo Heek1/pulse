@@ -1021,6 +1021,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     },
     createKey: async () => readOnly(),
     revokeKey: async () => readOnly(),
+    deleteProject: async () => readOnly(),
 
     async traces(projectId, query, signal): Promise<TraceList> {
       const now = begin(signal);

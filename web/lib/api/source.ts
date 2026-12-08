@@ -62,6 +62,8 @@ export interface PulseApi {
   createProject(organizationId: string, input: { name: string; slug?: string; retentionDays?: number }): Promise<Project>;
   project(projectId: string, signal?: AbortSignal): Promise<Project>;
   updateProject(projectId: string, input: { name?: string; retentionDays?: number }): Promise<Project>;
+  /** Deletes the project and all of its data; `confirm` must be its slug (decision 0037). */
+  deleteProject(projectId: string, confirm: string): Promise<void>;
 
   keys(projectId: string, signal?: AbortSignal): Promise<ApiKey[]>;
   createKey(projectId: string, name: string): Promise<CreatedApiKey>;

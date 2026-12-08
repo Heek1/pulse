@@ -270,6 +270,8 @@ export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) 
         ? `Renamed ${what} to “${d.name}”`
         : `Set ${what} to keep traces for ${days(d.retentionDays)}`;
     }
+    case "project.deleted":
+      return `Deleted the project “${d.name ?? d.slug ?? ""}” and all of its data`;
     case "key.created":
       return `Created ${key}${inProject}`;
     case "key.revoked":
