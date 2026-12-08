@@ -36,6 +36,10 @@ x-pulse-service: &pulse-service
     OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
     OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     OTEL_METRICS_EXPORTER: ${OTEL_METRICS_EXPORTER:-}
+    # A certificate that encrypts the key ring before it is stored, off while
+    # empty: the path of a .pfx mounted into the container (docs/decisions/0039).
+    Pulse__DataProtection__Certificate: ${PULSE_KEY_RING_CERTIFICATE:-}
+    Pulse__DataProtection__CertificatePassword: ${PULSE_KEY_RING_CERTIFICATE_PASSWORD:-}
   healthcheck:
     test: ["CMD", "/app/pulse", "--probe", "http://127.0.0.1:8080/readyz"]
     interval: 10s

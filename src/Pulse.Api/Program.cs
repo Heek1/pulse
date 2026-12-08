@@ -19,6 +19,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddPulseServiceDefaults();
 builder.AddPulseTelemetry("pulse-api");
 builder.Services.AddPulseData(clientName: "pulse-api");
+builder.Services.AddPulseKeyRingCertificate(builder.Configuration);
 builder.Services.AddPulseIngest();
 builder.Services.AddPulseDashboardAuth(builder.Configuration);
 builder.Services.AddPulseLive();

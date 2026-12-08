@@ -27,6 +27,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddPulseServiceDefaults();
 builder.AddPulseTelemetry("pulse-worker");
 builder.Services.AddPulseData(clientName: "pulse-worker");
+builder.Services.AddPulseKeyRingCertificate(builder.Configuration);
 builder.Services.AddHostedService<PartitionMaintenanceService>();
 builder.Services.AddHostedService<ProjectPurgeService>();
 builder.Services.AddHostedService<BudgetGuardService>();
