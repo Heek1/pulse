@@ -1,6 +1,7 @@
 # Pulse threat model
 
-- **Version:** 1 (2026-12-02), written at the start of Milestone 1
+- **Version:** 2 (2026-12-08), reviewed row by row for v1.0.0; version 1
+  (2026-12-02) was written at the start of Milestone 1
 - **Method:** STRIDE per component, then mitigations mapped to where they are
   implemented and how they are tested
 - **Keep current:** every pull request that adds an endpoint, a data store, an
@@ -84,9 +85,9 @@ flowchart LR
 |---|---|---|---|
 | **I** | Sensitive prompt content leaves the customer's app | Privacy Shield masks emails, phones, IBANs, Luhn-valid cards, API keys, JWTs and custom patterns *before* sending, on by default (decision 0014); `capture_content=False` sends metadata only | ✅ Python SDK (M2), TypeScript SDK (M6) |
 | **I** | Masked values become unlinkable, making debugging impossible — pressure to disable masking | Deterministic HMAC placeholders (same email → same token) under a key that never leaves the app, so placeholders cannot be brute-forced from stored traces | ✅ M2 |
-| **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | 🗓 M2 |
-| **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background, never waits for it, and fails open unless `guard_on_error="closed"` | ✅ API and Python SDK (M5); 🗓 TypeScript SDK, after its first version (decision 0032) |
-| **S** | Key embedded in client-side code (browser) | Docs: server-side only; a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else | 🗓 M2 |
+| **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | ✅ Python SDK (M2), TypeScript SDK (M6) |
+| **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background, never waits for it, and fails open unless `guard_on_error="closed"` | ✅ API and Python SDK (M5); 🗓 TypeScript SDK, after 1.0 (decision 0032) |
+| **S** | Key embedded in client-side code (browser) | Both SDK READMEs say keys belong on servers, and the TypeScript SDK targets Node.js, not browsers (decision 0032); a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else; a leaked key is revoked in the project's settings and stops at once (decision 0037) | ✅ M6 |
 
 ### 4.2 Ingest API (`POST /v1/spans`, `POST /v1/traces`, `GET /v1/guard`)
 
@@ -96,7 +97,7 @@ flowchart LR
 | **S** | Brute force of keys | Per-IP rate limit on authentication failures; keys high-entropy | ✅ M1 (decision 0010) |
 | **S** | A client forges `X-Forwarded-For` to spread guesses or traffic over made-up addresses, or behind a proxy every client shares one budget | Forwarded headers are ignored unless the operator lists the proxies in front of the API; then the client is the first address from the right that is not a listed proxy, so addresses a client writes itself are never reached; a list that does not parse stops the API from starting (decision 0038, `TrustedProxyTests`) | ✅ M6 |
 | **T** | Batch claims another project's `project_id` | `project_id` is taken **only** from the authenticated key; any client-supplied project field is rejected | ✅ M1 (decision 0010) |
-| **R** | Tenant denies sending data | Ingest accepted counts per key; `last_used_at` per key | ✅ `last_used_at` (M1), 🗓 counts |
+| **R** | Tenant denies sending data | Accepted spans are stored under the key's project, and Pulse's own metrics count them (`pulse.ingest.spans`, decision 0034); `last_used_at` per key | ✅ M1, M6 (counted per project, not per key) |
 | **I** | Error messages reveal internals | Problem-details errors with stable codes, no stack traces; health endpoints expose status only | ✅ health (M0), ingest (M1) |
 | **D** | Oversized or compressed-bomb batches exhaust memory | ≤ 1 MB compressed and decompressed, ≤ 500 spans, streaming decompression with a hard limit, per-field size caps, unknown fields rejected | ✅ M1 (decision 0010) |
 | **D** | Crafted OTLP protobuf (lengths past the end, deep nesting, huge counts) crashes or exhausts the parser | Hand-written reader over a bounded buffer: every length checked against what remains, groups and unknown wire types refused, 4 MiB before and after gzip, ≤ 2,000 spans, ≤ 128 attributes and events per span, values nested ≤ 8 deep; malformed input is `400`; tested with truncated and malformed bodies (decision 0030, `OtlpTracesTests`) | ✅ M6 |
@@ -112,7 +113,7 @@ flowchart LR
 |---|---|---|---|
 | **S/E** | Unauthenticated access to Redis | `requirepass`, never published beyond the internal network (Compose binds to `127.0.0.1`) | ✅ M0 |
 | **T** | Poison message blocks the consumer group | Validation at ingest; worker moves an entry to `pulse:spans:dead` after 3 failures | ✅ M1 (decision 0012) |
-| **D** | Redis restart loses accepted spans | Append-only file enabled; entries acknowledged only after the PostgreSQL commit | ✅ AOF (M0), 🗓 ack |
+| **D** | Redis restart loses accepted spans | Append-only file enabled; entries acknowledged only after the PostgreSQL commit | ✅ AOF (M0), ack after commit (M1, decision 0011) |
 | **I** | Live events leak across tenants | Announcements carry only trace ids, times and counts (no names, models, content or cost); SignalR groups keyed by `project_id`, membership checked on `Watch` as in the query API, connections closed after 10 minutes so access is checked again (decision 0027, `LiveHubTests`) | ✅ M5 |
 
 ### 4.4 Worker
@@ -130,7 +131,7 @@ flowchart LR
 | | Threat | Mitigation | Status |
 |---|---|---|---|
 | **I** | Cross-tenant reads | Every query takes `project_id` derived from key or membership; repository methods require it; an adversarial integration suite tries cross-tenant reads/writes and must fail closed | ✅ write path (M1, `TenantIsolationTests`), read path (M3, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) |
-| **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); sort orders are fixed fragments chosen from an enum; Ask Pulse compiles to the same typed filter, never SQL (decision 0023) | ✅ M1, M3; 🗓 Ask Pulse (M5) |
+| **T** | SQL injection | EF Core / Npgsql parameters only; trace filters are a typed record turned into constant SQL fragments with every value a parameter, `LIKE` wildcards escaped (decision 0017); sort orders are fixed fragments chosen from an enum; Ask Pulse compiles to the same typed filter, never SQL (decision 0023) | ✅ M1, M3, Ask Pulse (M5) |
 | **I** | Retained data outlives its purpose | Per-project retention classes (1/7/30/90 days) enforced by dropping daily partitions hourly (decision 0008); an export so data can be kept elsewhere before it expires (decision 0031); owners delete a project with its slug as confirmation: its keys, budget, alerts and provider keys go at once, spans still on their way are dropped, and the workers remove its telemetry in batches (decision 0037, `ProjectPurgerTests`) | ✅ partitions (M1), export and delete (M6) |
 | **D** | Unbounded queries | Every telemetry query is time-bounded (at most 92 days) with storage-day slack for partition pruning, keyset pages of at most 100 traces, at most 2 000 spans per trace response, span content one span at a time, metrics from per-minute rollups (at most 500 points per series), 15-second command timeouts (decision 0017) | ✅ M3 |
 | **R** | Admin changes cannot be attributed | Hash-chained audit log per organisation, written in the same transaction as each change to members, projects, keys, budgets, alert rules and provider keys, and each replay before it calls the provider; members read and verify it (decision 0024) | ✅ M5 |
@@ -143,11 +144,11 @@ flowchart LR
 | **S** | Session theft or fixation | GitHub OAuth (code + PKCE, no scopes); random 256-bit session token in a `__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax` cookie; only its SHA-256 is stored; new token at every sign-in, the presented one deleted; 7-day idle and 30-day absolute expiry; sign-out deletes the session (decision 0015, `DashboardAuthTests`) | ✅ M3 |
 | **S** | Login CSRF or a forged OAuth callback signs a victim into the attacker's account | `state` bound to a correlation cookie (a callback from another browser fails), PKCE, redirect URI built from configured `Pulse:Auth:PublicUrl` only, local-path-only return URLs | ✅ M3 |
 | **T** | CSRF on state-changing endpoints | Session-bound token (HMAC of the session secret) in `X-CSRF-Token` on every non-GET dashboard endpoint, Fetch Metadata (`Sec-Fetch-Site` must be `same-origin`), `SameSite=Lax` | ✅ M3 |
-| **T/I** | XSS via trace content (prompts are attacker-controlled text) | Trace content rendered as text only (React escaping, no `dangerouslySetInnerHTML`); strict CSP with nonces; `frame-ancestors 'none'` | 🗓 M3 |
-| **I** | API keys or provider keys shown again or sent to the browser | Ingest keys shown once in the creation response, lists show the prefix only (`ManagementApiTests`); provider keys never leave the server | ✅ ingest keys (M3), 🗓 provider keys (M6) |
+| **T/I** | XSS via trace content (prompts are attacker-controlled text) | Trace content rendered as text only (React escaping, no `dangerouslySetInnerHTML` anywhere in the dashboard); strict CSP with a fresh nonce per response and `'strict-dynamic'`; `frame-ancestors 'none'` (`security.test.ts`) | ✅ M3 |
+| **I** | API keys or provider keys shown again or sent to the browser | Ingest keys shown once in the creation response, lists show the prefix only (`ManagementApiTests`); provider keys never leave the server, answers carry their last four characters only (`ProviderKeyApiTests`) | ✅ ingest keys (M3), provider keys (M6) |
 | **E** | Member performs owner-only actions | Role checks (`owner`/`member`) on every administrative endpoint; the last owner cannot be removed or demoted, under a row lock (decision 0016, `ManagementApiTests`) | ✅ M3 |
 | **E/I** | Ids in URLs reach another tenant's organisation, project, key or member | Every request resolves the user's membership from the URL's organisation or project; non-members get `404` like unknown ids; keys and members are looked up inside that scope only (decision 0016, `ManagementApiTests.Outsiders_GetNotFoundForEverything`); trace and span ids are looked up only inside the project that passed the check, and a forged cursor only moves a position (decision 0017, `QueryApiTests.Outsiders_SeeNothing_AndMembersRead`) | ✅ M3 |
-| **I** | Clickjacking, MIME sniffing, referrer leaks, cached personal data | API: `no-store`, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'; frame-ancestors 'none'`, `no-referrer`, HSTS on https. Dashboard pages: nonce CSP, `Permissions-Policy` | ✅ API (M3), 🗓 dashboard pages (M3) |
+| **I** | Clickjacking, MIME sniffing, referrer leaks, cached personal data | API: `no-store`, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'; frame-ancestors 'none'`, `no-referrer`, HSTS on https. Dashboard pages: nonce CSP, `Permissions-Policy` | ✅ API and dashboard pages (M3) |
 | **S/I** | Another site opens the live stream with a visitor's cookie (cross-site WebSocket hijacking) | `SameSite=Lax` keeps the cookie off cross-site handshakes; the hub also refuses any `Origin` other than `Pulse:Auth:PublicUrl` and any `Sec-Fetch-Site` of `same-site` or `cross-site` (decision 0027, `LiveHubTests`) | ✅ M5 |
 | **D** | Live view floods the browser or the API | Updates merged per project and sent at most every 250 ms, naming at most 100 traces; clients may send 1 KiB per message, watch 4 projects per connection and hold 8 connections per user; the dashboard re-reads at most once a second (decision 0027) | ✅ M5 |
 | **I** | Webhook signing secrets or tokens in webhook URLs leak to members or the audit log | A rule's secret is shown once, when created or rotated, and stored encrypted with Data Protection; the full webhook URL goes to owners only, members and audit entries see its host (decision 0028, `AlertApiTests`) | ✅ M5 |

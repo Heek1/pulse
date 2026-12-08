@@ -157,6 +157,13 @@ except pulse.BudgetExceeded as error:
   `unreachable` with `guard_on_error="closed"`) and `pulse.guard.period`, and
   the dashboard marks it in the request's waterfall.
 
+## Keep the key on the server
+
+A Pulse API key can only send spans to its project and read that project's
+Budget Guard state, but anyone who holds it can do both. Keep it in your
+server's environment, never in a browser bundle or a mobile app. If a key
+leaks, revoke it in the project's settings: Pulse refuses it at once.
+
 ## Configuration
 
 | Argument | Environment | Default |
