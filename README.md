@@ -177,7 +177,7 @@ make up FAKE_GITHUB=1
    ([how](docs/api/ingest.md#opentelemetry-otlp)).
 
 Without `make` (on Windows, for example), start the same stack with
-`docker compose -f compose.yaml -f deploy/docker-compose.fake-github.yml up -d --build --wait`.
+`docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build --wait`.
 
 ## How it works
 
@@ -200,6 +200,11 @@ moved to a dead-letter stream, and messages from a worker that crashed are
 taken over by another. The dashboard reads through a query API that only ever
 returns the projects you belong to.
 
+On a laptop, one API and one worker take 20,000 spans a second with a p99 of
+3 ms, and a second worker raises the ceiling to about 40,000; past that, ingest
+refuses the excess with `429` instead of losing it. The
+[load test](docs/LOAD-TEST.md) has the numbers and runs with `make load`.
+
 Pulse observes itself too. Set an OTLP endpoint and the API and the worker send
 their own traces and metrics to any OpenTelemetry backend, or to a project in
 Pulse ([how](docs/OBSERVING-PULSE.md)).
@@ -209,7 +214,7 @@ reasoning behind each choice is in [`docs/decisions/`](docs/decisions/).
 
 ```
 src/        .NET services: Pulse.Api, Pulse.Worker, Pulse.Core, Pulse.Data
-tests/      unit tests and Testcontainers integration tests
+tests/      unit tests, Testcontainers integration tests and the k6 load test
 sdk/        the Python and TypeScript SDKs
 web/        the Next.js dashboard, the landing page and the static demo
 deploy/     Docker Compose files
@@ -255,7 +260,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   with signed webhooks.
 - **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention
   and export (done), a TypeScript SDK (done), Pulse observing itself with
-  OpenTelemetry (done), Replay (done), and a published load test.
+  OpenTelemetry (done), Replay (done), and a published
+  [load test](docs/LOAD-TEST.md) (done).
 
 ## Contributing
 

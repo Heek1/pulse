@@ -1,0 +1,59 @@
+# The load test's stack (docs/LOAD-TEST.md): the local stack with the ingest
+# rate limits lifted and k6 next to the API. tests/load/run.sh starts it as its
+# own compose project, so a Pulse you already run is left alone:
+#
+#   sh tests/load/run.sh            (or `make load`)
+#
+# Nothing is published on the host: k6 reaches the API inside the stack's
+# network, and run.sh reads PostgreSQL with `docker compose exec`. The images
+# get their own tags, so building them does not replace the ones `make up` uses.
+
+services:
+  migrate:
+    image: pulse-worker:load
+
+  worker:
+    image: pulse-worker:load
+    ports: !reset []
+
+  api:
+    image: pulse-api:load
+    ports: !reset []
+    environment:
+      # One key and one address send everything here, so the per-key and
+      # per-address limits would measure themselves. The backlog limit stays
+      # as shipped: when the workers fall behind, ingest answers 429.
+      Pulse__Ingest__KeyRequestsPerSecond: "100000"
+      Pulse__Ingest__KeyBurst: "100000"
+      Pulse__Ingest__IpRequestsPerSecond: "100000"
+      Pulse__Ingest__IpBurst: "100000"
+
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  k6:
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    profiles: [load]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ../tests/load:/scripts:ro
+      - ../tests/load/results:/results
+    environment:
+      PULSE_URL: http://api:8080
+      PULSE_API_KEY: ${PULSE_API_KEY:-}
+      RATE: ${RATE:-200}
+      DURATION: ${DURATION:-60s}
+      SPANS: ${SPANS:-50}
+      WARMUP: ${WARMUP:-10}
+    command: ["run", "--quiet", "/scripts/ingest.js"]
+    depends_on:
+      api:
+        condition: service_healthy

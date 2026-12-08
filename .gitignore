@@ -61,3 +61,6 @@ build/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Load test output (tests/load/run.sh)
+tests/load/results/

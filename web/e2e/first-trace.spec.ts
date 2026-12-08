@@ -149,7 +149,7 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
   });
 
   await test.step("Replay shows the recorded prompt of the model call", async () => {
-    await page.getByRole("list", { name: "Spans, in order" }).getByRole("button", { name: /chat, LLM/ }).click();
+    await page.getByRole("list", { name: "Spans, in order" }).getByRole("button", { name: /^LLM chat\b/ }).click();
     await page.getByRole("button", { name: "Replay", exact: true }).click();
     const replay = page.getByRole("dialog", { name: "Replay “chat”" });
     await expect(replay.getByText("Where is my order?")).toBeVisible();

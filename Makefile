@@ -4,7 +4,9 @@
 # FAKE_GITHUB=1 adds a fake GitHub to sign in to, so the dashboard works without
 # a GitHub OAuth App (deploy/docker-compose.fake-github.yml). Anyone who can
 # reach it can sign in as anyone, so use it only on your own machine.
-COMPOSE ?= docker compose $(if $(FAKE_GITHUB),-f compose.yaml -f deploy/docker-compose.fake-github.yml)
+# Compose resolves relative paths from the first file's folder, so the
+# override's ../web path needs deploy/docker-compose.yml first, not compose.yaml.
+COMPOSE ?= docker compose $(if $(FAKE_GITHUB),-f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml)
 # Options for the simulator, for example SIMULATOR_ARGS="--hours 6 --no-live".
 SIMULATOR_ARGS ?=
 
@@ -12,7 +14,7 @@ SIMULATOR_ARGS ?=
 export PULSE_API_KEY
 
 .DEFAULT_GOAL := help
-.PHONY: help up down demo
+.PHONY: help up down demo load
 
 help: ## List the targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN { FS = ":.*## " } { printf "  make %-6s %s\n", $$1, $$2 }'
@@ -35,3 +37,8 @@ demo: ## Send a simulated support assistant's traffic to your Pulse (needs PULSE
 	fi
 	@$(COMPOSE) ps --services --status running | grep -qx api || $(COMPOSE) up --build --detach --wait --wait-timeout 300
 	$(COMPOSE) --profile demo run --rm --no-deps simulator $(SIMULATOR_ARGS)
+
+# load runs in its own compose project with no host ports, so the stack from
+# `make up` keeps running untouched (docs/LOAD-TEST.md).
+load: ## Load-test ingest in a separate stack (RATE, DURATION, SPANS: see docs/LOAD-TEST.md)
+	sh tests/load/run.sh
