@@ -40,6 +40,7 @@ the workflow's `npm publish` would be refused.
   staged version that is never approved is never installable, and
   `npm stage reject` removes it.
 - Version 0.1.0 was published by hand, because a trusted publisher can only be
-  added to a package that exists. Version 0.1.1 is the first release from the
+  added to a package that exists. Version 0.1.2 is the first release from the
   workflow; it also validates the trusted publisher, which npm expires if it is
-  not used within two days.
+  not used within two days. The run for 0.1.1 stopped before it reached npm,
+  because npm read the tarball path without `./` as a GitHub repository.

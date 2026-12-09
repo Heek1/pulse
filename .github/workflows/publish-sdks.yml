@@ -3,7 +3,7 @@ name: Publish SDKs
 # Publishes an SDK when its release tag is pushed (docs/decisions/0033):
 #
 #   python-sdk/v0.1.0      → PyPI, pulse-llm
-#   typescript-sdk/v0.1.1  → npm,  pulse-llm (staged: a maintainer approves it
+#   typescript-sdk/v0.1.2  → npm,  pulse-llm (staged: a maintainer approves it
 #                            on npmjs.com with 2FA, docs/decisions/0040)
 #
 # Both registries trust this workflow through OpenID Connect ("trusted
@@ -190,6 +190,7 @@ jobs:
       # The trusted publisher on npmjs.com allows staging only: the version
       # stays private until a maintainer approves it with 2FA under
       # "Staged Packages" (docs/RELEASING.md). Provenance is the same as for
-      # a direct publish.
+      # a direct publish. The path starts with ./ because npm reads
+      # "package/pulse-llm-x.tgz" as a GitHub repository and runs git.
       - name: Stage with trusted publishing and provenance
-        run: npm stage publish package/pulse-llm-*.tgz --access public --provenance --ignore-scripts
+        run: npm stage publish ./package/pulse-llm-*.tgz --access public --provenance --ignore-scripts
