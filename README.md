@@ -157,9 +157,9 @@ make up FAKE_GITHUB=1
    client = pulse.wrap(OpenAI())  # every model call becomes a span
    ```
 
-   Install the SDK with `pip install ./sdk/python` until it is published. It
-   also wraps Anthropic and Gemini clients and records your own steps; see the
-   [SDK guide](sdk/python). On Node.js, the [TypeScript SDK](sdk/typescript)
+   Install the SDK with `pip install pulse-llm`. It also wraps Anthropic and
+   Gemini clients and records your own steps; see the [SDK guide](sdk/python).
+   On Node.js, the [TypeScript SDK](sdk/typescript) (`npm install pulse-llm`)
    does the same:
 
    ```ts

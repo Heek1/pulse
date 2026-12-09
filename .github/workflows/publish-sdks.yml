@@ -3,7 +3,8 @@ name: Publish SDKs
 # Publishes an SDK when its release tag is pushed (docs/decisions/0033):
 #
 #   python-sdk/v0.1.0      → PyPI, pulse-llm
-#   typescript-sdk/v0.1.0  → npm,  pulse-llm
+#   typescript-sdk/v0.1.1  → npm,  pulse-llm (staged: a maintainer approves it
+#                            on npmjs.com with 2FA, docs/decisions/0040)
 #
 # Both registries trust this workflow through OpenID Connect ("trusted
 # publishing"), so no registry token exists in the repository or its secrets.
@@ -169,11 +170,11 @@ jobs:
           node-version: "24"
           registry-url: https://registry.npmjs.org
 
-      - name: Check that npm supports trusted publishing (11.5.1 or later)
+      - name: Check that npm supports staged publishing (11.15.0 or later)
         run: |
           version=$(npm --version)
-          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]; then
-            echo "::error::npm $version cannot publish with OIDC; it needs 11.5.1 or later."
+          if [ "$(printf '%s\n' 11.15.0 "$version" | sort -V | head -n 1)" != 11.15.0 ]; then
+            echo "::error::npm $version cannot stage a package with OIDC; it needs 11.15.0 or later."
             exit 1
           fi
 
@@ -183,5 +184,9 @@ jobs:
           name: typescript-sdk-package
           path: package/
 
-      - name: Publish with trusted publishing and provenance
-        run: npm publish package/pulse-llm-*.tgz --access public --provenance --ignore-scripts
+      # The trusted publisher on npmjs.com allows staging only: the version
+      # stays private until a maintainer approves it with 2FA under
+      # "Staged Packages" (docs/RELEASING.md). Provenance is the same as for
+      # a direct publish.
+      - name: Stage with trusted publishing and provenance
+        run: npm stage publish package/pulse-llm-*.tgz --access public --provenance --ignore-scripts

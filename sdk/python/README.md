@@ -20,10 +20,10 @@ def answer(ticket: str) -> str:
     return response.choices[0].message.content
 ```
 
-Until it is published on PyPI, install it from a checkout:
+Install it from PyPI:
 
 ```bash
-pip install ./sdk/python
+pip install pulse-llm
 ```
 
 ## Model clients

@@ -4,28 +4,39 @@ Both SDKs are published as `pulse-llm`: on PyPI (imported as `pulse`) and on
 npm. Releases come only from
 [`publish-sdks.yml`](../.github/workflows/publish-sdks.yml), which uses trusted
 publishing, so there are no registry tokens to create or store
-([decision 0033](decisions/0033-publishing-the-sdks.md)).
+([decision 0033](decisions/0033-publishing-the-sdks.md)). On npm the workflow
+only stages a release: it goes live when a maintainer approves it with 2FA
+([decision 0040](decisions/0040-staged-npm-releases.md)).
 
 ## One-time setup
 
 1. **GitHub environments.** In the repository's settings, create the
-   environments `pypi` and `npm`. Add yourself as a required reviewer on both,
-   and limit them to the tags `python-sdk/v*` and `typescript-sdk/v*`.
+   environments `pypi` and `npm`. Add yourself as a required reviewer on both.
+   Under *Deployment branches and tags*, choose *Selected branches and tags*
+   and add a rule of type **Tag**, not Branch: `python-sdk/v*` for `pypi` and
+   `typescript-sdk/v*` for `npm`.
 2. **PyPI.** Under *Your projects → Publishing → Add a pending publisher*,
    enter:
    - project `pulse-llm`;
    - owner `Heek1`, repository `pulse`;
    - workflow `publish-sdks.yml`, environment `pypi`.
-3. **npm.** On the `pulse-llm` package's settings page, under *Trusted
-   publishing*, add a GitHub Actions publisher with the same repository,
-   workflow `publish-sdks.yml` and environment `npm`. If npm does not let you
-   add one before the package exists, publish the first version by hand first:
+3. **npm.** Turn on two-factor authentication for your npm account first: npm
+   refuses to publish without it. A trusted publisher can only be added to a
+   package that exists, so publish the first version by hand:
    ```bash
    npm login
    cd sdk/typescript && npm ci && npm publish --access public
    ```
-   After that, add the trusted publisher. Under *Publishing access*, also
-   choose to require two-factor authentication and disallow tokens.
+   Then, on the package's *Settings* page:
+   - under *Trusted Publisher*, add GitHub Actions with owner `Heek1`,
+     repository `pulse`, workflow `publish-sdks.yml` and environment `npm`.
+     Leave its allowed actions at `npm stage publish` only;
+   - under *Publishing access*, require two-factor authentication and disallow
+     tokens.
+
+   A new trusted publisher must take part in a successful publish within two
+   days, or npm expires it and it has to be deleted and added again. Release a
+   version through the workflow (below) soon after adding it.
 
 ## Each release
 
@@ -40,3 +51,8 @@ publishing, so there are no registry tokens to create or store
 3. Approve the waiting deployment in the Actions tab. The build job has
    already run the SDK's checks. The publish job then uploads exactly the files
    the build job made.
+4. **npm only:** the publish job stages the version. On npmjs.com, open
+   *Staged Packages* in your account settings (or run
+   `npm stage list pulse-llm`), check that its SHASUM is the one the build
+   job's *Pack* step printed, and approve it with 2FA. Until then nobody can
+   install it; `npm stage reject` removes a staged version instead.

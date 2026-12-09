@@ -24,11 +24,10 @@ export function answer(ticket: string) {
 }
 ```
 
-Until it is published on npm, build a package from this folder and install that:
+Install it from npm:
 
 ```bash
-cd sdk/typescript && npm ci && npm pack   # writes pulse-llm-0.1.0.tgz
-cd your-app && npm install ../pulse/sdk/typescript/pulse-llm-0.1.0.tgz
+npm install pulse-llm
 ```
 
 ## Traces and spans

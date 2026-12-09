@@ -185,7 +185,7 @@ flowchart LR
 | **I** | Secrets committed to the repository | gitleaks over full history on every PR and push; GitHub secret scanning with push protection | ✅ M0 |
 | **T** | Tampered tool binaries in CI | gitleaks and actionlint downloaded with SHA-256 verification | ✅ M0 |
 | **E** | Container breakout or privilege escalation | Distroless chiseled images, non-root UID, read-only root filesystem, all capabilities dropped, `no-new-privileges`; asserted in CI | ✅ M0 |
-| **T** | Malicious SDK release | Publishing only from a release tag through `publish-sdks.yml`: the build job runs with read-only permissions, and the publish job alone can mint an OIDC token, in a protected environment; trusted publishing with PyPI attestations and npm provenance, no registry token stored (decision 0033) | ✅ workflow (M6); 🗓 first release (needs Vlad's registry accounts) |
+| **T** | Malicious SDK release | Publishing only from a release tag through `publish-sdks.yml`: the build job runs with read-only permissions, and the publish job alone can mint an OIDC token, in an environment that waits for the maintainer's approval; trusted publishing with PyPI attestations and npm provenance, no registry token stored (decision 0033). On npm the workflow can only stage a version, which goes live after a maintainer approves it with 2FA, and the package refuses tokens (decision 0040) | ✅ workflow and trusted publishers on PyPI and npm (M6) |
 
 ### 4.10 Pulse's own telemetry
 
