@@ -57,10 +57,13 @@ jobs:
             exit 1
           fi
 
+      # A regular install, not an editable one: without build isolation an
+      # editable install would need hatchling's `editables` helper, and the
+      # checks below then run against the built package.
       - name: Install pinned tools and the SDK
         run: |
           python -m pip install --disable-pip-version-check -r requirements-dev.txt -r requirements-release.txt
-          python -m pip install --disable-pip-version-check --no-deps --no-build-isolation -e .
+          python -m pip install --disable-pip-version-check --no-deps --no-build-isolation .
 
       - name: Lint, type-check and test
         run: |
