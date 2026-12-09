@@ -1,6 +1,7 @@
 # 0033. Publishing the SDKs with trusted publishing
 
-- **Status:** accepted
+- **Status:** accepted; npm releases are staged since
+  [0040](0040-staged-npm-releases.md)
 - **Date:** 2026-12-07
 
 ## Context
