@@ -245,6 +245,20 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     createKey: (id, name) => request("POST", path`/v1/projects/${id}/keys`, { name }),
     revokeKey: (id, keyId) => request("DELETE", path`/v1/projects/${id}/keys/${keyId}`),
 
+    deadLetters: (id, before, signal) => get(path`/v1/projects/${id}/dead-letters` + queryString({ before }), signal),
+    retryDeadLetters: (id, deadLetterId) =>
+      request(
+        "POST",
+        deadLetterId === undefined
+          ? path`/v1/projects/${id}/dead-letters/retry`
+          : path`/v1/projects/${id}/dead-letters/${deadLetterId}/retry`,
+      ),
+    deleteDeadLetters: (id, deadLetterId) =>
+      request(
+        "DELETE",
+        deadLetterId === undefined ? path`/v1/projects/${id}/dead-letters` : path`/v1/projects/${id}/dead-letters/${deadLetterId}`,
+      ),
+
     traces: (id, query: TraceQuery, signal) => {
       const { tags, ...rest } = query;
       return get(path`/v1/projects/${id}/traces` + queryString({ ...rest, tag: tags }), signal);

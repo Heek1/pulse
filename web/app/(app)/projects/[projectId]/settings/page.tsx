@@ -6,6 +6,7 @@ import { useCallback, useState, type FormEvent } from "react";
 import { FirstTrace } from "@/components/onboarding/FirstTrace";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject, useMe, type ProjectContext } from "@/components/providers/MeProvider";
+import { FailedBatchesSection } from "@/components/settings/FailedBatches";
 import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/Copy";
 import { Dialog, DialogActions } from "@/components/ui/Dialog";
@@ -692,11 +693,12 @@ export default function ProjectSettingsPage() {
       <PageHeader title="Project settings" description={`${context.project.name}, in ${context.organization.name}.`} />
       <KeysSection projectId={context.project.id} owner={owner} />
       <ProviderKeysSection projectId={context.project.id} owner={owner} />
+      <FailedBatchesSection projectId={context.project.id} owner={owner} />
       <ProjectSection key={context.project.id} context={context} owner={owner} onSaved={reload} />
       {owner && <DeleteProjectSection key={`delete-${context.project.id}`} context={context} />}
       <p className={styles.auditNote}>
-        Creating and revoking keys, setting provider keys, running replays, changing these settings and deleting the project
-        are recorded in the{" "}
+        Creating and revoking keys, setting provider keys, running replays, retrying and deleting failed batches, changing
+        these settings and deleting the project are recorded in the{" "}
         <Link href={`/organizations/${context.organization.id}#audit`}>audit log of {context.organization.name}</Link>, where
         anyone in the organisation can verify that nothing was changed or removed since.
       </p>

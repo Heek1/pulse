@@ -599,6 +599,44 @@ export interface ProviderKeys {
   keys: ProviderKey[];
 }
 
+/**
+ * A batch Pulse accepted but could not store, without its content
+ * (docs/decisions/0041): after three tries, or at once when it could not be read.
+ */
+export interface DeadLetter {
+  id: string;
+  failedAt: string;
+  /** When the API accepted it; null when the workers could not read it. */
+  receivedAt: string | null;
+  /** When Pulse deletes it: the project's retention from receipt, at most 7 days. */
+  expiresAt: string;
+  /** The error's type and message, never a stack trace. */
+  error: string;
+  /** Tries before Pulse gave up; 0 for a batch it could not read. */
+  failures: number;
+  spans: number;
+  traces: number;
+  /** Up to five distinct span names, to recognise the batch. */
+  spanNames: string[];
+}
+
+/** One page of a project's failed batches, newest first. */
+export interface DeadLetterPage {
+  items: DeadLetter[];
+  /** Pass as `before` for the next page; null on the last. */
+  next: string | null;
+  total: number;
+  /** Batches that failed after `limit` were kept, only counted. */
+  notKept: number;
+  lastNotKeptAt: string | null;
+  limit: number;
+}
+
+export interface DeadLettersRetried {
+  retried: number;
+  remaining: number;
+}
+
 export type ReplayRole = "user" | "assistant";
 
 export interface ReplayTurn {

@@ -858,3 +858,24 @@ describe("Replay in the demo", () => {
     expect((await failure(quick.replay(P, traceId, "0000000000000001", { provider: "openai", model: "gpt-5-nano" }, at))).code).toBe("not_found");
   });
 });
+
+describe("Failed batches in the demo", () => {
+  it("lists two recent ones without content, kept for a week, and changes none", async () => {
+    const page = await api.deadLetters(P);
+
+    expect(page.items.map((letter) => letter.spanNames[0])).toEqual(["answer_ticket", "translate_reply"]);
+    expect([page.total, page.notKept, page.next, page.limit]).toEqual([2, 0, null, 1000]);
+    for (const letter of page.items) {
+      expect(Date.parse(letter.failedAt)).toBeLessThan(NOW);
+      expect(Date.parse(letter.failedAt)).toBeGreaterThan(NOW - 2 * DAY_MS);
+      expect(Date.parse(letter.expiresAt) - Date.parse(letter.receivedAt!)).toBe(7 * DAY_MS);
+      expect(letter).not.toHaveProperty("body");
+    }
+
+    expect((await api.deadLetters(P, page.items[1]!.id)).items).toEqual([]);
+    expect((await failure(api.retryDeadLetters(P))).code).toBe("demo_read_only");
+    expect((await failure(api.retryDeadLetters(P, page.items[0]!.id))).code).toBe("demo_read_only");
+    expect((await failure(api.deleteDeadLetters(P))).code).toBe("demo_read_only");
+    expect((await failure(api.deadLetters("another"))).status).toBe(404);
+  });
+});

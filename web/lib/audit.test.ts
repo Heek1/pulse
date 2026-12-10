@@ -226,6 +226,17 @@ describe("describeAuditEntry", () => {
     );
   });
 
+  it("reads retried and deleted failed batches", () => {
+    const inP1 = { projectId: "p1" };
+    expect(say(entry("dead_letters.retried", { count: "1", spans: "7" }, inP1))).toBe("Retried 1 failed batch (7 spans) in Support bot");
+    expect(say(entry("dead_letters.retried", { count: "12", spans: "1" }, inP1))).toBe("Retried 12 failed batches (1 span) in Support bot");
+    expect(say(entry("dead_letters.deleted", { count: "1" }, inP1))).toBe("Deleted 1 failed batch in Support bot");
+    expect(say(entry("dead_letters.deleted", { count: "40", notKept: "1500" }, inP1))).toBe(
+      "Deleted 40 failed batches and the count of 1,500 not kept in Support bot",
+    );
+    expect(say(entry("dead_letters.deleted", { count: "0", notKept: "3" }))).toBe("Reset the count of 3 not kept");
+  });
+
   it("falls back to the action for what it does not know", () => {
     expect(say(entry("budget.paused", { limit: "5" }))).toBe("budget.paused");
     expect(say(entry("member.added", null))).toBe("Added @? as a member");

@@ -193,6 +193,34 @@ describe("createHttpApi", () => {
       ["GET", "/v1/organizations/o1/audit/verify"],
     ]);
   });
+
+  it("lists failed batches in pages, and retries or deletes one or all with the CSRF token", async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.url === "/auth/csrf"
+        ? json(200, { token: "t" })
+        : call.method === "DELETE"
+          ? new Response(null, { status: 204 })
+          : json(call.method === "POST" ? 202 : 200, { retried: 1, remaining: 0 }),
+    );
+    const api = createHttpApi({ fetch });
+
+    await api.deadLetters("p/1");
+    await api.deadLetters("p1", "d/9");
+    expect(await api.retryDeadLetters("p1", "d1")).toEqual({ retried: 1, remaining: 0 });
+    await api.retryDeadLetters("p1");
+    await api.deleteDeadLetters("p1", "d1");
+    await api.deleteDeadLetters("p1");
+
+    expect(calls.map((c) => [c.method, c.url, c.headers["X-CSRF-Token"] ?? "-"])).toEqual([
+      ["GET", "/v1/projects/p%2F1/dead-letters", "-"],
+      ["GET", "/v1/projects/p1/dead-letters?before=d%2F9", "-"],
+      ["GET", "/auth/csrf", "-"],
+      ["POST", "/v1/projects/p1/dead-letters/d1/retry", "t"],
+      ["POST", "/v1/projects/p1/dead-letters/retry", "t"],
+      ["DELETE", "/v1/projects/p1/dead-letters/d1", "t"],
+      ["DELETE", "/v1/projects/p1/dead-letters", "t"],
+    ]);
+  });
 });
 
 describe("Ask Pulse with a model", () => {

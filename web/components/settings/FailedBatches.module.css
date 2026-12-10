@@ -1,0 +1,89 @@
+.when {
+  white-space: nowrap;
+}
+
+.batch,
+.errorCell {
+  white-space: normal !important;
+}
+
+.batch {
+  min-width: 16ch;
+}
+
+.contents {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.names {
+  display: block;
+  max-width: 34ch;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: break-word;
+}
+
+.errorCell {
+  min-width: 26ch;
+  max-width: 60ch;
+}
+
+.error {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.tries {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.more > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.more > p {
+  margin-top: var(--space-1);
+}
+
+.toggle {
+  color: var(--pulse);
+  font-size: var(--text-xs);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.more[open] .closed,
+.more:not([open]) .opened {
+  display: none;
+}
+
+.actionCell {
+  width: 1%;
+  text-align: right !important;
+}
+
+.rowActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.footnote {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}

@@ -12,6 +12,8 @@ import type {
   BudgetInput,
   BudgetResponse,
   CreatedApiKey,
+  DeadLetterPage,
+  DeadLettersRetried,
   ExportQuery,
   Me,
   Member,
@@ -68,6 +70,13 @@ export interface PulseApi {
   keys(projectId: string, signal?: AbortSignal): Promise<ApiKey[]>;
   createKey(projectId: string, name: string): Promise<CreatedApiKey>;
   revokeKey(projectId: string, keyId: string): Promise<void>;
+
+  /** Batches Pulse accepted but could not store, newest first, without their content (decision 0041). */
+  deadLetters(projectId: string, before?: string, signal?: AbortSignal): Promise<DeadLetterPage>;
+  /** Sends one back to the ingest stream, or with no id every one there is, oldest first; `ingest_busy` when the stream is full. */
+  retryDeadLetters(projectId: string, deadLetterId?: string): Promise<DeadLettersRetried>;
+  /** Deletes one, or with no id all of them and the count of those not kept. */
+  deleteDeadLetters(projectId: string, deadLetterId?: string): Promise<void>;
 
   traces(projectId: string, query: TraceQuery, signal?: AbortSignal): Promise<TraceList>;
   traceTotals(projectId: string, query: TraceFilterQuery, signal?: AbortSignal): Promise<TraceTotals>;
