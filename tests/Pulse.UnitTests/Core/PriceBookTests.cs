@@ -78,4 +78,60 @@ public sealed class PriceBookTests
         price.CostOf(3_000_000_000L, 1_000_000_000L).ShouldBe(14_000m);
         price.CostOf(0, 0).ShouldBe(0m);
     }
+
+    // Claude Sonnet 4.6: $3 input, $15 output, reads $0.30, 5-minute writes $3.75, 1-hour writes $6.
+    private static readonly ModelPricePoint Cached = new("anthropic", "claude-sonnet-4-6", Jan2025, 3.00m, 15.00m, 0.30m, 3.75m, 6.00m);
+
+    [Fact]
+    public void CostOf_PricesCacheReadsAndWritesAtTheirOwnRates()
+    {
+        // 10,000 input tokens: 8,000 read, 1,500 written (500 of them for an hour), 500 plain; 1,000 output.
+        var cost = Cached.CostOf(10_000, 1_000, new CacheUsage(8_000, 1_500, 500));
+
+        // 500×3 + 8,000×0.30 + 1,000×3.75 + 500×6 = 10,650 per million input, plus 15,000 output.
+        cost.Cost.ShouldBe(0.02565m);
+        // Every input token at $3 would have been 30,000 per million.
+        cost.CacheSaved.ShouldBe(0.01935m);
+    }
+
+    [Fact]
+    public void CostOf_SavesNothingWithoutTheCache_AndLosesWhenItOnlyWrites()
+    {
+        Cached.CostOf(10_000, 1_000, default).ShouldBe(new CallCost(Cached.CostOf(10_000, 1_000), 0m));
+
+        var firstCall = Cached.CostOf(10_000, 0, new CacheUsage(0, 10_000, 0));
+        firstCall.Cost.ShouldBe(0.0375m);
+        firstCall.CacheSaved.ShouldBe(-0.0075m);
+    }
+
+    [Fact]
+    public void CostOf_UsesTheInputPriceForCachePricesAModelDoesNotHave()
+    {
+        var plain = new ModelPricePoint("openai", "gpt-4.1-nano", Jan2025, 0.10m, 0.40m);
+        plain.CostOf(10_000, 1_000, new CacheUsage(5_000, 2_000, 1_000)).ShouldBe(new CallCost(plain.CostOf(10_000, 1_000), 0m));
+
+        // A long write without a long price costs the write price.
+        var shortOnly = new ModelPricePoint("openai", "gpt-x", Jan2025, 1.00m, 4.00m, 0.10m, 1.25m);
+        shortOnly.CostOf(1_000_000, 0, new CacheUsage(0, 1_000_000, 1_000_000)).Cost.ShouldBe(1.25m);
+    }
+
+    [Fact]
+    public void CostOf_NeverPricesMoreCachedTokensThanTheInput()
+    {
+        var capped = Cached.CostOf(1_000, 0, new CacheUsage(5_000, 5_000, 5_000));
+
+        capped.ShouldBe(Cached.CostOf(1_000, 0, new CacheUsage(1_000, 0, 0)));
+        capped.Cost.ShouldBe(0.0003m);
+    }
+
+    [Fact]
+    public void Price_IsTheCacheAwareCostOfTheModelInForce()
+    {
+        var book = new PriceBook([Cached]);
+
+        book.Price("anthropic", "claude-sonnet-4-6-20260101", 10_000, 1_000, new CacheUsage(8_000, 0, 0), Jun2026)!.Value.Cost
+            .ShouldBe(0.0234m);
+        book.Price("anthropic", "mystery", 10_000, 1_000, default, Jun2026).ShouldBeNull();
+        book.Price("anthropic", "claude-sonnet-4-6", null, null, default, Jun2026).ShouldBeNull();
+    }
 }

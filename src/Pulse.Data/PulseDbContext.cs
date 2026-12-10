@@ -222,6 +222,9 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.Property(p => p.Model).HasMaxLength(128);
             entity.Property(p => p.InputPerMTok).HasColumnName("input_per_mtok").HasPrecision(12, 6);
             entity.Property(p => p.OutputPerMTok).HasColumnName("output_per_mtok").HasPrecision(12, 6);
+            entity.Property(p => p.CacheReadPerMTok).HasColumnName("cache_read_per_mtok").HasPrecision(12, 6);
+            entity.Property(p => p.CacheWritePerMTok).HasColumnName("cache_write_per_mtok").HasPrecision(12, 6);
+            entity.Property(p => p.CacheWriteLongPerMTok).HasColumnName("cache_write_long_per_mtok").HasPrecision(12, 6);
         });
     }
 

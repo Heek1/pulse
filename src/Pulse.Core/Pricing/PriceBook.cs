@@ -2,13 +2,53 @@ using System.Text.RegularExpressions;
 
 namespace Pulse.Core.Pricing;
 
-/// <summary>A model's list price from <see cref="ValidFrom"/> on.</summary>
-public sealed record ModelPricePoint(string Provider, string Model, DateTimeOffset ValidFrom, decimal InputPerMTok, decimal OutputPerMTok)
+/// <summary>
+/// A model's list price from <see cref="ValidFrom"/> on, in USD per million tokens.
+/// The cache prices are optional (docs/decisions/0042): a missing read or write
+/// price is the input price, a missing long-write price the write price.
+/// </summary>
+public sealed record ModelPricePoint(
+    string Provider,
+    string Model,
+    DateTimeOffset ValidFrom,
+    decimal InputPerMTok,
+    decimal OutputPerMTok,
+    decimal? CacheReadPerMTok = null,
+    decimal? CacheWritePerMTok = null,
+    decimal? CacheWriteLongPerMTok = null)
 {
     /// <summary>What these token counts cost at this price, in USD rounded to 8 decimal places.</summary>
     public decimal CostOf(long inputTokens, long outputTokens) =>
-        Math.Round(((inputTokens * InputPerMTok) + (outputTokens * OutputPerMTok)) / 1_000_000m, 8, MidpointRounding.AwayFromZero);
+        Round(((inputTokens * InputPerMTok) + (outputTokens * OutputPerMTok)) / 1_000_000m);
+
+    /// <summary>
+    /// What a call cost with part of its input served or stored by the prompt
+    /// cache, and what the cache saved against paying the input price for every
+    /// input token (negative when it wrote more than it read).
+    /// </summary>
+    public CallCost CostOf(long inputTokens, long outputTokens, CacheUsage cache)
+    {
+        var input = Math.Max(inputTokens, 0);
+        var read = Math.Clamp(cache.Read, 0, input);
+        var written = Math.Clamp(cache.Written, 0, input - read);
+        var writtenLong = Math.Clamp(cache.WrittenLong, 0, written);
+
+        var writePrice = CacheWritePerMTok ?? InputPerMTok;
+        var inputCost = ((input - read - written) * InputPerMTok)
+            + (read * (CacheReadPerMTok ?? InputPerMTok))
+            + ((written - writtenLong) * writePrice)
+            + (writtenLong * (CacheWriteLongPerMTok ?? writePrice));
+
+        return new CallCost(
+            Round((inputCost + (outputTokens * OutputPerMTok)) / 1_000_000m),
+            Round(((input * InputPerMTok) - inputCost) / 1_000_000m));
+    }
+
+    private static decimal Round(decimal usd) => Math.Round(usd, 8, MidpointRounding.AwayFromZero);
 }
+
+/// <summary>A call's cost and what the prompt cache saved on it, in USD rounded to 8 decimal places.</summary>
+public readonly record struct CallCost(decimal Cost, decimal CacheSaved);
 
 /// <summary>
 /// Answers "what did this call cost?" from the price table. The price in force
@@ -82,6 +122,21 @@ public sealed partial class PriceBook
         }
 
         return price.CostOf(inputTokens ?? 0, outputTokens ?? 0);
+    }
+
+    /// <summary>
+    /// Cost of a call whose input was partly read from or written to the prompt
+    /// cache, and what the cache saved; <c>null</c> when the model is unknown or
+    /// no token counts were reported.
+    /// </summary>
+    public CallCost? Price(string? provider, string? model, int? inputTokens, int? outputTokens, CacheUsage cache, DateTimeOffset at)
+    {
+        if (inputTokens is null && outputTokens is null)
+        {
+            return null;
+        }
+
+        return Find(provider, model, at)?.CostOf(inputTokens ?? 0, outputTokens ?? 0, cache);
     }
 
     /// <summary>

@@ -20,4 +20,13 @@ public sealed class ModelPrice
 
     /// <summary>USD per million output tokens.</summary>
     public decimal OutputPerMTok { get; set; }
+
+    /// <summary>USD per million input tokens read from the prompt cache; the input price when not set (docs/decisions/0042).</summary>
+    public decimal? CacheReadPerMTok { get; set; }
+
+    /// <summary>USD per million input tokens written to the prompt cache at the provider's default lifetime; the input price when not set.</summary>
+    public decimal? CacheWritePerMTok { get; set; }
+
+    /// <summary>USD per million input tokens written to the prompt cache at the provider's longer lifetime; the write price when not set.</summary>
+    public decimal? CacheWriteLongPerMTok { get; set; }
 }

@@ -112,6 +112,32 @@ public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) :
     }
 
     [Fact]
+    public async Task CachedInput_IsPricedAtTheCacheRate_AndWhatItSavedIsKept()
+    {
+        _host.Time.Advance(TimeSpan.FromDays(10)); // 2026-12-12: gpt-4.1 has a cached-input price ($0.50) from 2026-12-11
+        var spans = AgentTrace();
+        using var cache = JsonDocument.Parse("""{"gen_ai.usage.cache_read.input_tokens": 800}""");
+        spans[1] = spans[1] with { Attributes = cache.RootElement.Clone() };
+
+        await Writer.WriteAsync([Envelope(spans)], Ct);
+
+        // 200 plain input × $2 + 800 read × $0.50 + 500 output × $8 = $0.0048; all input at $2 would cost $0.0012 more.
+        await using (var call = await ReadRowAsync("SELECT cache_read_tokens, cache_write_tokens, cache_saved_usd, cost_usd FROM spans WHERE span_id = 2"))
+        {
+            (call.GetInt32(0), call.GetInt32(1), call.GetDecimal(2), call.GetDecimal(3)).ShouldBe((800, 0, 0.0012m, 0.0048m));
+        }
+
+        await using (var retry = await ReadRowAsync("SELECT cache_read_tokens, cache_saved_usd, cost_usd FROM spans WHERE span_id = 3"))
+        {
+            (retry.IsDBNull(0), retry.IsDBNull(1), retry.GetDecimal(2)).ShouldBe((true, true, 0.0028m));
+        }
+
+        await using var rollup = await ReadRowAsync(
+            "SELECT sum(cache_read_tokens), sum(cache_write_tokens), sum(cache_saved_usd), sum(cost_usd) FROM rollups_minute");
+        (rollup.GetInt64(0), rollup.GetInt64(1), rollup.GetDecimal(2), rollup.GetDecimal(3)).ShouldBe((800L, 0L, 0.0012m, 0.0076m));
+    }
+
+    [Fact]
     public async Task UnknownModels_AreStoredWithoutACost()
     {
         var span = AgentTrace()[1] with { Model = "experimental-model" };

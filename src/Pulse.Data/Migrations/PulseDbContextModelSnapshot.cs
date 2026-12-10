@@ -640,6 +640,21 @@ namespace Pulse.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("valid_from");
 
+                    b.Property<decimal?>("CacheReadPerMTok")
+                        .HasPrecision(12, 6)
+                        .HasColumnType("numeric(12,6)")
+                        .HasColumnName("cache_read_per_mtok");
+
+                    b.Property<decimal?>("CacheWriteLongPerMTok")
+                        .HasPrecision(12, 6)
+                        .HasColumnType("numeric(12,6)")
+                        .HasColumnName("cache_write_long_per_mtok");
+
+                    b.Property<decimal?>("CacheWritePerMTok")
+                        .HasPrecision(12, 6)
+                        .HasColumnType("numeric(12,6)")
+                        .HasColumnName("cache_write_per_mtok");
+
                     b.Property<decimal>("InputPerMTok")
                         .HasPrecision(12, 6)
                         .HasColumnType("numeric(12,6)")

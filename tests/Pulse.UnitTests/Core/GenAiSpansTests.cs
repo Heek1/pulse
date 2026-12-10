@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Pulse.Core.Ingest;
 using Pulse.Core.Otlp;
+using Pulse.Core.Pricing;
 
 namespace Pulse.UnitTests.Core;
 
@@ -185,6 +186,20 @@ public sealed class GenAiSpansTests
         Map(Span(ChildId, RootId) with { Name = "  chat\nnow  " }).Name.ShouldBe("chat now");
         Map(Span(ChildId, RootId) with { Name = new string('x', 300) }).Name!.Length.ShouldBe(IngestLimits.MaxNameLength);
         Map(Span(ChildId, RootId, ("gen_ai.operation.name", "chat")) with { Name = "" }).Name.ShouldBe("chat");
+    }
+
+    [Fact]
+    public void CacheCounts_StayInTheAttributes_WherePricingReadsThem()
+    {
+        var request = Map(Span(ChildId, RootId,
+            ("gen_ai.operation.name", "chat"),
+            ("gen_ai.provider.name", "anthropic"),
+            ("gen_ai.request.model", "claude-opus-5-5"),
+            ("gen_ai.usage.input_tokens", 10_000L),
+            ("gen_ai.usage.cache_read.input_tokens", 8_000L),
+            ("gen_ai.usage.cache_creation.input_tokens", 1_500L)));
+
+        CacheUsage.From(request.Attributes, (int?)request.InputTokens).ShouldBe(new CacheUsage(8_000, 1_500, 0));
     }
 
     [Fact]

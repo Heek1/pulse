@@ -26,8 +26,9 @@ public sealed partial class ModelPriceSeeder(NpgsqlDataSource dataSource, ILogge
 
         await using var command = dataSource.CreateCommand(
             """
-            INSERT INTO model_prices (provider, model, valid_from, input_per_mtok, output_per_mtok)
-            SELECT * FROM unnest(@providers, @models, @valid_from, @input, @output)
+            INSERT INTO model_prices (provider, model, valid_from, input_per_mtok, output_per_mtok,
+                                      cache_read_per_mtok, cache_write_per_mtok, cache_write_long_per_mtok)
+            SELECT * FROM unnest(@providers, @models, @valid_from, @input, @output, @cache_read, @cache_write, @cache_write_long)
             ON CONFLICT DO NOTHING
             """);
         command.Parameters.Add(new NpgsqlParameter<string[]>("providers", [.. prices.Select(p => p.Provider)]));
@@ -38,6 +39,9 @@ public sealed partial class ModelPriceSeeder(NpgsqlDataSource dataSource, ILogge
         });
         command.Parameters.Add(new NpgsqlParameter<decimal[]>("input", [.. prices.Select(p => p.InputPerMTok)]));
         command.Parameters.Add(new NpgsqlParameter<decimal[]>("output", [.. prices.Select(p => p.OutputPerMTok)]));
+        command.Parameters.Add(new NpgsqlParameter<decimal?[]>("cache_read", [.. prices.Select(p => p.CacheReadPerMTok)]));
+        command.Parameters.Add(new NpgsqlParameter<decimal?[]>("cache_write", [.. prices.Select(p => p.CacheWritePerMTok)]));
+        command.Parameters.Add(new NpgsqlParameter<decimal?[]>("cache_write_long", [.. prices.Select(p => p.CacheWriteLongPerMTok)]));
 
         var inserted = await command.ExecuteNonQueryAsync(cancellationToken);
         LogSeeded(logger, inserted, prices.Count);
@@ -56,6 +60,7 @@ public sealed partial class ModelPriceSeeder(NpgsqlDataSource dataSource, ILogge
         {
             if (string.IsNullOrWhiteSpace(price.Provider) || string.IsNullOrWhiteSpace(price.Model)
                 || price.InputPerMTok < 0 || price.OutputPerMTok < 0
+                || price.CacheReadPerMTok < 0 || price.CacheWritePerMTok < 0 || price.CacheWriteLongPerMTok < 0
                 || !string.Equals(price.Provider, price.Provider.ToLowerInvariant(), StringComparison.Ordinal))
             {
                 throw new InvalidOperationException($"Invalid price entry for '{price.Provider}/{price.Model}'.");
@@ -78,5 +83,13 @@ public sealed partial class ModelPriceSeeder(NpgsqlDataSource dataSource, ILogge
 
     internal sealed record PriceSeedFile(string AsOf, string Note, IReadOnlyList<PriceSeed> Prices);
 
-    internal sealed record PriceSeed(string Provider, string Model, DateOnly ValidFrom, decimal InputPerMTok, decimal OutputPerMTok);
+    internal sealed record PriceSeed(
+        string Provider,
+        string Model,
+        DateOnly ValidFrom,
+        decimal InputPerMTok,
+        decimal OutputPerMTok,
+        decimal? CacheReadPerMTok = null,
+        decimal? CacheWritePerMTok = null,
+        decimal? CacheWriteLongPerMTok = null);
 }
