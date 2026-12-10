@@ -24,7 +24,7 @@ internal sealed class WorkerMetrics
         _duration = meter.CreateHistogram<double>(
             "pulse.worker.batch.duration", "s", "Time to store one batch of stream entries in PostgreSQL.");
         _deadLetters = meter.CreateCounter<long>(
-            "pulse.worker.dead_letters", "{entry}", "Stream entries moved to the dead-letter stream.");
+            "pulse.worker.dead_letters", "{entry}", "Stream entries the worker could not store, by outcome: stored, over_limit or no_project.");
     }
 
     /// <summary>Records one successful write.</summary>
@@ -37,8 +37,21 @@ internal sealed class WorkerMetrics
         _duration.Record(elapsed.TotalSeconds);
     }
 
-    /// <summary>Records an entry moved to the dead-letter stream.</summary>
-    public void DeadLettered() => _deadLetters.Add(1);
+    /// <summary>Records an entry the worker gave up on, and whether it was kept (decision 0041).</summary>
+    public void DeadLettered(DeadLetterOutcome outcome)
+    {
+        var name = outcome switch
+        {
+            DeadLetterOutcome.Stored => "stored",
+            DeadLetterOutcome.OverLimit => "over_limit",
+            DeadLetterOutcome.NoProject => "no_project",
+            _ => null, // already counted when it was first moved
+        };
+        if (name is not null)
+        {
+            _deadLetters.Add(1, new KeyValuePair<string, object?>("pulse.outcome", name));
+        }
+    }
 
     private void Add(int spans, string outcome)
     {

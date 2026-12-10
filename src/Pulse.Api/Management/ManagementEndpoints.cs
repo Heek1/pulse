@@ -37,6 +37,7 @@ internal static class ManagementEndpoints
         ExportEndpoints.Map(v1);
         ProviderKeyEndpoints.Map(v1);
         ReplayEndpoints.Map(v1);
+        DeadLetterEndpoints.Map(v1);
     }
 }
 

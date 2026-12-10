@@ -195,8 +195,8 @@ The ingest API never waits for the database. It checks the key, validates the
 batch, puts it on a Redis Stream and answers `202`. Workers read the stream in
 a consumer group and price each span from a model price table. They write
 batches with `COPY` through a staging table, so a span sent twice is stored
-once, and keep per-minute rollups for the charts. A batch that keeps failing is
-moved to a dead-letter stream, and messages from a worker that crashed are
+once, and keep per-minute rollups for the charts. A batch that keeps failing
+becomes a dead letter its project's owners can retry, and messages from a worker that crashed are
 taken over by another. The dashboard reads through a query API that only ever
 returns the projects you belong to.
 

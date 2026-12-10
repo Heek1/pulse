@@ -115,6 +115,13 @@ internal static class DashboardProblems
         "Too many tests.",
         $"At most {perHour} tests per alert rule an hour. The deliveries list shows how the last ones went.");
 
+    /// <summary>The ingest stream is full, so a retry sent nothing more (decision 0041); <c>Retry-After</c> says when to try again.</summary>
+    public static ProblemDetails IngestBusy() => Create(
+        StatusCodes.Status429TooManyRequests,
+        "ingest_busy",
+        "Pulse is busy.",
+        "The ingest stream is full, so nothing more was sent. Try again in a minute; the rest are still here.");
+
     public static ProblemDetails GitHubDisabled() => Create(
         StatusCodes.Status404NotFound,
         "github_sign_in_disabled",

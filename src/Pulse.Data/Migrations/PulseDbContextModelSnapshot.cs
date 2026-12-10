@@ -17,7 +17,7 @@ namespace Pulse.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -472,6 +472,109 @@ namespace Pulse.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pulse.Data.Entities.DeadLetter", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<byte[]>("Body")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("body");
+
+                    b.Property<string>("EntryId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("entry_id");
+
+                    b.Property<string>("Error")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("error");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<DateTimeOffset>("FailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("failed_at");
+
+                    b.Property<int>("Failures")
+                        .HasColumnType("integer")
+                        .HasColumnName("failures");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<DateTimeOffset?>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("received_at");
+
+                    b.PrimitiveCollection<string[]>("SpanNames")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("span_names");
+
+                    b.Property<int>("Spans")
+                        .HasColumnType("integer")
+                        .HasColumnName("spans");
+
+                    b.Property<int>("Traces")
+                        .HasColumnType("integer")
+                        .HasColumnName("traces");
+
+                    b.HasKey("Id")
+                        .HasName("pk_dead_letters");
+
+                    b.HasIndex("EntryId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_dead_letters_entry_id");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("ix_dead_letters_expires_at");
+
+                    b.HasIndex("ProjectId", "Id")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_dead_letters_project_id_id");
+
+                    b.ToTable("dead_letters", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_dead_letters_counts", "failures >= 0 AND spans >= 0 AND traces >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Pulse.Data.Entities.DeadLetterOverflow", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<long>("Count")
+                        .HasColumnType("bigint")
+                        .HasColumnName("count");
+
+                    b.Property<DateTimeOffset>("FirstAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("first_at");
+
+                    b.Property<DateTimeOffset>("LastAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_at");
+
+                    b.HasKey("ProjectId")
+                        .HasName("pk_dead_letter_overflow");
+
+                    b.ToTable("dead_letter_overflow", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_dead_letter_overflow_count", "count > 0");
+                        });
+                });
+
             modelBuilder.Entity("Pulse.Data.Entities.DeletedProject", b =>
                 {
                     b.Property<Guid>("ProjectId")
@@ -819,6 +922,26 @@ namespace Pulse.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_budgets_projects_project_id");
+                });
+
+            modelBuilder.Entity("Pulse.Data.Entities.DeadLetter", b =>
+                {
+                    b.HasOne("Pulse.Data.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_dead_letters_projects_project_id");
+                });
+
+            modelBuilder.Entity("Pulse.Data.Entities.DeadLetterOverflow", b =>
+                {
+                    b.HasOne("Pulse.Data.Entities.Project", null)
+                        .WithOne()
+                        .HasForeignKey("Pulse.Data.Entities.DeadLetterOverflow", "ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_dead_letter_overflow_projects_project_id");
                 });
 
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>

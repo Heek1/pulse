@@ -1,6 +1,6 @@
 # 0012. Worker reliability: takeover, isolation, dead letters
 
-- **Status:** accepted
+- **Status:** accepted; where dead letters are kept is replaced by [0041](0041-dead-letters-per-project.md)
 - **Date:** 2026-12-02
 
 ## Context

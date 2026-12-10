@@ -109,6 +109,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddScoped<UserProvisioner>();
         services.TryAddScoped<MembershipEditor>();
         services.TryAddSingleton<ProjectPurger>();
+        services.TryAddSingleton<DeadLetterStore>();
         services.TryAddScoped<AuditLog>();
 
         services.AddHealthChecks()

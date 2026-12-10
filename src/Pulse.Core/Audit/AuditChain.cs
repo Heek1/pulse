@@ -38,6 +38,12 @@ public static class AuditActions
 
     /// <summary>A recorded call re-run on a project's own key (decision 0035); never the prompt or the output.</summary>
     public const string ReplayRun = "replay.run";
+
+    /// <summary>Dead letters sent back to the ingest stream by an owner (decision 0041), with how many.</summary>
+    public const string DeadLettersRetried = "dead_letters.retried";
+
+    /// <summary>Dead letters deleted by an owner (decision 0041), with how many.</summary>
+    public const string DeadLettersDeleted = "dead_letters.deleted";
 }
 
 /// <summary>

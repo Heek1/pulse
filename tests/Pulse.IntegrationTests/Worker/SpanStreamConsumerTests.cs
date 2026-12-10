@@ -177,7 +177,7 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
 
         (await consumer.ProcessNextAsync(Ct)).ShouldBe(2); // the batch fails; A is stored alone; B fails once
         (await SpanCountAsync()).ShouldBe(1);
-        (await Redis.StreamLengthAsync(Keys.DeadLetterStream)).ShouldBe(0);
+        (await DeadLettersAsync()).ShouldBeEmpty();
 
         for (var attempt = 2; attempt <= 3; attempt++)
         {
@@ -185,9 +185,14 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
             (await consumer.ProcessNextAsync(Ct)).ShouldBe(1);
         }
 
-        var dead = (await Redis.StreamRangeAsync(Keys.DeadLetterStream)).ShouldHaveSingleItem();
-        ((string?)dead["error"]).ShouldNotBeNull().ShouldContain("bad data in trace B");
-        ((int)dead["failures"]).ShouldBe(3);
+        var dead = (await DeadLettersAsync()).ShouldHaveSingleItem();
+        dead.Project.ShouldBe(_project);
+        dead.Error.ShouldContain("bad data in trace B");
+        (dead.Failures, dead.Spans, dead.Traces).ShouldBe((3, 1, 1));
+        dead.Names.ShouldBe(["chat"]);
+        dead.ReceivedAt.ShouldBe(_host.Time.GetUtcNow());
+        dead.ExpiresAt.ShouldBe(_host.Time.GetUtcNow().AddDays(7)); // retention 30 days, kept at most 7
+        (await Redis.StreamLengthAsync(Keys.DeadLetterStream)).ShouldBe(0); // nothing goes to Redis any more
         (await Redis.StreamLengthAsync(Keys.SpanStream)).ShouldBe(0);
         (await Redis.HashLengthAsync(Keys.FailureCounts)).ShouldBe(0);
         (await SpanCountAsync()).ShouldBe(1);
@@ -212,21 +217,43 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
         (await consumer.ProcessNextAsync(Ct)).ShouldBe(1);
 
         (await SpanCountAsync()).ShouldBe(1);
-        (await Redis.StreamLengthAsync(Keys.DeadLetterStream)).ShouldBe(0);
+        (await DeadLettersAsync()).ShouldBeEmpty();
         (await Redis.HashLengthAsync(Keys.FailureCounts)).ShouldBe(0);
     }
 
     [Fact]
-    public async Task UnreadableEntries_AreDeadLetteredImmediately()
+    public async Task UnreadableEntries_AreDeadLetteredImmediately_UnderTheProjectTheApiRecorded()
     {
         var consumer = await ConsumerAsync(RealWriter);
         await Redis.StreamAddAsync(Keys.SpanStream, [new("v", "1"), new("project", _project.ToString("N")), new("body", "not json")]);
-        await Redis.StreamAddAsync(Keys.SpanStream, [new("v", "99"), new("body", "{}")]);
+        await Redis.StreamAddAsync(Keys.SpanStream, [new("v", "99"), new("body", "{}")]); // no project: nobody to show it to
 
         (await consumer.ProcessNextAsync(Ct)).ShouldBe(2);
 
-        (await Redis.StreamLengthAsync(Keys.DeadLetterStream)).ShouldBe(2);
+        var dead = (await DeadLettersAsync()).ShouldHaveSingleItem();
+        dead.Project.ShouldBe(_project);
+        dead.Error.ShouldStartWith("Unreadable envelope");
+        (dead.Failures, dead.Spans, dead.Traces).ShouldBe((0, 0, 0));
+        dead.ReceivedAt.ShouldBeNull();
         (await Redis.StreamLengthAsync(Keys.SpanStream)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task DeadLettersAnOlderVersionLeftInRedis_AreMovedToTheirProject()
+    {
+        var consumer = await ConsumerAsync(RealWriter);
+        var body = JsonSerializer.SerializeToUtf8Bytes(Envelope(TraceA), IngestJson.Envelope);
+        await Redis.StreamAddAsync(Keys.DeadLetterStream,
+            [new("id", "1765000000000-0"), new("error", "PostgresException: 22P02"), new("failures", 3), new("body", body)]);
+        await Redis.StreamAddAsync(Keys.DeadLetterStream,
+            [new("id", "1765000000001-0"), new("error", "Unreadable envelope"), new("failures", 0), new("body", "not json")]);
+
+        (await consumer.MoveOldDeadLettersAsync(Ct)).ShouldBe(2);
+
+        var dead = (await DeadLettersAsync()).ShouldHaveSingleItem(); // the unreadable one names no project
+        (dead.EntryId, dead.Project, dead.Error, dead.Failures, dead.Spans).ShouldBe(("1765000000000-0", _project, "PostgresException: 22P02", 3, 1));
+        (await Redis.StreamLengthAsync(Keys.DeadLetterStream)).ShouldBe(0);
+        (await consumer.MoveOldDeadLettersAsync(Ct)).ShouldBe(0);
     }
 
     private async Task<SpanStreamConsumer> ConsumerAsync(ISpanBatchWriter writer)
@@ -235,6 +262,7 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
             _host.Services.GetRequiredService<IConnectionMultiplexer>(),
             Keys,
             writer,
+            _host.Services.GetRequiredService<DeadLetterStore>(),
             _host.Services.GetRequiredService<LivePublisher>(),
             new WorkerMetrics(_host.Services.GetRequiredService<IMeterFactory>()),
             TimeProvider.System,
@@ -264,6 +292,32 @@ public sealed class SpanStreamConsumerTests(InfrastructureFixture infrastructure
         await using var command = _host.Services.GetRequiredService<NpgsqlDataSource>().CreateCommand("SELECT count(*) FROM spans");
         return (long)(await command.ExecuteScalarAsync(Ct))!;
     }
+
+    private async Task<List<DeadRow>> DeadLettersAsync()
+    {
+        await using var command = _host.Services.GetRequiredService<NpgsqlDataSource>().CreateCommand(
+            "SELECT entry_id, project_id, error, failures, spans, traces, span_names, received_at, expires_at FROM dead_letters ORDER BY id");
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var rows = new List<DeadRow>();
+        while (await reader.ReadAsync(Ct))
+        {
+            rows.Add(new DeadRow(
+                reader.GetString(0),
+                reader.GetGuid(1),
+                reader.GetString(2),
+                reader.GetInt32(3),
+                reader.GetInt32(4),
+                reader.GetInt32(5),
+                reader.GetFieldValue<string[]>(6),
+                reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
+                reader.GetFieldValue<DateTimeOffset>(8)));
+        }
+
+        return rows;
+    }
+
+    private sealed record DeadRow(
+        string EntryId, Guid Project, string Error, int Failures, int Spans, int Traces, string[] Names, DateTimeOffset? ReceivedAt, DateTimeOffset ExpiresAt);
 
     /// <summary>Delegates to the real writer unless the predicate returns an exception to throw.</summary>
     private sealed class FlakyWriter(ISpanBatchWriter inner, Func<IReadOnlyList<IngestEnvelope>, Exception?> failure) : ISpanBatchWriter
