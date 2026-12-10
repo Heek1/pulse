@@ -20,15 +20,17 @@ namespace Pulse.Worker;
 /// <c>XAUTOCLAIM</c> once idle for <see cref="WorkerOptions.ClaimIdleMilliseconds"/>.</item>
 /// <item>When a batch fails because of its data, its entries are retried one by
 /// one so a single bad entry cannot hold back the others; an entry that fails
-/// <see cref="WorkerOptions.MaxFailures"/> times moves to the dead-letter stream.
-/// Transient failures (database or Redis unreachable) are never counted, so an
-/// outage cannot push good data into the dead-letter stream (decision 0012).</item>
+/// <see cref="WorkerOptions.MaxFailures"/> times becomes a dead letter of its
+/// project (decision 0041). Transient failures (database or Redis unreachable)
+/// are never counted, so an outage cannot turn good data into dead letters
+/// (decision 0012).</item>
 /// </list>
 /// </summary>
 internal sealed partial class SpanStreamConsumer(
     IConnectionMultiplexer redis,
     RedisKeys keys,
     ISpanBatchWriter writer,
+    DeadLetterStore deadLetters,
     LivePublisher live,
     WorkerMetrics metrics,
     TimeProvider time,
@@ -44,6 +46,15 @@ internal sealed partial class SpanStreamConsumer(
     {
         var settings = options.Value;
         await EnsureGroupAsync();
+        try
+        {
+            await MoveOldDeadLettersAsync(stoppingToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // What is left stays in Redis; the next start tries again.
+            LogOldDeadLettersFailed(logger, exception);
+        }
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -74,6 +85,43 @@ internal sealed partial class SpanStreamConsumer(
         catch (RedisServerException exception) when (exception.Message.StartsWith("BUSYGROUP", StringComparison.Ordinal))
         {
             // Another worker created it.
+        }
+    }
+
+    /// <summary>
+    /// Moves the dead letters an older version left in the Redis stream
+    /// <c>spans:dead</c> into PostgreSQL, under the same rules as new ones, and
+    /// removes each from Redis once it is handled (decision 0041). Returns how
+    /// many entries it handled.
+    /// </summary>
+    internal async Task<int> MoveOldDeadLettersAsync(CancellationToken cancellationToken)
+    {
+        var database = redis.GetDatabase();
+        var moved = 0;
+        while (true)
+        {
+            var entries = await database.StreamRangeAsync(keys.DeadLetterStream, "-", "+", count: 100);
+            if (entries.Length == 0)
+            {
+                return moved;
+            }
+
+            foreach (var entry in entries)
+            {
+                var original = entry["id"];
+                var failures = entry["failures"];
+                var outcome = await deadLetters.AddAsync(
+                    new DeadLetterEntry(
+                        original.IsNullOrEmpty ? entry.Id.ToString() : original.ToString(),
+                        null, // older versions did not copy the project: it is read from the body
+                        entry["error"].IsNull ? string.Empty : entry["error"].ToString(),
+                        failures.TryParse(out int count) ? count : 0,
+                        (byte[]?)entry["body"] ?? []),
+                    cancellationToken);
+                metrics.DeadLettered(outcome);
+                await database.StreamDeleteAsync(keys.DeadLetterStream, [entry.Id]);
+                moved++;
+            }
         }
     }
 
@@ -110,7 +158,7 @@ internal sealed partial class SpanStreamConsumer(
             var failed = failures[i].IsNull ? 0 : (int)failures[i];
             if (failed >= settings.MaxFailures)
             {
-                await DeadLetterAsync(database, entry, $"Failed {failed} times.", failed);
+                await DeadLetterAsync(entry, $"Failed {failed} times.", failed, cancellationToken);
                 done.Add(entry.Id);
             }
             else if (TryRead(entry, out var envelope, out var error))
@@ -119,7 +167,7 @@ internal sealed partial class SpanStreamConsumer(
             }
             else
             {
-                await DeadLetterAsync(database, entry, error, failed);
+                await DeadLetterAsync(entry, error, failed, cancellationToken);
                 done.Add(entry.Id);
             }
         }
@@ -174,7 +222,7 @@ internal sealed partial class SpanStreamConsumer(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            await RecordFailureAsync(database, batch[0].Entry, exception, done, settings);
+            await RecordFailureAsync(database, batch[0].Entry, exception, done, settings, cancellationToken);
             return;
         }
 
@@ -194,14 +242,15 @@ internal sealed partial class SpanStreamConsumer(
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                await RecordFailureAsync(database, entry, exception, done, settings);
+                await RecordFailureAsync(database, entry, exception, done, settings, cancellationToken);
             }
         }
     }
 
-    // Counts a data failure; at the limit the entry moves to the dead-letter stream,
+    // Counts a data failure; at the limit the entry becomes a dead letter,
     // otherwise it stays pending and is retried once another worker (or this one) claims it.
-    private async Task RecordFailureAsync(IDatabase database, StreamEntry entry, Exception exception, List<RedisValue> done, WorkerOptions settings)
+    private async Task RecordFailureAsync(
+        IDatabase database, StreamEntry entry, Exception exception, List<RedisValue> done, WorkerOptions settings, CancellationToken cancellationToken)
     {
         var failed = (int)await database.HashIncrementAsync(keys.FailureCounts, entry.Id);
         await database.KeyExpireAsync(keys.FailureCounts, FailureMemory);
@@ -209,7 +258,7 @@ internal sealed partial class SpanStreamConsumer(
 
         if (failed >= settings.MaxFailures)
         {
-            await DeadLetterAsync(database, entry, $"{exception.GetType().Name}: {exception.Message}", failed);
+            await DeadLetterAsync(entry, $"{exception.GetType().Name}: {exception.Message}", failed, cancellationToken);
             done.Add(entry.Id);
         }
     }
@@ -253,18 +302,21 @@ internal sealed partial class SpanStreamConsumer(
         }
     }
 
-    private async Task DeadLetterAsync(IDatabase database, StreamEntry entry, string error, int failures)
+    // Keeps the entry for its project's owners (decision 0041). Throws on a transient
+    // database failure, so the entry stays pending and is moved on a later attempt.
+    private async Task DeadLetterAsync(StreamEntry entry, string error, int failures, CancellationToken cancellationToken)
     {
-        LogDeadLettered(logger, entry.Id.ToString(), error);
-        metrics.DeadLettered();
-        var message = error.Length > 1_000 ? error[..1_000] : error;
-        await database.StreamAddAsync(keys.DeadLetterStream,
-        [
-            new NameValueEntry("id", entry.Id),
-            new NameValueEntry("error", message),
-            new NameValueEntry("failures", failures),
-            new NameValueEntry("body", entry["body"]),
-        ]);
+        var project = entry["project"];
+        var outcome = await deadLetters.AddAsync(
+            new DeadLetterEntry(
+                entry.Id.ToString(),
+                Guid.TryParseExact(project.IsNull ? null : project.ToString(), "N", out var projectId) ? projectId : null,
+                error,
+                failures,
+                (byte[]?)entry["body"] ?? []),
+            cancellationToken);
+        metrics.DeadLettered(outcome);
+        LogDeadLettered(logger, entry.Id.ToString(), outcome, error);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Storing a batch failed; its entries stay pending and will be retried")]
@@ -279,6 +331,9 @@ internal sealed partial class SpanStreamConsumer(
     [LoggerMessage(Level = LogLevel.Debug, Message = "Stored {Entries} entries: {Spans} spans, {Inserted} new, {Expired} past retention")]
     private static partial void LogStored(ILogger logger, int entries, int spans, int inserted, int expired);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Moved stream entry {EntryId} to the dead-letter stream: {Error}")]
-    private static partial void LogDeadLettered(ILogger logger, string entryId, string error);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Gave up on stream entry {EntryId} ({Outcome}): {Error}")]
+    private static partial void LogDeadLettered(ILogger logger, string entryId, DeadLetterOutcome outcome, string error);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Moving the dead letters of an older version out of Redis failed; the next start tries again")]
+    private static partial void LogOldDeadLettersFailed(ILogger logger, Exception exception);
 }

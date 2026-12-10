@@ -31,7 +31,7 @@ public sealed class WorkerOptions
     [Range(100, 3_600_000)]
     public int ClaimIdleMilliseconds { get; set; } = 60_000;
 
-    /// <summary>Non-transient failures of one entry before it moves to the dead-letter stream.</summary>
+    /// <summary>Non-transient failures of one entry before it becomes a dead letter of its project (decision 0041).</summary>
     [Range(1, 20)]
     public int MaxFailures { get; set; } = 3;
 }

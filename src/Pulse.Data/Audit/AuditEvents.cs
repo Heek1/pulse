@@ -199,6 +199,28 @@ public static class AuditEvents
             ["edited"] = edited ? "true" : "false",
         });
 
+    /// <summary>Dead letters an owner sent back to the ingest stream (decision 0041): how many, and their spans. Never their content.</summary>
+    public static AuditEvent DeadLettersRetried(Guid projectId, int count, int spans) => new(
+        AuditActions.DeadLettersRetried,
+        projectId,
+        Details: new Dictionary<string, string>
+        {
+            ["count"] = count.ToString(CultureInfo.InvariantCulture),
+            ["spans"] = spans.ToString(CultureInfo.InvariantCulture),
+        });
+
+    /// <summary>Dead letters an owner deleted (decision 0041): how many, and how many uncounted ones were forgotten with them.</summary>
+    public static AuditEvent DeadLettersDeleted(Guid projectId, int count, long notKept)
+    {
+        var details = new Dictionary<string, string> { ["count"] = count.ToString(CultureInfo.InvariantCulture) };
+        if (notKept > 0)
+        {
+            details["notKept"] = notKept.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return new AuditEvent(AuditActions.DeadLettersDeleted, projectId, Details: details);
+    }
+
     private static Dictionary<string, string> AlertDetails(AlertRule rule) => new()
     {
         ["name"] = rule.Name,

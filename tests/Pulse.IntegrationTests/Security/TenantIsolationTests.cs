@@ -150,6 +150,7 @@ public sealed class TenantIsolationTests(InfrastructureFixture infrastructure) :
             app.Services.GetRequiredService<IConnectionMultiplexer>(),
             app.Services.GetRequiredService<RedisKeys>(),
             app.Services.GetRequiredService<ISpanBatchWriter>(),
+            app.Services.GetRequiredService<DeadLetterStore>(),
             app.Services.GetRequiredService<LivePublisher>(),
             new WorkerMetrics(app.Services.GetRequiredService<IMeterFactory>()),
             TimeProvider.System,

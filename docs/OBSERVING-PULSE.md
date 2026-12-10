@@ -30,7 +30,7 @@ stored by the same path and feed themselves. Metrics describe storage instead.
 | `pulse.ingest.spans.rejected` | Spans left out of an accepted OTLP request |
 | `pulse.worker.spans` | Spans read from the stream, by `pulse.outcome` (`stored`, `duplicate`, `expired`) |
 | `pulse.worker.batch.duration` | Seconds to store one batch in PostgreSQL |
-| `pulse.worker.dead_letters` | Stream entries moved to the dead-letter stream |
+| `pulse.worker.dead_letters` | Stream entries the workers could not store, by `pulse.outcome`: `stored` (kept for the project), `over_limit` (only counted: the project has 1,000) or `no_project` (logged and dropped) |
 | `http.server.*`, `kestrel.*` | Requests, durations and status codes, connections (ASP.NET Core) |
 | `http.client.*` | Outgoing HTTP calls: alert webhooks, Claude |
 | `db.client.*` | Npgsql connection pool and commands |

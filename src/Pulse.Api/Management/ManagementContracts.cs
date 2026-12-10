@@ -163,3 +163,28 @@ internal sealed record AlertsResponse(
 internal sealed record AlertSecretResponse(AlertRuleView Rule, string Secret);
 
 internal sealed record QueuedDelivery(Guid DeliveryId);
+
+/// <summary>
+/// A stream entry Pulse accepted but could not store (decision 0041), without its
+/// content. <c>receivedAt</c> is null when the entry cannot be read by this version.
+/// </summary>
+internal sealed record DeadLetterView(
+    Guid Id,
+    DateTimeOffset FailedAt,
+    DateTimeOffset? ReceivedAt,
+    DateTimeOffset ExpiresAt,
+    string Error,
+    int Failures,
+    int Spans,
+    int Traces,
+    IReadOnlyList<string> SpanNames);
+
+/// <summary>
+/// One page of a project's dead letters, newest first. <c>notKept</c> counts those
+/// that arrived after <c>limit</c> were kept, the last of them at <c>lastNotKeptAt</c>.
+/// </summary>
+internal sealed record DeadLettersResponse(
+    IReadOnlyList<DeadLetterView> Items, string? Next, int Total, long NotKept, DateTimeOffset? LastNotKeptAt, int Limit);
+
+/// <summary>How many dead letters went back to the ingest stream, and how many are left.</summary>
+internal sealed record DeadLettersRetried(int Retried, int Remaining);

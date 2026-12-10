@@ -9,7 +9,10 @@ public sealed class RedisKeys(string prefix)
     /// <summary>The ingest stream: one entry per accepted request.</summary>
     public RedisKey SpanStream { get; } = prefix + "spans";
 
-    /// <summary>Entries that failed processing repeatedly, with the error.</summary>
+    /// <summary>
+    /// Where versions before decision 0041 kept dead letters. The worker moves
+    /// what it finds here to PostgreSQL on start and writes nothing new.
+    /// </summary>
     public RedisKey DeadLetterStream { get; } = prefix + "spans:dead";
 
     /// <summary>Hash of stream entry id → number of non-transient processing failures.</summary>

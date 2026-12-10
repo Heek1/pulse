@@ -470,6 +470,54 @@ export function verify(header, secret, body, toleranceSeconds = 300) {
 }
 ```
 
+## Dead letters
+
+Batches Pulse accepted but could not store: an entry the workers failed on
+three times because of its data, or one they could not read
+([decision 0041](../decisions/0041-dead-letters-per-project.md)). Each belongs
+to its project. Members see what failed and why, never the content; owners
+send them back to the ingest stream or delete them.
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /v1/projects/{id}/dead-letters` | member | 50 at a time, newest first; `?before=` takes the `next` of the previous page |
+| `POST /v1/projects/{id}/dead-letters/{deadLetterId}/retry` | owner | Sends one back to the ingest stream (`202`) |
+| `POST /v1/projects/{id}/dead-letters/retry` | owner | Sends back every one there is now, oldest first, until the stream is full (`202`) |
+| `DELETE /v1/projects/{id}/dead-letters/{deadLetterId}` | owner | Deletes one (`204`, idempotent) |
+| `DELETE /v1/projects/{id}/dead-letters` | owner | Deletes all, and the count of those not kept (`204`) |
+
+```json
+GET /v1/projects/0193…/dead-letters
+200 {
+  "items": [ {
+    "id": "0193…", "failedAt": "2026-12-10T09:00:04+00:00", "receivedAt": "2026-12-10T08:57:01+00:00",
+    "expiresAt": "2026-12-17T08:57:01+00:00", "error": "PostgresException: 22021: invalid byte sequence",
+    "failures": 3, "spans": 12, "traces": 2, "spanNames": [ "chat", "retrieve" ]
+  } ],
+  "next": null, "total": 1, "notKept": 0, "lastNotKeptAt": null, "limit": 1000
+}
+
+POST /v1/projects/0193…/dead-letters/retry
+202 { "retried": 1, "remaining": 0 }
+```
+
+- **`error`:** the exception's type and message, at most 1,000 characters,
+  never a stack trace. `failures` is `0` for an entry the workers could not
+  read; then `receivedAt` is `null` and the counts are `0`.
+- **`spanNames`:** up to five distinct span names, to recognise the batch.
+- **Kept** for the project's retention, at most 7 days from receipt
+  (`expiresAt`), and gone with the project.
+- **`limit`:** a project keeps at most 1,000. Later ones are only counted:
+  `notKept`, the last at `lastNotKeptAt`; the count resets a week after the
+  last one, or when an owner deletes all.
+- **Retrying** puts the original batch back on the stream as it was received,
+  through the same backlog limit as ingest. When the stream is full nothing
+  more is sent: `retry` answers [`ingest_busy`](#ingest_busy) if it sent none,
+  otherwise `202` with what is left. A batch that fails again comes back as a
+  new dead letter. Spans already stored are not stored twice.
+- **Audited** as `dead_letters.retried` (`count`, `spans`) and
+  `dead_letters.deleted` (`count`, and `notKept` when the count was deleted too).
+
 ## Traces and metrics
 
 Every member of the project's organisation reads; anyone else gets
@@ -965,6 +1013,11 @@ shows how the last ones went), too many Ask Pulse questions a minute, from
 the user or the whole instance, too many replays a minute, from the project
 or the whole instance, or more than 3 exports a minute (wait for
 `Retry-After`).
+
+### ingest_busy
+
+`429`: the ingest stream is full, so retrying dead letters sent nothing. The
+workers are behind; try again after `Retry-After`. Nothing was deleted.
 
 ### ask_model_off
 

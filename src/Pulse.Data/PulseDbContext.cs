@@ -7,6 +7,7 @@ using Pulse.Core.Replay;
 using Pulse.Core.Retention;
 using Pulse.Data.Entities;
 using AlertLimits = Pulse.Core.Alerts.AlertRules;
+using DeadLetterRules = Pulse.Core.Ingest.DeadLetters;
 
 namespace Pulse.Data;
 
@@ -55,6 +56,11 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
 
     /// <summary>Deleted projects whose telemetry is still being removed (decision 0037).</summary>
     public DbSet<DeletedProject> DeletedProjects => Set<DeletedProject>();
+
+    /// <summary>Stream entries the workers could not store, per project (decision 0041).</summary>
+    public DbSet<DeadLetter> DeadLetters => Set<DeadLetter>();
+
+    public DbSet<DeadLetterOverflow> DeadLetterOverflows => Set<DeadLetterOverflow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -136,6 +142,28 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.ToTable("deleted_projects");
             entity.HasKey(d => d.ProjectId);
             entity.Property(d => d.ProjectId).ValueGeneratedNever();
+        });
+
+        modelBuilder.Entity<DeadLetter>(entity =>
+        {
+            entity.ToTable("dead_letters", table =>
+                table.HasCheckConstraint("ck_dead_letters_counts", "failures >= 0 AND spans >= 0 AND traces >= 0"));
+            entity.Property(d => d.Id).ValueGeneratedNever();
+            entity.HasIndex(d => d.EntryId).IsUnique();
+            // The list reads a project's newest first; the maintenance pass deletes by expiry.
+            entity.HasIndex(d => new { d.ProjectId, d.Id }).IsDescending(false, true);
+            entity.HasIndex(d => d.ExpiresAt);
+            entity.Property(d => d.EntryId).HasMaxLength(DeadLetterRules.MaxEntryIdLength);
+            entity.Property(d => d.Error).HasMaxLength(DeadLetterRules.MaxErrorLength);
+            entity.HasOne<Project>().WithMany().HasForeignKey(d => d.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DeadLetterOverflow>(entity =>
+        {
+            entity.ToTable("dead_letter_overflow", table => table.HasCheckConstraint("ck_dead_letter_overflow_count", "count > 0"));
+            entity.HasKey(o => o.ProjectId);
+            entity.Property(o => o.ProjectId).ValueGeneratedNever();
+            entity.HasOne<Project>().WithOne().HasForeignKey<DeadLetterOverflow>(o => o.ProjectId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ProviderKey>(entity =>
