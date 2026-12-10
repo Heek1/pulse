@@ -18,6 +18,7 @@ import type {
   Budget,
   BudgetResponse,
   CallStats,
+  DeadLetterPage,
   LatencyEstimate,
   Me,
   Member,
@@ -68,6 +69,7 @@ import { MIN_CALLS_FOR_RATES } from "../alerts";
 import { dayIsFinal, demoAlerts, evaluateRange, historyDays, incidentRanges, LONGEST_WINDOW, type WindowValue } from "./alerts";
 import { auditEntryView, buildDemoChain } from "./audit";
 import { evaluateBudget, historyStart } from "./budget";
+import { demoDeadLetters } from "./deadLetters";
 import { simulateSwap, type SwapUsage } from "./modelSwap";
 import { DEMO_PRICES, findPrice } from "./prices";
 import { DEMO_NO_ANSWER, DEMO_PROVIDER_KEYS, demoOutputText, demoPrompt, simulateReplay } from "./replay";
@@ -1022,6 +1024,16 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     createKey: async () => readOnly(),
     revokeKey: async () => readOnly(),
     deleteProject: async () => readOnly(),
+
+    async deadLetters(projectId, before, signal): Promise<DeadLetterPage> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const page = demoDeadLetters(now);
+      // All of the demo's failed batches fit on the first page.
+      return before === undefined ? page : { ...page, items: [] };
+    },
+    retryDeadLetters: async () => readOnly(),
+    deleteDeadLetters: async () => readOnly(),
 
     async traces(projectId, query, signal): Promise<TraceList> {
       const now = begin(signal);

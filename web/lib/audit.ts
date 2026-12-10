@@ -1,6 +1,6 @@
 import { conditionText, formatAlertValue, listText, METRIC_TEXT, windowChoice } from "./alerts";
 import type { AlertMetric, AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
-import { formatCost, formatDate } from "./format";
+import { formatCost, formatDate, formatWhole, plural } from "./format";
 import { providerLabel } from "./replay";
 
 /**
@@ -304,6 +304,19 @@ export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) 
       return `${d.replaced === "true" ? "Replaced" : "Added"} the ${providerName(d.provider)} key for Replay${inProject}`;
     case "provider_key.removed":
       return `Removed the ${providerName(d.provider)} key for Replay${inProject}`;
+    case "dead_letters.retried": {
+      const spans = d.spans === undefined ? "" : ` (${plural(Number(d.spans), "span")})`;
+      return `Retried ${plural(Number(d.count ?? 0), "failed batch", "failed batches")}${spans}${inProject}`;
+    }
+    case "dead_letters.deleted": {
+      const count = Number(d.count ?? 0);
+      const notKept = d.notKept === undefined ? "" : `the count of ${formatWhole(Number(d.notKept))} not kept`;
+      if (count === 0) {
+        return `Reset ${notKept || "the count of failed batches not kept"}${inProject}`;
+      }
+
+      return `Deleted ${plural(count, "failed batch", "failed batches")}${notKept === "" ? "" : ` and ${notKept}`}${inProject}`;
+    }
     case "replay.run": {
       const limit = d.maxTokens ? `, up to ${Number(d.maxTokens).toLocaleString("en-US")} tokens` : "";
       const edited = d.edited === "true" ? " with an edited prompt" : "";
