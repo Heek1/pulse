@@ -58,6 +58,28 @@ public sealed class IngestAggregatorTests
     }
 
     [Fact]
+    public void Rollups_SumWhatThePromptCacheReadWroteAndSaved()
+    {
+        StoredSpan[] spans =
+        [
+            Span(1, SpanKind.Llm, Noon, 100, SpanStatus.Ok, "anthropic", "claude-sonnet-4-6", 10_000, 100, 0.01m) with
+            {
+                CacheReadTokens = 8_000, CacheWriteTokens = 0, CacheSavedUsd = 0.0216m,
+            },
+            Span(2, SpanKind.Llm, Noon.AddSeconds(1), 100, SpanStatus.Ok, "anthropic", "claude-sonnet-4-6", 10_000, 100, 0.04m) with
+            {
+                CacheReadTokens = 0, CacheWriteTokens = 10_000, CacheSavedUsd = -0.0075m,
+            },
+            Span(3, SpanKind.Llm, Noon.AddSeconds(2), 100, SpanStatus.Ok, "anthropic", "claude-sonnet-4-6", 500, 100, 0.003m),
+        ];
+
+        var rollup = IngestAggregator.Rollups(spans).ShouldHaveSingleItem();
+
+        (rollup.CacheReadTokens, rollup.CacheWriteTokens, rollup.CacheSavedUsd).ShouldBe((8_000L, 10_000L, 0.0141m));
+        rollup.InputTokens.ShouldBe(20_500);
+    }
+
+    [Fact]
     public void Privacy_CountsMaskedValuesPerHourKindAndSpanName()
     {
         StoredSpan[] spans =

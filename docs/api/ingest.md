@@ -80,6 +80,28 @@ HTTP/1.1 202 Accepted
 Cost is not sent: workers compute it from `provider`, `model` and the token
 counts with the price table in force when the span started.
 
+### Prompt caching
+
+Input read from or written to a provider's prompt cache is priced at its own
+rate ([decision 0042](../decisions/0042-prompt-cache-pricing.md)). Send the
+counts as `attributes`. Each is a part of `inputTokens`, which counts every
+input token, cached or not:
+
+| Attribute | Tokens |
+|---|---|
+| `gen_ai.usage.cache_read.input_tokens` | Read from the cache |
+| `gen_ai.usage.cache_creation.input_tokens` | Written to the cache; `gen_ai.usage.cache_write.input_tokens` is read too |
+| `pulse.usage.cache_creation.long_input_tokens` | The part of those written for the longer lifetime (Anthropic's 1 hour, OpenAI's 12 hours); `anthropic.usage.cache_creation.ephemeral_1h_input_tokens` is read too |
+
+Counts are whole numbers from 0 to 10 000 000; other values are ignored. A
+count larger than what is left of `inputTokens` is cut to fit. Pulse stores the
+cached token counts with the span, and what the cache saved against the plain
+input price; a call that only writes to the cache saves a negative amount.
+Models without a cache price are charged the input price for cached tokens.
+The `pulse.usage.cache_read_tokens` and `pulse.usage.cache_write_tokens`
+attributes of SDK 0.1 are not read, because their `inputTokens` left the
+cached tokens out for Anthropic.
+
 ## OpenTelemetry (OTLP)
 
 Apps already instrumented with OpenTelemetry can send to Pulse without the SDK
@@ -130,7 +152,7 @@ and the older names many instrumentations still send.
 | `input` | `gen_ai.input.messages` (with `gen_ai.system_instructions`), then `gen_ai.prompt`, `gen_ai.prompt.N.*`, and `gen_ai.{system,user,assistant,tool}.message` events; for tools, `gen_ai.tool.call.arguments` |
 | `output` | `gen_ai.output.messages`, then `gen_ai.completion`, `gen_ai.completion.N.*` and `gen_ai.choice` events; for tools, `gen_ai.tool.call.result` |
 | `status`, `errorMessage` | Span status `ERROR`; the status message, then the `exception` event's `exception.message`, then `error.type` |
-| `attributes` | The span's other attributes and the resource's `service.name`, up to 64 |
+| `attributes` | The span's other attributes and the resource's `service.name`, up to 64; the cache counts under [Prompt caching](#prompt-caching) are priced from here |
 | `trace.name` | The root span's name |
 | `trace.userRef`, `trace.sessionRef` | `user.id` (or `enduser.id`), `session.id` (or `gen_ai.conversation.id`), on any span |
 | `trace.tags` | `pulse.tags`: a string array, or one comma-separated string |

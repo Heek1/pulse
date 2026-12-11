@@ -20,7 +20,10 @@ public sealed record StoredSpan(
     int? OutputTokens,
     decimal? CostUsd,
     string Name = "",
-    IReadOnlyDictionary<string, int>? Masked = null);
+    IReadOnlyDictionary<string, int>? Masked = null,
+    int? CacheReadTokens = null,
+    int? CacheWriteTokens = null,
+    decimal? CacheSavedUsd = null);
 
 /// <summary>Identifies a trace row (its partition columns included).</summary>
 public sealed record TraceKey(Guid ProjectId, Guid TraceId, DateOnly Day, short RetentionDays);
@@ -49,7 +52,10 @@ public sealed record RollupIncrement(
     long OutputTokens,
     decimal CostUsd,
     double DurationMsSum,
-    IReadOnlyList<int> LatencyHistogram);
+    IReadOnlyList<int> LatencyHistogram,
+    long CacheReadTokens = 0,
+    long CacheWriteTokens = 0,
+    decimal CacheSavedUsd = 0);
 
 /// <summary>Identifies an hourly Privacy Shield rollup row: one kind of masked value in spans of one name.</summary>
 public sealed record PrivacyKey(Guid ProjectId, DateTimeOffset Bucket, string Kind, string SpanName);
@@ -104,7 +110,10 @@ public static class IngestAggregator
                     g.Sum(s => (long)(s.OutputTokens ?? 0)),
                     g.Sum(s => s.CostUsd ?? 0),
                     g.Sum(s => s.DurationMs),
-                    LatencyHistogram.Create(g.Select(s => s.DurationMs)))),
+                    LatencyHistogram.Create(g.Select(s => s.DurationMs)),
+                    g.Sum(s => (long)(s.CacheReadTokens ?? 0)),
+                    g.Sum(s => (long)(s.CacheWriteTokens ?? 0)),
+                    g.Sum(s => s.CacheSavedUsd ?? 0))),
         ];
     }
 
