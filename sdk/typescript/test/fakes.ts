@@ -1,7 +1,8 @@
 /**
- * Small stand-ins for the OpenAI and Anthropic SDK clients, with the parts that
- * matter to wrap(): resources reached by property, `#private` fields, a promise
- * subclass with extra methods (APIPromise), and async-iterable streams.
+ * Small stand-ins for the OpenAI, Anthropic and Google Gen AI SDK clients, with
+ * the parts that matter to wrap(): resources reached by property, `#private`
+ * fields, a promise subclass with extra methods (APIPromise), async-iterable
+ * streams, and methods defined as arrow-function fields (as `@google/genai` does).
  */
 
 export class FakeAPIPromise<T> extends Promise<T> {
@@ -82,6 +83,9 @@ export interface Replies {
   responses?: Handler;
   embeddings?: Handler;
   messages?: Handler;
+  /** generateContent's response, and generateContentStream's chunks. */
+  generate?: Handler;
+  generateStream?: (body: Record<string, unknown>) => unknown[];
 }
 
 const unexpected: Handler = () => {
@@ -123,5 +127,34 @@ export class Anthropic {
 
   constructor(replies: Replies = {}) {
     this.messages = new Resource(replies.messages ?? unexpected);
+  }
+}
+
+class Models {
+  readonly calls: Array<Record<string, unknown>> = [];
+
+  constructor(private readonly replies: Replies) {}
+
+  generateContent = async (params: Record<string, unknown>): Promise<unknown> => {
+    this.calls.push(params);
+    return (this.replies.generate ?? unexpected)(params);
+  };
+
+  generateContentStream = async (params: Record<string, unknown>): Promise<AsyncGenerator<unknown>> => {
+    this.calls.push(params);
+    const chunks = (this.replies.generateStream ?? unexpected)(params) as unknown[];
+    return (async function* () {
+      yield* chunks;
+    })();
+  };
+}
+
+/** Like `@google/genai`'s client: `ai.models.generateContent(...)`. */
+export class GoogleGenAI {
+  readonly models: Models;
+  readonly vertexai = false;
+
+  constructor(replies: Replies = {}) {
+    this.models = new Models(replies);
   }
 }

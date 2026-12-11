@@ -53,8 +53,10 @@ before anything leaves the process, and a sender that never gets in the way.
   `node:http` on a socket that does not keep the process alive; the global
   `fetch` cannot cancel a connection still being opened, which held a script
   that had finished for over 20 seconds when Pulse's address did not answer.
-- Gemini's `@google/genai` client is not wrapped yet; its calls can be recorded
-  with `span({ name, kind: "llm" }, fn)` and `setModel` / `setUsage`.
+- Gemini's `@google/genai` client was not wrapped in the first version. Since
+  0.3.0 `models.generateContent` and `models.generateContentStream` are, with
+  the Python SDK's mapping: thinking tokens count as output, the cache read is
+  part of the input, and the span keeps the requested model id.
 - Browsers and edge runtimes without `node:` modules are out of scope: the
   SDK sends with an API key, which belongs on a server.
 - A stream read only through `tee()` or `toReadableStream()` is passed through

@@ -72,6 +72,7 @@ finish reason, and (with content capture on) the prompt and the answer.
 |---|---|
 | `OpenAI`, `AzureOpenAI` ([openai](https://www.npmjs.com/package/openai)) | `chat.completions.create`, `responses.create`, `embeddings.create` |
 | `Anthropic`, `AnthropicBedrock`, `AnthropicVertex` ([@anthropic-ai/sdk](https://www.npmjs.com/package/@anthropic-ai/sdk)) | `messages.create` |
+| `GoogleGenAI` ([@google/genai](https://www.npmjs.com/package/@google/genai)), for the Gemini API and Vertex AI (since 0.3.0) | `models.generateContent`, `models.generateContentStream` |
 | OpenAI-compatible clients (Groq, …) | as OpenAI; pass `{ provider: "groq" }` to name the provider |
 
 - **The SDK's promise stays intact.** `await` gives the provider's result
@@ -82,6 +83,12 @@ finish reason, and (with content capture on) the prompt and the answer.
   the first token. OpenAI streams report token counts only when you pass
   `stream_options: { include_usage: true }`. Only iterating the stream is
   recorded; `tee()` and `toReadableStream()` reach the original stream.
+  Gemini's `generateContentStream` is always recorded as a stream.
+- **Gemini:** thinking tokens count as output tokens (and are recorded as
+  `pulse.usage.reasoning_tokens`), and thought summaries are left out of the
+  answer. The span keeps the model id you asked for, which Pulse prices; the
+  version that served it is `gen_ai.response.model`. Chats from `ai.chats`
+  call the client's own models, so record them with `pulse.span` for now.
 - **Outputs** use one shape for every provider, the same as the Python SDK's:
   `{ role: "assistant", content: "...", tool_calls: [{ id, name, arguments }] }`.
 - **Never in the way:** provider errors reach your code unchanged (and mark
@@ -170,7 +177,7 @@ pulse.init({
 
 ## Budget Guard
 
-Set a monthly or daily budget for the project in the dashboard and choose what
+Since 0.3.0. Set a monthly or daily budget for the project in the dashboard and choose what
 happens once it is used up. The SDK applies that policy to every call made
 through a wrapped client:
 
@@ -237,9 +244,8 @@ Also `flushIntervalMs`, `maxBatchSpans`, `maxQueueSpans`, `maxRetries`,
 
 ## Not yet
 
-Gemini clients are wrapped by the Python SDK only for now. The SDK
-runs on Node.js, not in browsers or edge runtimes, because it sends with an API
-key; [decision 0032](../../docs/decisions/0032-typescript-sdk.md) says why.
+The SDK runs on Node.js, not in browsers or edge runtimes, because it sends with
+an API key; [decision 0032](../../docs/decisions/0032-typescript-sdk.md) says why.
 
 ## Development
 
