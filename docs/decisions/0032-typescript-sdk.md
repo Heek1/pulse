@@ -45,9 +45,14 @@ before anything leaves the process, and a sender that never gets in the way.
 
 ## Consequences
 
-- Budget Guard (decision 0026) is not in the first version: wrapped calls are
-  recorded but never downgraded or blocked. It follows with the same
-  `/v1/guard` contract.
+- Budget Guard (decision 0026) was not in the first version: wrapped calls were
+  recorded but never downgraded or blocked. It arrived in 0.3.0 with the same
+  `/v1/guard` contract, the same policies and the same span attributes as the
+  Python SDK. A blocked call rejects with `BudgetExceeded` rather than throwing,
+  because every wrapped method returns a promise. The state is fetched with
+  `node:http` on a socket that does not keep the process alive; the global
+  `fetch` cannot cancel a connection still being opened, which held a script
+  that had finished for over 20 seconds when Pulse's address did not answer.
 - Gemini's `@google/genai` client is not wrapped yet; its calls can be recorded
   with `span({ name, kind: "llm" }, fn)` and `setModel` / `setUsage`.
 - Browsers and edge runtimes without `node:` modules are out of scope: the

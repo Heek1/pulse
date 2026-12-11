@@ -1,6 +1,7 @@
 /** Creating spans, keeping the current one in context, and handing finished spans to the exporter. */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { Guard } from "./guard.js";
 import { newSpanId, newTraceId } from "./ids.js";
 import { log } from "./log.js";
 import type { Masker } from "./privacy.js";
@@ -25,8 +26,13 @@ export function currentSpan(): Span | undefined {
 export class Tracer {
   constructor(
     private readonly sink: SpanSink | null,
-    private readonly options: { sampleRate: number; captureContent: boolean; privacy: Masker | null },
+    private readonly options: { sampleRate: number; captureContent: boolean; privacy: Masker | null; guard?: Guard | null },
   ) {}
+
+  /** Budget Guard, when Pulse is configured to send and the guard is on. */
+  get guard(): Guard | null {
+    return this.options.guard ?? null;
+  }
 
   /** Whether finished spans go anywhere; integrations skip capture work when they do not. */
   get recording(): boolean {

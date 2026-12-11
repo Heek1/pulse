@@ -168,6 +168,48 @@ pulse.init({
 });
 ```
 
+## Budget Guard
+
+Set a monthly or daily budget for the project in the dashboard and choose what
+happens once it is used up. The SDK applies that policy to every call made
+through a wrapped client:
+
+| Policy | What the call does | On the span |
+|---|---|---|
+| `warn` | Runs as asked; a warning is logged (at most once a minute) | `pulse.guard.action = "warn"` |
+| `downgrade` | Goes to the cheaper model paired with it in the dashboard, such as `gpt-4.1` → `gpt-4.1-mini`; a model without a pair is only warned about | `"downgrade"`, and `pulse.guard.requested_model` |
+| `block` | Rejects with `pulse.BudgetExceeded` instead of calling the provider | `"block"`, recorded as a failed span |
+
+```ts
+try {
+  reply = await openai.chat.completions.create({ model: "gpt-4.1", messages });
+} catch (error) {
+  if (!(error instanceof pulse.BudgetExceeded)) throw error;
+  // error.period is "day" or "month"; error.spentUsd and error.limitUsd say by how much
+  reply = cachedAnswerOrApology(error);
+}
+```
+
+- **It never waits for Pulse.** The budget's state is fetched in the background
+  at start-up and every 30 seconds after, and each call reads the last answer.
+  Its timers never keep your process alive. A request in flight can hold up the
+  end of the process only while it is still connecting to an address that does
+  not answer, for at most 5 seconds.
+- **It fails open.** Until the first answer, and whenever Pulse cannot be
+  reached for more than three refreshes, calls run as asked. Pass
+  `guardOnError: "closed"` to treat an unreachable Pulse as a used-up budget
+  instead: the last policy seen applies, or `block` if none was.
+- **It is a brake, not a quota.** Spend is evaluated every 30 seconds and the
+  SDK refreshes every 30 seconds, so a burst can overshoot a limit by up to
+  about a minute of calls.
+- Dated model ids (`gpt-4.1-2025-04-14`, `claude-sonnet-4-5-20250929`) match
+  their pair. Every span the guard touched carries `pulse.guard.action`,
+  `pulse.guard.reason` (`exceeded`, or `unreachable` with
+  `guardOnError: "closed"`) and `pulse.guard.period`, and the dashboard marks
+  it in the request's waterfall.
+- The state is fetched with `node:http`, or with the `fetch` you pass to
+  `init` (for a proxy, say).
+
 ## Keep the key on the server
 
 A Pulse API key can only send spans to its project and read that project's
@@ -186,6 +228,8 @@ leaks, revoke it in the project's settings: Pulse refuses it at once.
 | `captureContent` | `PULSE_CAPTURE_CONTENT` | `true` |
 | `privacy` | `PULSE_PRIVACY` | `true` |
 | `privacyKey` | `PULSE_PRIVACY_KEY` | derived from the API key |
+| `guard` | `PULSE_GUARD` | `true`: fetch the budget's state and apply its policy |
+| `guardOnError` | `PULSE_GUARD_ON_ERROR` | `"open"`: calls run as asked when Pulse cannot be reached; `"closed"` applies the policy instead |
 
 Also `flushIntervalMs`, `maxBatchSpans`, `maxQueueSpans`, `maxRetries`,
 `requestTimeoutMs`, `shutdownTimeoutMs`, `fetch` (for proxies and tests) and
@@ -193,7 +237,7 @@ Also `flushIntervalMs`, `maxBatchSpans`, `maxQueueSpans`, `maxRetries`,
 
 ## Not yet
 
-Budget Guard and Gemini clients are in the Python SDK only for now. The SDK
+Gemini clients are wrapped by the Python SDK only for now. The SDK
 runs on Node.js, not in browsers or edge runtimes, because it sends with an API
 key; [decision 0032](../../docs/decisions/0032-typescript-sdk.md) says why.
 

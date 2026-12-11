@@ -28,6 +28,10 @@ export interface PulseOptions {
   requestTimeoutMs?: number;
   /** How long `shutdown()` and the exit hook wait for queued spans. */
   shutdownTimeoutMs?: number;
+  /** Budget Guard: fetch the project's budget state and apply its policy to wrapped calls (`PULSE_GUARD`). */
+  guard?: boolean;
+  /** "open" (default): calls run as asked while Pulse cannot be reached; "closed" applies the policy instead (`PULSE_GUARD_ON_ERROR`). */
+  guardOnError?: "open" | "closed";
   /** Sends requests; the global `fetch` by default. */
   fetch?: typeof fetch;
   /** Receives the SDK's warnings; the console by default. */
@@ -48,6 +52,8 @@ export interface Config {
   maxRetries: number;
   requestTimeoutMs: number;
   shutdownTimeoutMs: number;
+  guard: boolean;
+  guardOnError: "open" | "closed";
   fetch: typeof fetch | undefined;
 }
 
@@ -107,6 +113,8 @@ export function resolveConfig(options: PulseOptions = {}, env: Environment = pro
     maxRetries: options.maxRetries ?? 5,
     requestTimeoutMs: options.requestTimeoutMs ?? 10_000,
     shutdownTimeoutMs: options.shutdownTimeoutMs ?? 5_000,
+    guard: options.guard ?? envBool(env, "PULSE_GUARD") ?? true,
+    guardOnError: (options.guardOnError ?? (env.PULSE_GUARD_ON_ERROR?.trim().toLowerCase() || "open")) as Config["guardOnError"],
     fetch: options.fetch,
   };
 
@@ -134,6 +142,10 @@ export function resolveConfig(options: PulseOptions = {}, env: Environment = pro
     throw new RangeError("maxRetries must be a whole number, 0 or more");
   }
 
+  if (config.guardOnError !== "open" && config.guardOnError !== "closed") {
+    throw new RangeError(`guardOnError must be "open" or "closed"`);
+  }
+
   if (typeof config.privacy === "object") {
     checkShield(config.privacy);
   }
@@ -143,3 +155,5 @@ export function resolveConfig(options: PulseOptions = {}, env: Environment = pro
 
 /** Full URL of the ingest endpoint. */
 export const spansUrl = (config: Config): string => `${trimCharacter(config.endpoint, "/", "end")}/v1/spans`;
+/** Full URL of the Budget Guard state. */
+export const guardUrl = (config: Config): string => `${trimCharacter(config.endpoint, "/", "end")}/v1/guard`;

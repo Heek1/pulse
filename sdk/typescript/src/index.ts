@@ -19,6 +19,7 @@
 
 import { Client } from "./client.js";
 import { isSendableApiKey, type PulseOptions, resolveConfig } from "./config.js";
+import { BudgetExceeded } from "./guard.js";
 import { log, setLogger } from "./log.js";
 import { SHAPES } from "./providers.js";
 import { KINDS, type Span, type SpanKind, type TraceInfo } from "./span.js";
@@ -29,8 +30,9 @@ import { wrap as wrapClient } from "./wrap.js";
 export type { Logger } from "./log.js";
 export type { PulseOptions } from "./config.js";
 export type { Detector, PrivacyShieldOptions } from "./privacy.js";
+export type { BudgetExceededDetails } from "./guard.js";
 export type { AttributeValue, Span, SpanKind } from "./span.js";
-export { Client, currentSpan, VERSION };
+export { BudgetExceeded, Client, currentSpan, VERSION };
 
 export interface SpanOptions {
   /** Shown in the waterfall; defaults to the function's name. */
@@ -60,6 +62,12 @@ let exitHook = false;
  * Privacy Shield is on by default: emails, phone numbers, IBANs, card numbers,
  * API keys and JWTs in captured content are replaced by stable placeholders
  * before they leave the process. Pass `privacy: { ... }` to tune it, or `false`.
+ *
+ * Budget Guard is on too: the project's budget state is fetched in the
+ * background, and once a budget is used up its policy applies to wrapped calls
+ * (warn, switch to a cheaper model, or reject with `BudgetExceeded`). If Pulse
+ * cannot be reached, calls run as usual unless `guardOnError: "closed"`.
+ * `guard: false` turns it off.
  *
  * Throws a `RangeError` if an option cannot work, such as a sample rate above 1.
  */
@@ -129,7 +137,9 @@ export function span<T>(nameOrOptions: string | SpanOptions, fn: (span: Span) =>
  * with the same API layout (pass `provider`).
  *
  * The returned object behaves like `client`. A client Pulse does not recognise is
- * returned unchanged. `wrap` can be called before `init`.
+ * returned unchanged. `wrap` can be called before `init`. Budget Guard applies to
+ * the calls made through it: with the `block` policy a call rejects with
+ * `BudgetExceeded` before the provider is called.
  */
 export function wrap<T>(client: T, options: { provider?: string } = {}): T {
   return wrapClient(client, () => active.tracer, SHAPES, options.provider);

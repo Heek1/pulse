@@ -1,12 +1,15 @@
-/** One configured connection to Pulse: the exporter, Privacy Shield and the tracer. */
+/** One configured connection to Pulse: the exporter, Privacy Shield, Budget Guard and the tracer. */
 
-import { type Config, isSendableApiKey, spansUrl } from "./config.js";
+import { type Config, guardUrl, isSendableApiKey, spansUrl } from "./config.js";
 import { BatchExporter } from "./exporter.js";
+import { Guard } from "./guard.js";
 import { buildMasker } from "./privacy.js";
 import { Tracer } from "./tracer.js";
 
 export class Client {
   readonly exporter: BatchExporter | null;
+  /** Budget Guard, when Pulse is configured to send and the guard is on. */
+  readonly guard: Guard | null;
   readonly tracer: Tracer;
 
   constructor(readonly config: Config) {
@@ -27,11 +30,23 @@ export class Client {
             fetch: config.fetch,
           });
     const masker = this.exporter === null ? null : buildMasker(config.privacy, { key: config.privacyKey, apiKey: config.apiKey });
+    this.guard =
+      apiKey === undefined || !config.guard
+        ? null
+        : new Guard({
+            url: guardUrl(config),
+            apiKey,
+            onError: config.guardOnError,
+            timeoutMs: Math.min(config.requestTimeoutMs, 5_000),
+            fetch: config.fetch,
+          });
     this.tracer = new Tracer(this.exporter, {
       sampleRate: config.sampleRate,
       captureContent: config.captureContent,
       privacy: masker,
+      guard: this.guard,
     });
+    this.guard?.start();
   }
 
   /** Sends queued spans now; resolves to false if the timeout expired first. */
@@ -39,8 +54,9 @@ export class Client {
     return this.exporter === null ? Promise.resolve(true) : this.exporter.flush(timeoutMs);
   }
 
-  /** Flushes and stops sending. */
+  /** Flushes and stops sending, and stops the guard's refresh. */
   shutdown(timeoutMs?: number): Promise<void> {
+    this.guard?.stop();
     return this.exporter === null ? Promise.resolve() : this.exporter.shutdown(timeoutMs);
   }
 }
