@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   BUDGET_USD,
+  cacheAttributes,
+  CACHED_PROMPTS,
+  cacheSavedUsd,
   costUsd,
   DAY_MS,
   decodeTraceId,
@@ -18,6 +21,7 @@ import {
   REDACT_FAILED,
   redactFails,
   spanIdOf,
+  stepCost,
   stepContent,
   TICKETS,
   traceIdOf,
@@ -115,16 +119,53 @@ describe("the simulator", () => {
 
   it("prices calls as the seed price list does", () => {
     const seed = JSON.parse(readFileSync(new URL("../../../src/Pulse.Data/Seed/model-prices.json", import.meta.url), "utf8")) as {
-      prices: { provider: string; model: string; inputPerMTok: number; outputPerMTok: number }[];
+      asOf: string;
+      prices: {
+        provider: string;
+        model: string;
+        validFrom: string;
+        inputPerMTok: number;
+        outputPerMTok: number;
+        cacheReadPerMTok?: number;
+        cacheWritePerMTok?: number;
+      }[];
     };
 
     for (const [model, price] of Object.entries(PRICES)) {
-      const row = seed.prices.find((p) => p.model === model);
+      const row = seed.prices.filter((p) => p.model === model && p.validFrom <= seed.asOf).at(-1);
       expect(row, model).toMatchObject({ provider: price.provider, inputPerMTok: price.input, outputPerMTok: price.output });
+      expect([row?.cacheReadPerMTok ?? null, row?.cacheWritePerMTok ?? null], model).toEqual([price.cacheRead, price.cacheWrite]);
     }
 
     expect(costUsd("gpt-4.1", 1_000, 500)).toBeCloseTo((1_000 * 2 + 500 * 8) / 1e6, 10);
+    // 800 of the input read from the cache at $0.50, and 100 written at the input price (no write price).
+    expect(costUsd("gpt-4.1", 1_000, 500, 800, 100)).toBeCloseTo((100 * 2 + 800 * 0.5 + 100 * 2 + 500 * 8) / 1e6, 10);
     expect(costUsd("unknown-model", 1_000, 500)).toBe(0);
+  });
+
+  it("reads the cached system prompt in most calls that send one, and writes it when it has expired", () => {
+    const calls = llmCalls(plansIn(DAY + 600, 120)).filter((step) => step.status === "ok");
+    const cached = calls.filter((step) => CACHED_PROMPTS[step.name] !== undefined);
+    const misses = cached.filter((step) => (step.cacheWriteTokens ?? 0) > 0);
+
+    expect(cached.length).toBeGreaterThan(500);
+    for (const step of cached) {
+      expect(step.cacheReadTokens! + step.cacheWriteTokens!).toBe(CACHED_PROMPTS[step.name]!.tokens);
+      expect(step.inputTokens).toBeGreaterThan(CACHED_PROMPTS[step.name]!.tokens);
+    }
+
+    expect(misses.length / cached.length).toBeGreaterThan(0.04);
+    expect(misses.length / cached.length).toBeLessThan(0.16);
+    expect(calls.filter((step) => CACHED_PROMPTS[step.name] === undefined).every((step) => step.cacheReadTokens === null)).toBe(true);
+
+    // A read saves its tokens' price less the cache price; a write costs the difference more.
+    const read = cached.find((step) => step.model === "claude-sonnet-5-5" && step.cacheReadTokens! > 0)!;
+    expect(cacheSavedUsd(read)).toBeCloseTo((1_400 * (2 - 0.1)) / 1e6, 10);
+    expect(stepCost(read)).toBeCloseTo(costUsd(read.model!, read.inputTokens!, read.outputTokens!) - cacheSavedUsd(read)!, 10);
+    expect(cacheAttributes(read)).toEqual({
+      "gen_ai.usage.cache_read.input_tokens": 1_400,
+      "gen_ai.usage.cache_creation.input_tokens": 0,
+    });
   });
 
   it("is busier in the afternoon than at night, and on weekdays than at weekends", () => {
@@ -176,7 +217,7 @@ describe("the simulator", () => {
     const daily: number[] = [];
     for (let day = 0; day < 7; day++) {
       const cost = llmCalls(plansIn(DAY + day * 1440, 1440)).reduce(
-        (sum, step) => sum + costUsd(step.model!, step.inputTokens!, step.outputTokens!),
+        (sum, step) => sum + stepCost(step),
         0,
       );
       daily.push(cost);
@@ -198,7 +239,7 @@ describe("the simulator", () => {
       expect(guardedAt(minute)).toBe(false);
       for (const step of llmCalls(tracesInMinute(minute))) {
         expect(step.guard).toBeNull();
-        spent += costUsd(step.model!, step.inputTokens!, step.outputTokens!);
+        spent += stepCost(step);
       }
 
       if (spent >= BUDGET_USD.daily) {

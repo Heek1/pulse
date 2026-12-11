@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import type { Trace } from "../api/types";
+import type { CallStats, Trace } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID, defaultInterval } from "./demoApi";
 import { DEMO_RULES } from "./alerts";
 import { DAY_MS, DOWNGRADES, HOUR_MS, incidentsOn, MINUTE_MS, PRICES } from "./simulator";
@@ -286,6 +286,23 @@ describe("one trace", () => {
     }
   });
 
+  it("shows what the prompt cache read, wrote and saved on the calls that use it", async () => {
+    const listed = (await api.traces(P, { name: "answer_ticket", limit: 25 })).items;
+    const spans = (await Promise.all(listed.map((item) => api.trace(P, item.traceId, item.startedAt)))).flatMap((d) => d.spans);
+    const drafts = spans.filter((span) => span.name === "draft_answer" && span.status === "ok" && span.model === "claude-sonnet-5-5");
+
+    expect(drafts.length).toBeGreaterThan(0);
+    for (const call of drafts) {
+      // The 1,400-token system prompt is read from the cache, or written to it again once it has expired.
+      expect((call.cacheReadTokens ?? 0) + (call.cacheWriteTokens ?? 0)).toBe(1_400);
+      // Claude Sonnet 5.5: $2 input, $0.10 a read, $2.50 a write.
+      expect(call.cacheSavedUsd).toBeCloseTo(call.cacheReadTokens === 1_400 ? (1_400 * 1.9) / 1e6 : (-1_400 * 0.5) / 1e6, 8);
+    }
+
+    const retrieval = spans.find((span) => span.kind === "retrieval")!;
+    expect([retrieval.cacheReadTokens, retrieval.cacheWriteTokens, retrieval.cacheSavedUsd]).toEqual([null, null, null]);
+  });
+
   it("returns what a span received and returned, with personal data masked", async () => {
     const [item] = (await api.traces(P, { name: "answer_ticket", limit: 1 })).items;
     const detail = await api.trace(P, item!.traceId);
@@ -389,6 +406,19 @@ describe("model metrics", () => {
     expect(defaultInterval(7 * DAY_MS)).toBe("1h");
     expect(defaultInterval(30 * DAY_MS)).toBe("6h");
     expect(defaultInterval(92 * DAY_MS)).toBe("1d");
+  });
+
+  it("adds up what the prompt cache read, wrote and saved", async () => {
+    const metrics = await api.modelMetrics(P, { from: iso(NOW - HOUR_MS), to: iso(NOW) });
+    const sum = (pick: (stats: CallStats) => number | undefined) => metrics.models.reduce((total, m) => total + (pick(m.totals) ?? 0), 0);
+
+    expect(metrics.totals.cacheReadTokens).toBeGreaterThan(0);
+    expect(metrics.totals.cacheReadTokens).toBe(sum((stats) => stats.cacheReadTokens));
+    expect(metrics.totals.cacheWriteTokens).toBe(sum((stats) => stats.cacheWriteTokens));
+    expect(metrics.totals.cacheSavedUsd).toBeCloseTo(sum((stats) => stats.cacheSavedUsd), 5);
+    expect(metrics.totals.cacheSavedUsd).toBeGreaterThan(0);
+    // A model whose calls never use the cache shows zeros.
+    expect(metrics.models.find((m) => m.model === "gemini-2.5-flash")?.totals.cacheReadTokens).toBe(0);
   });
 
   it("adds up: series, models and totals agree", async () => {
@@ -514,13 +544,26 @@ describe("the demo's model swap simulator", () => {
     const swap = await api.modelSwap(P, { ...window, ...nano });
     const metrics = await api.modelMetrics(P, { ...window, interval: "1h" });
 
-    expect(swap.target).toEqual({ provider: "openai", model: "gpt-5-nano", inputPerMTok: 0.05, outputPerMTok: 0.4 });
+    expect(swap.target).toEqual({
+      provider: "openai",
+      model: "gpt-5-nano",
+      inputPerMTok: 0.05,
+      outputPerMTok: 0.4,
+      cacheReadPerMTok: 0.005,
+      cacheWritePerMTok: null,
+      cacheWriteLongPerMTok: null,
+    });
     expect(swap.source).toBeNull();
     expect(swap.totals.calls).toBe(metrics.totals.calls);
     expect(swap.totals.inputTokens).toBe(metrics.totals.inputTokens);
     expect(swap.totals.recordedCostUsd).toBeCloseTo(metrics.totals.costUsd, 4);
+    // Cached input at the target's cache price, as if it hit the cache as often; nano has no write price.
+    const { cacheReadTokens: read = 0, cacheWriteTokens: written = 0 } = swap.totals;
+    expect(read).toBe(metrics.totals.cacheReadTokens);
+    expect(written).toBe(metrics.totals.cacheWriteTokens);
+    expect(read).toBeGreaterThan(0);
     expect(swap.totals.simulatedCostUsd).toBeCloseTo(
-      (swap.totals.inputTokens * 0.05 + swap.totals.outputTokens * 0.4) / 1_000_000,
+      ((swap.totals.inputTokens - read) * 0.05 + read * 0.005 + swap.totals.outputTokens * 0.4) / 1_000_000,
       6,
     );
     expect(swap.totals.simulatedCostUsd).toBeLessThan(swap.totals.recordedCostUsd / 5);

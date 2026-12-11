@@ -2,9 +2,11 @@
  * The Model Swap Simulator of the static demo: the same rules as the API's
  * (src/Pulse.Core/Simulation/ModelSwap.cs, docs/decisions/0022). The recorded
  * token counts of model calls are priced again at the target model's price;
- * only calls with a recorded cost are compared.
+ * only calls with a recorded cost are compared. Input read from or written to
+ * the prompt cache is priced at the target's cache prices, as if it hit the
+ * cache as often (docs/decisions/0042).
  */
-import type { LatencyEstimate, ModelPrice, ModelSwap, SwapModel, SwapTotals } from "../api/types";
+import type { LatencyEstimate, ModelPrice, ModelSwap, SwapCacheTokens, SwapModel, SwapTotals } from "../api/types";
 import { costAt } from "./prices";
 
 /** Features and users listed: the costliest. */
@@ -18,6 +20,9 @@ export interface SwapUsage {
   calls: number;
   inputTokens: number;
   outputTokens: number;
+  /** The parts of `inputTokens` read from and written to the prompt cache. */
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
   costUsd: number;
 }
 
@@ -35,15 +40,19 @@ export interface SwapInput {
 
 const round8 = (value: number) => Math.round(value * 1e8) / 1e8;
 
-function line(target: ModelPrice, usage: readonly SwapUsage[]): SwapTotals {
+function cached(target: ModelPrice, usage: readonly SwapUsage[]): SwapTotals & Required<SwapCacheTokens> {
   let calls = 0;
   let inputTokens = 0;
   let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
   let recorded = 0;
   for (const u of usage) {
     calls += u.calls;
     inputTokens += u.inputTokens;
     outputTokens += u.outputTokens;
+    cacheReadTokens += u.cacheReadTokens;
+    cacheWriteTokens += u.cacheWriteTokens;
     recorded += u.costUsd;
   }
 
@@ -51,9 +60,17 @@ function line(target: ModelPrice, usage: readonly SwapUsage[]): SwapTotals {
     calls,
     inputTokens,
     outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
     recordedCostUsd: round8(recorded),
-    simulatedCostUsd: costAt(target, inputTokens, outputTokens),
+    simulatedCostUsd: costAt(target, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens),
   };
+}
+
+/** A day's, feature's or user's line, which, as in the API, does not list the cached tokens. */
+function line(target: ModelPrice, usage: readonly SwapUsage[]): SwapTotals {
+  const { calls, inputTokens, outputTokens, recordedCostUsd, simulatedCostUsd } = cached(target, usage);
+  return { calls, inputTokens, outputTokens, recordedCostUsd, simulatedCostUsd };
 }
 
 function groups(usage: readonly SwapUsage[], keyOf: (u: SwapUsage) => string | null): Map<string | null, SwapUsage[]> {
@@ -98,7 +115,7 @@ function costliest<T extends SwapTotals & { key: string | null }>(rows: T[]): T[
 export function simulateSwap(input: SwapInput): ModelSwap {
   const { target } = input;
   const models: SwapModel[] = [...groups(input.days, (u) => `${u.provider}\u0000${u.model}`).values()]
-    .map((rows) => ({ provider: rows[0]!.provider, model: rows[0]!.model, ...line(target, rows), unpricedCalls: 0 }))
+    .map((rows) => ({ provider: rows[0]!.provider, model: rows[0]!.model, ...cached(target, rows), unpricedCalls: 0 }))
     .sort(
       (a, b) => b.recordedCostUsd - a.recordedCostUsd || ordinal(a.provider, b.provider) || ordinal(a.model, b.model),
     );
@@ -108,7 +125,7 @@ export function simulateSwap(input: SwapInput): ModelSwap {
     to: input.to,
     target,
     source: input.source,
-    totals: line(target, input.days),
+    totals: cached(target, input.days),
     unpricedCalls: 0,
     latency: input.latency,
     days: lines(target, input.days)

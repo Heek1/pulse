@@ -31,6 +31,9 @@ export interface Step {
   model: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** The parts of `inputTokens` read from and written to the provider's prompt cache; null without the cache. */
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
   /** What Budget Guard did to this call; null when it did nothing. */
   guard: StepGuard | null;
 }
@@ -209,14 +212,32 @@ export function spanIdOf(plan: Pick<TracePlan, "minute" | "index">, step: number
 
 // --- Models -----------------------------------------------------------------------
 
-/** USD per million tokens, as in the seed price list (src/Pulse.Data/Seed/model-prices.json). */
-export const PRICES: Readonly<Record<string, { provider: string; input: number; output: number }>> = {
-  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10 },
-  "claude-haiku-5-5": { provider: "anthropic", input: 0.1, output: 0.5 },
-  "gpt-4.1": { provider: "openai", input: 2, output: 8 },
-  "gpt-5-mini": { provider: "openai", input: 0.25, output: 2 },
-  "gpt-5-nano": { provider: "openai", input: 0.05, output: 0.4 },
-  "gemini-2.5-flash": { provider: "google", input: 0.3, output: 2.5 },
+/**
+ * USD per million tokens, as in the seed price list (src/Pulse.Data/Seed/model-prices.json):
+ * input, output, input read from the prompt cache and written to it. Without a
+ * cache price, cached input costs the input price (docs/decisions/0042).
+ */
+export const PRICES: Readonly<
+  Record<string, { provider: string; input: number; output: number; cacheRead: number | null; cacheWrite: number | null }>
+> = {
+  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  "claude-haiku-5-5": { provider: "anthropic", input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  "gpt-4.1": { provider: "openai", input: 2, output: 8, cacheRead: 0.5, cacheWrite: null },
+  "gpt-5-mini": { provider: "openai", input: 0.25, output: 2, cacheRead: 0.025, cacheWrite: null },
+  "gpt-5-nano": { provider: "openai", input: 0.05, output: 0.4, cacheRead: 0.005, cacheWrite: null },
+  "gemini-2.5-flash": { provider: "google", input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: null },
+};
+
+/**
+ * The system prompts the simulated app marks for the prompt cache, by call:
+ * their size in tokens, sent before the rest of the input. Most calls read the
+ * prompt from the cache; when it has expired, the call writes it again.
+ */
+export const CACHED_PROMPTS: Readonly<Record<string, { tokens: number; missRate: number }>> = {
+  draft_answer: { tokens: 1_400, missRate: 0.08 },
+  final_answer: { tokens: 1_400, missRate: 0.08 },
+  plan: { tokens: 1_100, missRate: 0.12 },
+  reply: { tokens: 1_100, missRate: 0.12 },
 };
 
 /** Time to the first token and per generated token; real calls vary around these. */
@@ -229,14 +250,37 @@ export const SPEED: Readonly<Record<string, { firstTokenMs: number; msPerToken: 
   "gemini-2.5-flash": { firstTokenMs: 380, msPerToken: 5 },
 };
 
-/** What a call costs, in US dollars, as the worker prices it. */
-export function costUsd(model: string, inputTokens: number, outputTokens: number): number {
+const round8 = (value: number) => Math.round(value * 1e8) / 1e8;
+
+/** What a call costs, in US dollars, as the worker prices it: cached input at the cache prices. */
+export function costUsd(model: string, inputTokens: number, outputTokens: number, read = 0, written = 0): number {
   const price = PRICES[model];
   if (price === undefined) {
     return 0;
   }
 
-  return Math.round(((inputTokens * price.input + outputTokens * price.output) / 1_000_000) * 1e8) / 1e8;
+  const input =
+    (inputTokens - read - written) * price.input +
+    read * (price.cacheRead ?? price.input) +
+    written * (price.cacheWrite ?? price.input);
+  return round8((input + outputTokens * price.output) / 1_000_000);
+}
+
+/** What a step cost; 0 for a step that is not a model call. */
+export function stepCost(step: Step): number {
+  return step.model === null
+    ? 0
+    : costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0, step.cacheReadTokens ?? 0, step.cacheWriteTokens ?? 0);
+}
+
+/** What the prompt cache saved a step against the plain input price, negative when it wrote more than it read; null without the cache. */
+export function cacheSavedUsd(step: Step): number | null {
+  if (step.model === null || PRICES[step.model] === undefined || (step.cacheReadTokens === null && step.cacheWriteTokens === null)) {
+    return null;
+  }
+
+  const input = step.inputTokens ?? 0;
+  return round8(costUsd(step.model, input, 0) - costUsd(step.model, input, 0, step.cacheReadTokens ?? 0, step.cacheWriteTokens ?? 0));
 }
 
 /**
@@ -328,6 +372,8 @@ interface Ctx {
   failed: string | null;
   /** Whether Budget Guard acts on the day's used-up budget. */
   guarded: boolean;
+  /** Seeds the prompt-cache draws, apart from `r` so that they change none of its draws. */
+  seed: number;
 }
 
 function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): Step {
@@ -342,6 +388,8 @@ function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): St
     model: null,
     inputTokens: null,
     outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     guard: null,
     ...fields,
   };
@@ -374,7 +422,25 @@ function call(ctx: Ctx, name: string, requested: string, input: [number, number]
     const durationMs = Math.round((speed.firstTokenMs + outputTokens * speed.msPerToken) * Math.exp(0.22 * normal(r)) * slow);
     const failed = r() < (incident?.effect === "errors" ? 0.32 : 0.007);
     if (!failed) {
-      step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs, guard });
+      const cached = CACHED_PROMPTS[name];
+      if (cached === undefined) {
+        step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs, guard });
+      } else {
+        const miss = random(hash(ctx.seed, ctx.steps.length, attempt))() < cached.missRate;
+        step(ctx, {
+          kind: "llm",
+          name,
+          provider,
+          model,
+          inputTokens: inputTokens + cached.tokens,
+          outputTokens,
+          durationMs,
+          guard,
+          cacheReadTokens: miss ? 0 : cached.tokens,
+          cacheWriteTokens: miss ? cached.tokens : 0,
+        });
+      }
+
       return true;
     }
 
@@ -520,7 +586,7 @@ function planTrace(minute: number, index: number, offsetMs: number, guarded: boo
   const r = random(hash(minute, index, 2));
   const flow = weighted(r, FLOWS);
   const user = Math.floor(USERS * r() ** 2.2); // a few users are far busier than the rest
-  const ctx: Ctx = { r, minute, steps: [], cursor: 0, parent: 0, failed: null, guarded };
+  const ctx: Ctx = { r, minute, steps: [], cursor: 0, parent: 0, failed: null, guarded, seed: hash(minute, index, 3) };
   const root: Step = {
     kind: ROOT_KIND[flow],
     name: flow,
@@ -533,6 +599,8 @@ function planTrace(minute: number, index: number, offsetMs: number, guarded: boo
     model: null,
     inputTokens: null,
     outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
     guard: null,
   };
   ctx.steps.push(root);
@@ -592,8 +660,8 @@ function planMinute(minute: number, guarded: boolean): TracePlan[] {
 function planCost(plan: TracePlan): number {
   let cost = 0;
   for (const step of plan.steps) {
-    if (step.kind === "llm" && step.model !== null) {
-      cost += costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+    if (step.kind === "llm") {
+      cost += stepCost(step);
     }
   }
 
@@ -884,7 +952,11 @@ export function stepContent(plan: TracePlan, index: number): StepContent {
         attributes: {},
       };
     case "llm": {
-      const attributes: Record<string, string | number | boolean> = { temperature: step.name === "classify" ? 0 : 0.3, ...guardAttributes(step) };
+      const attributes: Record<string, string | number | boolean> = {
+        temperature: step.name === "classify" ? 0 : 0.3,
+        ...guardAttributes(step),
+        ...cacheAttributes(step),
+      };
       if (failed) {
         return { input: { messages: [{ role: "user", content: text }] }, output: null, attributes };
       }
@@ -997,6 +1069,18 @@ export interface IngestSpan {
   output?: unknown;
   attributes?: Record<string, string | number | boolean>;
   trace?: { name: string; userRef: string; sessionRef?: string; tags: string[]; metadata: Record<string, string> };
+}
+
+/** The prompt-cache counts of a call, under the names the SDKs send (docs/decisions/0042). */
+export function cacheAttributes(step: Step): Record<string, number> {
+  if (step.cacheReadTokens === null && step.cacheWriteTokens === null) {
+    return {};
+  }
+
+  return {
+    "gen_ai.usage.cache_read.input_tokens": step.cacheReadTokens ?? 0,
+    "gen_ai.usage.cache_creation.input_tokens": step.cacheWriteTokens ?? 0,
+  };
 }
 
 /** Every span of a trace, ready to send, content included. */
