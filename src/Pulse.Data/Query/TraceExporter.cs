@@ -28,7 +28,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         SpanCount = 9, ErrorCount = 10, InputTokens = 11, OutputTokens = 12, Cost = 13, Metadata = 14,
         SpanId = 15, ParentSpanId = 16, SpanKindColumn = 17, SpanName = 18, SpanStarted = 19, SpanEnded = 20, SpanStatusColumn = 21,
         ErrorMessage = 22, Provider = 23, Model = 24, SpanInputTokens = 25, SpanOutputTokens = 26, SpanCost = 27, Attributes = 28,
-        Input = 29, Output = 30;
+        Input = 29, Output = 30, CacheRead = 31, CacheWrite = 32, CacheSaved = 33;
 
     public async Task<ExportResult> WriteAsync(
         Guid projectId, TraceFilter filter, TraceCursor? after, bool content, Stream output, int maxTraces, CancellationToken cancellationToken)
@@ -67,7 +67,8 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
             SELECT c.trace_id, c.day, c.name, c.started_at, c.ended_at, c.status, c.user_ref, c.session_ref, c.tags,
                    c.span_count, c.error_count, c.input_tokens, c.output_tokens, c.total_cost_usd, c.metadata::text,
                    s.span_id, s.parent_span_id, s.kind, s.name, s.started_at, s.ended_at, s.status, s.error_message,
-                   s.provider, s.model, s.input_tokens, s.output_tokens, s.cost_usd, s.attributes::text, {contentColumns}
+                   s.provider, s.model, s.input_tokens, s.output_tokens, s.cost_usd, s.attributes::text, {contentColumns},
+                   s.cache_read_tokens, s.cache_write_tokens, s.cache_saved_usd
             FROM chosen c
             LEFT JOIN spans s ON s.project_id = c.project_id AND s.trace_id = c.trace_id
                 AND s.day = c.day AND s.retention_days = c.retention_days
@@ -180,15 +181,10 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         WriteText(writer, "model", reader, Model);
         WriteNumber(writer, "inputTokens", reader, SpanInputTokens);
         WriteNumber(writer, "outputTokens", reader, SpanOutputTokens);
-        if (reader.IsDBNull(SpanCost))
-        {
-            writer.WriteNull("costUsd");
-        }
-        else
-        {
-            writer.WriteNumber("costUsd", reader.GetDecimal(SpanCost));
-        }
-
+        WriteDecimal(writer, "costUsd", reader, SpanCost);
+        WriteNumber(writer, "cacheReadTokens", reader, CacheRead);
+        WriteNumber(writer, "cacheWriteTokens", reader, CacheWrite);
+        WriteDecimal(writer, "cacheSavedUsd", reader, CacheSaved);
         WriteJson(writer, "attributes", reader, Attributes);
         if (content)
         {
@@ -228,6 +224,18 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         else
         {
             writer.WriteString(name, reader.GetString(ordinal));
+        }
+    }
+
+    private static void WriteDecimal(Utf8JsonWriter writer, string name, NpgsqlDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+        {
+            writer.WriteNull(name);
+        }
+        else
+        {
+            writer.WriteNumber(name, reader.GetDecimal(ordinal));
         }
     }
 

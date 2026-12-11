@@ -70,6 +70,8 @@ public sealed class ExportApiTests(InfrastructureFixture infrastructure) : IAsyn
         call.GetProperty("model").GetString().ShouldBe("gpt-4.1-2025-04-14");
         call.GetProperty("inputTokens").GetInt32().ShouldBe(1_000);
         call.GetProperty("costUsd").GetDecimal().ShouldBeGreaterThan(0);
+        call.GetProperty("cacheReadTokens").ValueKind.ShouldBe(JsonValueKind.Null); // it did not use the prompt cache
+        call.GetProperty("cacheSavedUsd").ValueKind.ShouldBe(JsonValueKind.Null);
         call.GetProperty("input").GetProperty("messages")[0].GetProperty("content").GetString().ShouldBe("Where is my order?");
         call.GetProperty("output").GetProperty("content").GetString().ShouldBe("It ships tomorrow.");
         call.GetProperty("attributes").GetProperty("temperature").GetDouble().ShouldBe(0.2);

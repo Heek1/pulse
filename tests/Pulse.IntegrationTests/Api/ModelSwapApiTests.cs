@@ -51,6 +51,47 @@ public sealed class ModelSwapApiTests(InfrastructureFixture infrastructure) : IA
     }
 
     [Fact]
+    public async Task Prices_IncludeCachePrices_FromTheDayTheyApply()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        Model(await octocat.GetJsonAsync("/v1/prices", Ct), "claude-opus-5-5")
+            .GetProperty("cacheReadPerMTok").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        _host.Time.Advance(TimeSpan.FromDays(10)); // 2026-12-12: the rows valid from 2026-12-11 apply
+        var later = await _host.SignInAsync(1, "octocat", Ct);
+        var opus = Model(await later.GetJsonAsync("/v1/prices", Ct), "claude-opus-5-5");
+
+        (opus.GetProperty("cacheReadPerMTok").GetDecimal(), opus.GetProperty("cacheWritePerMTok").GetDecimal(),
+            opus.GetProperty("cacheWriteLongPerMTok").GetDecimal()).ShouldBe((0.2m, 5m, 8m));
+    }
+
+    [Fact]
+    public async Task ModelSwap_PricesCachedInputAtTheTargetsCachePrices()
+    {
+        _host.Time.Advance(TimeSpan.FromDays(10)); // 2026-12-12: the cache prices of 2026-12-11 apply
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var trace = Guid.NewGuid();
+        var start = Now.AddHours(-1);
+        using var cache = JsonDocument.Parse(
+            """{"gen_ai.usage.cache_read.input_tokens": 8000, "gen_ai.usage.cache_creation.input_tokens": 1000}""");
+        var call = Llm(trace, 2, start, 500, "openai", "gpt-4.1", 10_000, 1_000) with { Attributes = cache.RootElement.Clone() };
+        await SeedAsync(projectId, [Root(trace, start, new IngestTrace("answer_ticket", null, null, [], null)), call], Now);
+
+        var swap = await octocat.GetJsonAsync(
+            $"/v1/projects/{projectId}/simulations/model-swap?targetProvider=anthropic&targetModel=claude-sonnet-4-6", Ct);
+
+        var totals = swap.GetProperty("totals");
+        (totals.GetProperty("cacheReadTokens").GetInt64(), totals.GetProperty("cacheWriteTokens").GetInt64()).ShouldBe((8_000L, 1_000L));
+        // Recorded on gpt-4.1 ($2 input, $0.50 cached, no write price, $8 output):
+        //   (1,000 × 2 + 8,000 × 0.50 + 1,000 × 2 + 1,000 × 8) / 10⁶ = $0.016.
+        // On Claude Sonnet 4.6 ($3 input, $0.30 read, $3.75 write, $15 output):
+        //   (1,000 × 3 + 8,000 × 0.30 + 1,000 × 3.75 + 1,000 × 15) / 10⁶ = $0.02415.
+        Costs(totals).ShouldBe((1L, 0.016m, 0.02415m));
+        swap.GetProperty("target").GetProperty("cacheReadPerMTok").GetDecimal().ShouldBe(0.3m);
+    }
+
+    [Fact]
     public async Task ModelSwap_RepricesTheRecordedCalls_PerDayFeatureUserAndModel()
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);
@@ -170,6 +211,9 @@ public sealed class ModelSwapApiTests(InfrastructureFixture infrastructure) : IA
             Llm(classify, 2, earlier, 300, "openai", "gpt-4.1-mini", 500, 50),
         ], Now);
     }
+
+    private static JsonElement Model(JsonElement prices, string model) =>
+        prices.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("model").GetString() == model);
 
     private static (long Calls, decimal Recorded, decimal Simulated) Costs(JsonElement line) => (
         line.GetProperty("calls").GetInt64(),

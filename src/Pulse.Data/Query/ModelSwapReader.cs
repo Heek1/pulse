@@ -25,10 +25,13 @@ public sealed class ModelSwapReader(NpgsqlDataSource dataSource)
           coalesce(sum(u.input_tokens) FILTER (WHERE u.cost_usd IS NOT NULL), 0)::bigint,
           coalesce(sum(u.output_tokens) FILTER (WHERE u.cost_usd IS NOT NULL), 0)::bigint,
           coalesce(sum(u.cost_usd), 0),
-          count(*) FILTER (WHERE u.cost_usd IS NULL)
+          count(*) FILTER (WHERE u.cost_usd IS NULL),
+          coalesce(sum(u.cache_read_tokens) FILTER (WHERE u.cost_usd IS NOT NULL), 0)::bigint,
+          coalesce(sum(u.cache_write_tokens) FILTER (WHERE u.cost_usd IS NOT NULL), 0)::bigint
         FROM (
           SELECT (s.started_at AT TIME ZONE 'UTC')::date AS day, t.name AS feature, t.user_ref,
-                 s.provider, s.model, s.input_tokens, s.output_tokens, s.cost_usd
+                 s.provider, s.model, s.input_tokens, s.output_tokens, s.cost_usd,
+                 s.cache_read_tokens, s.cache_write_tokens
           FROM spans s
           LEFT JOIN traces t
             ON t.project_id = s.project_id AND t.trace_id = s.trace_id
@@ -88,7 +91,9 @@ public sealed class ModelSwapReader(NpgsqlDataSource dataSource)
                     reader.GetInt64(7),
                     reader.GetInt64(8),
                     reader.GetDecimal(9),
-                    reader.GetInt64(10));
+                    reader.GetInt64(10),
+                    reader.GetInt64(11),
+                    reader.GetInt64(12));
                 (set switch { 0 => days, 1 => features, _ => users }).Add(usage);
             }
         }

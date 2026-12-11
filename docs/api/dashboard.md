@@ -608,7 +608,8 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
   "spans": [
     { "spanId": "0000000000000001", "parentSpanId": null, "depth": 0, "kind": "agent", "name": "answer_ticket",
       "startedAt": "…", "endedAt": "…", "durationMs": 3000, "status": "ok", "errorMessage": null,
-      "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null, "guard": null },
+      "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null,
+      "cacheReadTokens": null, "cacheWriteTokens": null, "cacheSavedUsd": null, "guard": null },
     { "spanId": "0000000000000002", "parentSpanId": "0000000000000001", "depth": 1, "kind": "llm", "…": "…",
       "model": "gpt-4.1-mini",
       "guard": { "action": "downgrade", "reason": "exceeded", "period": "day", "requestedModel": "gpt-4.1" } }
@@ -620,6 +621,12 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
 Spans come depth-first, children by start time, with their `depth` below the
 root. A span whose parent never arrived is shown as a root. At most 2 000 spans
 are returned (`truncated: true` beyond that).
+
+`cacheReadTokens` and `cacheWriteTokens` are the parts of `inputTokens` read
+from and written to the provider's prompt cache, and `cacheSavedUsd` is what
+the cache saved against the plain input price, negative when it wrote more than
+it read ([decision 0042](../decisions/0042-prompt-cache-pricing.md)). All three
+are `null` for a call that did not use the cache.
 
 `guard` says what Budget Guard did to the call, read from the `pulse.guard.*`
 attributes the SDK sets, or is `null`. `action` is `warn`, `downgrade` or
@@ -650,6 +657,7 @@ GET /v1/projects/0193…/metrics/models?from=2026-12-02T11:00:00Z&to=2026-12-02T
 {
   "from": "2026-12-02T11:00:00Z", "to": "2026-12-02T12:00:00Z", "interval": "15m",
   "totals": { "calls": 14, "errors": 1, "inputTokens": 14000, "outputTokens": 5000, "costUsd": 0.124,
+              "cacheReadTokens": 6000, "cacheWriteTokens": 1000, "cacheSavedUsd": 0.0218,
               "avgMs": 964.29, "p50Ms": 663.98, "p95Ms": 1878.02 },
   "series": [ { "at": "2026-12-02T11:00:00Z", "stats": { "calls": 5, "…": "…" } } ],
   "models": [
@@ -664,6 +672,9 @@ are aligned to UTC and only buckets with calls are listed. `models` holds the
 100 costliest models; only the 8 costliest have a `series` (the others an empty
 one). `p50Ms` and `p95Ms` come from latency histograms and are within about 9 %
 of the exact value; `avgMs` is exact; they are `null` without calls.
+`cacheReadTokens`, `cacheWriteTokens` and `cacheSavedUsd` add up what the
+prompt cache read, wrote and saved (as for [one trace](#one-trace)); they are
+`0` without cached calls.
 
 ### Privacy Shield metrics
 
@@ -724,9 +735,10 @@ token counts at the target's price today, next to what they cost.
 GET /v1/projects/0193…/simulations/model-swap?targetProvider=openai&targetModel=gpt-4.1-mini
 {
   "from": "2026-11-05T12:00:00Z", "to": "2026-12-05T12:00:00Z",
-  "target": { "provider": "openai", "model": "gpt-4.1-mini", "inputPerMTok": 0.4, "outputPerMTok": 1.6 },
+  "target": { "provider": "openai", "model": "gpt-4.1-mini", "inputPerMTok": 0.4, "outputPerMTok": 1.6, "…": "as in GET /v1/prices" },
   "source": null,
-  "totals": { "calls": 4, "inputTokens": 6500, "outputTokens": 1650, "recordedCostUsd": 0.02528, "simulatedCostUsd": 0.00524 },
+  "totals": { "calls": 4, "inputTokens": 6500, "outputTokens": 1650, "cacheReadTokens": 0, "cacheWriteTokens": 0,
+              "recordedCostUsd": 0.02528, "simulatedCostUsd": 0.00524 },
   "unpricedCalls": 1,
   "latency": {
     "recorded": { "calls": 5, "p50Ms": 1131.37, "p95Ms": 2000 },
@@ -742,6 +754,11 @@ GET /v1/projects/0193…/simulations/model-swap?targetProvider=openai&targetMode
 - **Only calls with a recorded cost are compared.** Calls to models without a
   price are counted in `unpricedCalls`, overall and per model, and left out of
   both costs.
+- **Prompt cache:** `totals` and `models` count the input tokens read from and
+  written to the cache. The target prices them at its own cache prices, as if
+  it hit the cache as often, and every write at its default-lifetime price; a
+  target without cache prices charges its input price
+  ([decision 0042](../decisions/0042-prompt-cache-pricing.md)).
 - **Days** are UTC days with calls, oldest first. `features` (trace names,
   `null` for unnamed traces) and `users` are the 10 costliest; calls without a
   user are not listed as one.
@@ -756,12 +773,16 @@ GET /v1/projects/0193…/simulations/model-swap?targetProvider=openai&targetMode
 
 ```json
 GET /v1/prices
-{ "at": "2026-12-05T12:00:00Z",
-  "models": [ { "provider": "anthropic", "model": "claude-haiku-5-5", "inputPerMTok": 0.1, "outputPerMTok": 0.5 }, … ] }
+{ "at": "2026-12-12T12:00:00Z",
+  "models": [ { "provider": "anthropic", "model": "claude-haiku-5-5", "inputPerMTok": 0.1, "outputPerMTok": 0.5,
+                "cacheReadPerMTok": 0.01, "cacheWritePerMTok": 0.125, "cacheWriteLongPerMTok": 0.2 }, … ] }
 ```
 
 USD per million tokens, ordered by provider and model; any signed-in user may
-read it.
+read it. The cache prices are for input read from the prompt cache, written to
+it at the provider's default lifetime (Anthropic 5 minutes, OpenAI 30 minutes)
+and written at the longer one (1 hour, 12 hours). `null` means the input price
+applies, or for `cacheWriteLongPerMTok` the write price.
 
 ### Export
 
@@ -783,8 +804,11 @@ each export is recorded in the audit log as `data.exported`.
           {"spanId":"0000000000000002","parentSpanId":"0000000000000001","kind":"llm","name":"chat.completions",
            "startedAt":"…","endedAt":"…","status":"error","errorMessage":"rate limited","provider":"openai",
            "model":"gpt-4.1-2025-04-14","inputTokens":1000,"outputTokens":500,"costUsd":0.006,
+           "cacheReadTokens":null,"cacheWriteTokens":null,"cacheSavedUsd":null,
            "attributes":{"temperature":0.2},"input":{…},"output":{…}}]}
 ```
+
+Spans carry the same cache fields as [one trace](#one-trace).
 
 | Parameter | |
 |---|---|

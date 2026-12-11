@@ -242,6 +242,8 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
         spans[1].GetProperty("costUsd").GetDecimal().ShouldBe(0.006m); // 1 000 · $2 + 500 · $8 per million
         spans[1].TryGetProperty("input", out _).ShouldBeFalse();
 
+        spans[1].GetProperty("cacheReadTokens").ValueKind.ShouldBe(JsonValueKind.Null);
+
         var content = await octocat.GetJsonAsync($"{path}/spans/0000000000000002", Ct);
         content.GetProperty("input").GetProperty("messages")[0].GetProperty("content").GetString().ShouldBe("Where is my order?");
         content.GetProperty("output").GetProperty("content").GetString().ShouldBe("It ships tomorrow.");
@@ -573,6 +575,31 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
             await octocat.GetAsync($"/v1/projects/{projectId}/{path}", Ct), HttpStatusCode.BadRequest, "validation_failed");
 
         problem.GetProperty("errors").TryGetProperty(field, out _).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CachedCalls_ShowWhatThePromptCacheReadAndSaved_InTheTraceAndTheModelMetrics()
+    {
+        _host.Time.Advance(TimeSpan.FromDays(10)); // 2026-12-12: gpt-4.1 has a cached-input price ($0.50) from 2026-12-11
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var trace = Guid.NewGuid();
+        var spans = AgentTrace(trace, Now.AddSeconds(-10));
+        using var cache = JsonDocument.Parse("""{"gen_ai.usage.cache_read.input_tokens": 800}""");
+        spans[1] = spans[1] with { Attributes = cache.RootElement.Clone() };
+        await SeedAsync(projectId, spans);
+
+        var detail = await octocat.GetJsonAsync($"/v1/projects/{projectId}/traces/{trace:N}", Ct);
+
+        // 200 plain input × $2 + 800 read × $0.50 + 500 output × $8 = $0.0048; all input at $2 would cost $0.0012 more.
+        var call = detail.GetProperty("spans")[1];
+        (call.GetProperty("cacheReadTokens").GetInt32(), call.GetProperty("cacheWriteTokens").GetInt32()).ShouldBe((800, 0));
+        (call.GetProperty("cacheSavedUsd").GetDecimal(), call.GetProperty("costUsd").GetDecimal()).ShouldBe((0.0012m, 0.0048m));
+        detail.GetProperty("spans")[2].GetProperty("cacheSavedUsd").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        var totals = (await octocat.GetJsonAsync($"/v1/projects/{projectId}/metrics/models", Ct)).GetProperty("totals");
+        (totals.GetProperty("cacheReadTokens").GetInt64(), totals.GetProperty("cacheWriteTokens").GetInt64()).ShouldBe((800L, 0L));
+        totals.GetProperty("cacheSavedUsd").GetDecimal().ShouldBe(0.0012m);
     }
 
     private Task SeedAsync(Guid projectId, IReadOnlyList<IngestSpan> spans, DateTimeOffset? receivedAt = null) =>
