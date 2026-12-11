@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Table } from "@/components/ui/Page";
 import type { LatencyEstimate, ModelSwap, SwapTotals } from "@/lib/api/types";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
+import { formatPercent } from "@/lib/metrics";
 import { difference, formatDifference, formatPrice, formatShare } from "@/lib/modelSwap";
 import { modelColor } from "@/lib/modelColor";
 import styles from "./SwapParts.module.css";
@@ -101,6 +102,7 @@ function latencyText(estimate: LatencyEstimate, which: "p50Ms" | "p95Ms"): strin
 export function SwapStats({ swap, period, stale }: { swap: ModelSwap; period: string; stale: boolean }) {
   const { recorded, target } = swap.latency;
   const known = target.calls > 0;
+  const cached = (swap.totals.cacheReadTokens ?? 0) + (swap.totals.cacheWriteTokens ?? 0);
   return (
     <>
       <dl className={[styles.stats, stale ? styles.stale : ""].filter(Boolean).join(" ")}>
@@ -129,6 +131,15 @@ export function SwapStats({ swap, period, stale }: { swap: ModelSwap; period: st
           </dd>
         </div>
       </dl>
+      {cached > 0 && (
+        <p className={styles.latencyNote}>
+          <span className="num">{formatPercent(cached / Math.max(1, swap.totals.inputTokens))}</span> of the input was read
+          from or written to the prompt cache.{" "}
+          {(swap.target.cacheReadPerMTok ?? null) !== null
+            ? `${swap.target.model} prices it at its own cache prices, as if it hit the cache as often.`
+            : `${swap.target.model} has no cache prices, so it costs the input price there.`}
+        </p>
+      )}
       <p className={styles.latencyNote}>
         {known ? (
           <>

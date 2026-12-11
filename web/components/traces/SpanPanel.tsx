@@ -10,6 +10,7 @@ import type { Span } from "@/lib/api/types";
 import { describeGuard } from "@/lib/budget";
 import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
+import { cacheSavingText, cacheTokensText, cacheUse } from "@/lib/promptCache";
 import { useQuery } from "@/lib/useQuery";
 import { KindTag, ModelName } from "./Labels";
 import { ReplayDialog } from "./ReplayDialog";
@@ -87,6 +88,8 @@ export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose 
   const { data, error, loading, reload } = useQuery(`span:${traceId}:${span.spanId}`, load);
   const startsAt = Date.parse(span.startedAt) - traceStartMs;
   const tokens = (span.inputTokens ?? 0) + (span.outputTokens ?? 0);
+  const cache = cacheUse(span);
+  const saving = cache && cacheSavingText(cache);
   const owner = useCurrentProject()?.organization.role === "owner";
   const [replaying, setReplaying] = useState(false);
 
@@ -152,6 +155,15 @@ export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose 
           <div>
             <dt>Cost</dt>
             <dd className="num">{formatCost(span.costUsd)}</dd>
+          </div>
+        )}
+        {cache && (
+          <div className={styles.wideFact}>
+            <dt>Cached input</dt>
+            <dd className="num">
+              {cacheTokensText(cache)}
+              {saving && <span className="muted">, {saving}</span>}
+            </dd>
           </div>
         )}
       </dl>

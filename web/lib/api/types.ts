@@ -223,6 +223,15 @@ export interface Span {
   inputTokens: number | null;
   outputTokens: number | null;
   costUsd: number | null;
+  /**
+   * The parts of `inputTokens` read from and written to the provider's prompt
+   * cache, and what the cache saved against the plain input price (negative when
+   * it wrote more than it read); null for a call that did not use the cache
+   * (docs/decisions/0042).
+   */
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  cacheSavedUsd?: number | null;
   /** What Budget Guard did to this call, as the SDK recorded it; null when it did nothing. */
   guard: SpanGuard | null;
 }
@@ -262,6 +271,10 @@ export interface CallStats {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** What the prompt cache read, wrote and saved, added up; 0 without cached calls. */
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheSavedUsd?: number;
   avgMs: number | null;
   p50Ms: number | null;
   p95Ms: number | null;
@@ -334,6 +347,14 @@ export interface ModelPrice {
   model: string;
   inputPerMTok: number;
   outputPerMTok: number;
+  /**
+   * Input read from the prompt cache, written to it at the provider's default
+   * lifetime, and at the longer one. Null: the input price applies (for a long
+   * write, the write price).
+   */
+  cacheReadPerMTok?: number | null;
+  cacheWritePerMTok?: number | null;
+  cacheWriteLongPerMTok?: number | null;
 }
 
 /** Who reads Ask Pulse questions (docs/decisions/0029): a model, or null for the dashboard's own rules. */
@@ -380,7 +401,13 @@ export interface SwapUser extends SwapTotals {
   userRef: string;
 }
 
-export interface SwapModel extends SwapTotals {
+/** Input tokens of the compared calls read from and written to the prompt cache. */
+export interface SwapCacheTokens {
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+}
+
+export interface SwapModel extends SwapTotals, SwapCacheTokens {
   provider: string;
   model: string;
   /** Calls to this model without a known price, left out of both costs. */
@@ -399,7 +426,7 @@ export interface ModelSwap {
   to: string;
   target: ModelPrice;
   source: { provider: string; model: string } | null;
-  totals: SwapTotals;
+  totals: SwapTotals & SwapCacheTokens;
   unpricedCalls: number;
   latency: { recorded: LatencyEstimate; target: LatencyEstimate };
   days: SwapDay[];

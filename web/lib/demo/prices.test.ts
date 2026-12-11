@@ -9,6 +9,9 @@ interface SeedRow {
   validFrom: string;
   inputPerMTok: number;
   outputPerMTok: number;
+  cacheReadPerMTok?: number;
+  cacheWritePerMTok?: number;
+  cacheWriteLongPerMTok?: number;
 }
 
 const seed = JSON.parse(readFileSync(new URL("../../../src/Pulse.Data/Seed/model-prices.json", import.meta.url), "utf8")) as {
@@ -28,13 +31,26 @@ describe("the demo's price list", () => {
 
     const expected = [...latest.values()]
       .sort((a, b) => (a.provider === b.provider ? (a.model < b.model ? -1 : 1) : a.provider < b.provider ? -1 : 1))
-      .map(({ provider, model, inputPerMTok, outputPerMTok }) => ({ provider, model, inputPerMTok, outputPerMTok }));
+      .map((row) => ({
+        provider: row.provider,
+        model: row.model,
+        inputPerMTok: row.inputPerMTok,
+        outputPerMTok: row.outputPerMTok,
+        cacheReadPerMTok: row.cacheReadPerMTok ?? null,
+        cacheWritePerMTok: row.cacheWritePerMTok ?? null,
+        cacheWriteLongPerMTok: row.cacheWriteLongPerMTok ?? null,
+      }));
     expect(DEMO_PRICES).toEqual(expected);
   });
 
   it("prices every model the simulator calls", () => {
     for (const [model, price] of Object.entries(PRICES)) {
-      expect(findPrice(price.provider, model)).toMatchObject({ inputPerMTok: price.input, outputPerMTok: price.output });
+      expect(findPrice(price.provider, model)).toMatchObject({
+        inputPerMTok: price.input,
+        outputPerMTok: price.output,
+        cacheReadPerMTok: price.cacheRead,
+        cacheWritePerMTok: price.cacheWrite,
+      });
     }
   });
 
@@ -55,5 +71,13 @@ describe("the demo's price list", () => {
     expect(costAt(price, 1, 1)).toBe(0.000002);
     expect(costAt(findPrice("openai", "gpt-5-nano")!, 1, 0)).toBe(0.00000005);
     expect(costAt(price, 3_000_000_000, 0)).toBe(1_200);
+  });
+
+  it("prices cached input at the cache prices, or at the input price without them", () => {
+    const sonnet = findPrice("anthropic", "claude-sonnet-4-6")!;
+    // 1,000 plain at $3, 8,000 read at $0.30, 1,000 written at $3.75, 1,000 output at $15.
+    expect(costAt(sonnet, 10_000, 1_000, 8_000, 1_000)).toBe(0.02415);
+    // gpt-4.1 has a read price ($0.50) but no write price: writes cost the input price ($2).
+    expect(costAt(findPrice("openai", "gpt-4.1")!, 10_000, 1_000, 8_000, 1_000)).toBe(0.016);
   });
 });

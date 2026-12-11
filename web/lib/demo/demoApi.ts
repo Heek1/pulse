@@ -49,7 +49,7 @@ import type {
 import {
   addUpSpend,
   BUDGET_USD,
-  costUsd,
+  cacheSavedUsd,
   DAY_MS,
   DOWNGRADES,
   findTrace,
@@ -59,6 +59,7 @@ import {
   PRICES,
   spanIdOf,
   stepContent,
+  stepCost,
   traceIdOf,
   tracesInMinute,
   type Step,
@@ -235,7 +236,7 @@ function summary(plan: TracePlan): Trace {
     outputTokens += step.outputTokens ?? 0;
     if (step.model !== null) {
       models.add(step.model);
-      cost += costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+      cost += stepCost(step);
     }
   }
 
@@ -386,7 +387,10 @@ function spansOf(plan: TracePlan): Span[] {
       model: step.model,
       inputTokens: step.inputTokens,
       outputTokens: step.outputTokens,
-      costUsd: step.model === null ? null : costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0),
+      costUsd: step.model === null ? null : stepCost(step),
+      cacheReadTokens: step.cacheReadTokens,
+      cacheWriteTokens: step.cacheWriteTokens,
+      cacheSavedUsd: cacheSavedUsd(step),
       guard:
         step.guard === null
           ? null
@@ -439,6 +443,9 @@ function exportLine(plan: TracePlan, content: boolean): object {
         inputTokens: span.inputTokens,
         outputTokens: span.outputTokens,
         costUsd: span.costUsd,
+        cacheReadTokens: span.cacheReadTokens,
+        cacheWriteTokens: span.cacheWriteTokens,
+        cacheSavedUsd: span.cacheSavedUsd,
         attributes: Object.keys(captured.attributes).length > 0 ? captured.attributes : null,
         ...(content ? { input: captured.input, output: captured.output } : {}),
       };
@@ -469,6 +476,9 @@ interface Acc {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheSavedUsd: number;
   totalMs: number;
   bins: Uint32Array;
 }
@@ -477,7 +487,19 @@ interface Acc {
 type Bucket = Map<string, Acc>;
 
 function emptyAcc(provider: string): Acc {
-  return { provider, calls: 0, errors: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, totalMs: 0, bins: new Uint32Array(BINS) };
+  return {
+    provider,
+    calls: 0,
+    errors: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cacheSavedUsd: 0,
+    totalMs: 0,
+    bins: new Uint32Array(BINS),
+  };
 }
 
 function accOf(bucket: Bucket, key: string, provider: string): Acc {
@@ -496,6 +518,9 @@ function mergeInto(target: Acc, source: Acc): void {
   target.inputTokens += source.inputTokens;
   target.outputTokens += source.outputTokens;
   target.costUsd += source.costUsd;
+  target.cacheReadTokens += source.cacheReadTokens;
+  target.cacheWriteTokens += source.cacheWriteTokens;
+  target.cacheSavedUsd += source.cacheSavedUsd;
   target.totalMs += source.totalMs;
   for (let i = 0; i < BINS; i++) {
     target.bins[i]! += source.bins[i]!;
@@ -515,6 +540,9 @@ function addCall(acc: Acc, step: Step, cost: number): void {
   acc.inputTokens += step.inputTokens ?? 0;
   acc.outputTokens += step.outputTokens ?? 0;
   acc.costUsd += cost;
+  acc.cacheReadTokens += step.cacheReadTokens ?? 0;
+  acc.cacheWriteTokens += step.cacheWriteTokens ?? 0;
+  acc.cacheSavedUsd += cacheSavedUsd(step) ?? 0;
   acc.totalMs += step.durationMs;
   acc.bins[Math.min(BINS - 1, Math.max(0, Math.floor(Math.log(Math.max(1, step.durationMs)) / LOG_RATIO)))]! += 1;
 }
@@ -563,6 +591,9 @@ function statsOf(acc: Acc): CallStats {
     inputTokens: acc.inputTokens,
     outputTokens: acc.outputTokens,
     costUsd: round(acc.costUsd, 6),
+    cacheReadTokens: acc.cacheReadTokens,
+    cacheWriteTokens: acc.cacheWriteTokens,
+    cacheSavedUsd: round(acc.cacheSavedUsd, 6),
     avgMs: acc.calls === 0 ? null : round(acc.totalMs / acc.calls, 2),
     p50Ms: percentile(acc, 0.5),
     p95Ms: percentile(acc, 0.95),
@@ -608,7 +639,7 @@ async function collect(
           into.set(at, bucket);
         }
 
-        const cost = costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+        const cost = stepCost(step);
         addCall(accOf(bucket, "", ""), step, cost);
         addCall(accOf(bucket, step.model, step.provider), step, cost);
       }
@@ -751,13 +782,26 @@ function addUsage(calls: SwapCalls, kind: "day" | "feature" | "user", key: strin
   const id = `${kind}\u0000${key}\u0000${step.provider}\u0000${step.model}`;
   let usage = calls.usage.get(id);
   if (usage === undefined) {
-    usage = { kind, key, provider: step.provider!, model: step.model!, calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    usage = {
+      kind,
+      key,
+      provider: step.provider!,
+      model: step.model!,
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0,
+    };
     calls.usage.set(id, usage);
   }
 
   usage.calls += 1;
   usage.inputTokens += step.inputTokens ?? 0;
   usage.outputTokens += step.outputTokens ?? 0;
+  usage.cacheReadTokens += step.cacheReadTokens ?? 0;
+  usage.cacheWriteTokens += step.cacheWriteTokens ?? 0;
   usage.costUsd += cost;
 }
 
@@ -770,6 +814,8 @@ function mergeSwapCalls(target: SwapCalls, source: SwapCalls): void {
       into.calls += usage.calls;
       into.inputTokens += usage.inputTokens;
       into.outputTokens += usage.outputTokens;
+      into.cacheReadTokens += usage.cacheReadTokens;
+      into.cacheWriteTokens += usage.cacheWriteTokens;
       into.costUsd += usage.costUsd;
     }
   }
@@ -797,7 +843,7 @@ async function collectSwap(from: number, to: number, now: number, into: SwapCall
           continue;
         }
 
-        const cost = costUsd(step.model, step.inputTokens ?? 0, step.outputTokens ?? 0);
+        const cost = stepCost(step);
         addCall(accOf(into.latency, step.model, step.provider), step, cost);
         if (step.inputTokens !== null || step.outputTokens !== null) {
           addUsage(into, "day", iso(Math.floor(startMs / DAY_MS) * DAY_MS).slice(0, 10), step, cost);

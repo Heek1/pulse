@@ -27,6 +27,7 @@ import {
   type ModelsView,
 } from "@/lib/metrics";
 import { modelColor } from "@/lib/modelColor";
+import { cacheSavingText, cacheUse } from "@/lib/promptCache";
 import { RANGES, tracesHref, windowFor } from "@/lib/traceFilters";
 import { useQuery } from "@/lib/useQuery";
 import styles from "./models.module.css";
@@ -187,6 +188,7 @@ function Models({
   const charted = chartedModels(data);
   const selected = selectedModel(charted, view);
   const totals = selected?.totals ?? data.totals;
+  const cache = cacheUse(totals);
   const grid = bucketGrid(data.from, data.to, data.interval, selected?.series ?? data.series);
   const times = grid.map((b) => b.at);
   const step = INTERVAL_MS[data.interval];
@@ -238,6 +240,15 @@ function Models({
             {formatCount(totals.inputTokens)} <span className="muted">/</span> {formatCount(totals.outputTokens)}
           </dd>
         </div>
+        {cache && (
+          <div className={styles.wideStat}>
+            <dt>Prompt cache</dt>
+            <dd className="num">
+              {cacheSavingText(cache) ?? "no difference"}{" "}
+              <span className="muted">({formatPercent(cache.read / Math.max(1, totals.inputTokens))} of input read)</span>
+            </dd>
+          </div>
+        )}
       </dl>
 
       <Section
