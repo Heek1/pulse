@@ -1,6 +1,6 @@
 # 0030. OTLP/HTTP ingest with the GenAI semantic conventions
 
-- **Status:** accepted
+- **Status:** accepted; the refusal of gRPC is replaced by [0043](0043-otlp-over-grpc.md)
 - **Date:** 2026-12-07
 
 ## Context

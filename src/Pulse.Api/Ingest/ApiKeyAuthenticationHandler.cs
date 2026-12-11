@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
+using Pulse.Core.Otlp;
 using Pulse.Data.ApiKeys;
 using Pulse.Data.Redis;
 
@@ -68,6 +69,21 @@ internal sealed class ApiKeyAuthenticationHandler(
 
     protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
     {
+        // A gRPC client reads the outcome from grpc-status, not from the HTTP status.
+        if (Request.Path.Equals(GrpcWire.ExportPath, StringComparison.OrdinalIgnoreCase) && GrpcWire.IsGrpc(Request.ContentType))
+        {
+            if (Context.Features.Get<AuthenticationThrottled>() is { } wait)
+            {
+                OtlpGrpcEndpoint.Fail(Context, GrpcWire.ResourceExhausted, "Too many failed authentications from this address.", wait.RetryAfter);
+            }
+            else
+            {
+                OtlpGrpcEndpoint.Fail(Context, GrpcWire.Unauthenticated, "Send a Pulse project API key: 'authorization: Bearer pk_...'.");
+            }
+
+            return;
+        }
+
         if (Context.Features.Get<AuthenticationThrottled>() is { } throttled)
         {
             await IngestProblems.WriteAsync(Context, IngestProblems.TooManyAuthFailures(), throttled.RetryAfter);

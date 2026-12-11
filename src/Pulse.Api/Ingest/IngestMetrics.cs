@@ -12,6 +12,7 @@ internal sealed class IngestMetrics
 {
     public const string Pulse = "pulse";
     public const string Otlp = "otlp";
+    public const string OtlpGrpc = "otlp_grpc";
 
     private readonly Counter<long> _accepted;
     private readonly Counter<long> _rejected;
@@ -27,7 +28,7 @@ internal sealed class IngestMetrics
     }
 
     /// <summary>Counts spans queued for storage.</summary>
-    /// <param name="protocol"><see cref="Pulse"/> for <c>/v1/spans</c>, <see cref="Otlp"/> for <c>/v1/traces</c>.</param>
+    /// <param name="protocol"><see cref="Pulse"/> for <c>/v1/spans</c>, <see cref="Otlp"/> for <c>/v1/traces</c>, <see cref="OtlpGrpc"/> for OTLP over gRPC.</param>
     /// <param name="spans">How many.</param>
     public void Accepted(string protocol, int spans)
     {
@@ -38,11 +39,13 @@ internal sealed class IngestMetrics
     }
 
     /// <summary>Counts spans an OTLP request carried but Pulse did not keep (partial success).</summary>
-    public void Rejected(int spans)
+    /// <param name="protocol"><see cref="Otlp"/> or <see cref="OtlpGrpc"/>.</param>
+    /// <param name="spans">How many.</param>
+    public void Rejected(string protocol, int spans)
     {
         if (spans > 0)
         {
-            _rejected.Add(spans, new KeyValuePair<string, object?>("pulse.ingest.protocol", Otlp));
+            _rejected.Add(spans, new KeyValuePair<string, object?>("pulse.ingest.protocol", protocol));
         }
     }
 }

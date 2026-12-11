@@ -130,8 +130,16 @@ services:
       # Proxies in front of the API whose X-Forwarded-For is believed
       # (docs/decisions/0038); empty, the connection's address counts.
       Pulse__ForwardedHeaders__TrustedProxies: ${PULSE_TRUSTED_PROXIES:-}
+      # OTLP over gRPC on its own HTTP/2 port (docs/decisions/0043). Endpoints
+      # set here replace ASPNETCORE_HTTP_PORTS, so 8080 is listed too and the
+      # port variable is cleared, which keeps Kestrel from warning about it.
+      ASPNETCORE_HTTP_PORTS: ""
+      Kestrel__Endpoints__Http__Url: http://+:8080
+      Kestrel__Endpoints__OtlpGrpc__Url: http://+:4317
+      Kestrel__Endpoints__OtlpGrpc__Protocols: Http2
     ports:
       - "127.0.0.1:${PULSE_API_PORT:-8080}:8080"
+      - "127.0.0.1:${PULSE_OTLP_GRPC_PORT:-4317}:4317"
 
   worker:
     <<: *pulse-service

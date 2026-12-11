@@ -89,7 +89,7 @@ flowchart LR
 | **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background, never waits for it, and fails open unless `guard_on_error="closed"` (Python) or `guardOnError: "closed"` (TypeScript) | ✅ API and Python SDK (M5); TypeScript SDK (0.3.0, decision 0032) |
 | **S** | Key embedded in client-side code (browser) | Both SDK READMEs say keys belong on servers, and the TypeScript SDK targets Node.js, not browsers (decision 0032); a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else; a leaked key is revoked in the project's settings and stops at once (decision 0037) | ✅ M6 |
 
-### 4.2 Ingest API (`POST /v1/spans`, `POST /v1/traces`, `GET /v1/guard`)
+### 4.2 Ingest API (`POST /v1/spans`, `POST /v1/traces`, `GET /v1/guard`, OTLP over gRPC)
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
@@ -101,6 +101,9 @@ flowchart LR
 | **I** | Error messages reveal internals | Problem-details errors with stable codes, no stack traces; health endpoints expose status only | ✅ health (M0), ingest (M1) |
 | **D** | Oversized or compressed-bomb batches exhaust memory | ≤ 1 MB compressed and decompressed, ≤ 500 spans, streaming decompression with a hard limit, per-field size caps, unknown fields rejected | ✅ M1 (decision 0010) |
 | **D** | Crafted OTLP protobuf (lengths past the end, deep nesting, huge counts) crashes or exhausts the parser | Hand-written reader over a bounded buffer: every length checked against what remains, groups and unknown wire types refused, 4 MiB before and after gzip, ≤ 2,000 spans, ≤ 128 attributes and events per span, values nested ≤ 8 deep; malformed input is `400`; tested with truncated and malformed bodies (decision 0030, `OtlpTracesTests`) | ✅ M6 |
+| **D** | Crafted gRPC framing (a length past 4 MiB, several messages, a compressed flag without an encoding, a gzip bomb) exhausts memory | The declared length is checked before the message is read, the body may not exceed 4 MiB and two prefixes, gzip is read through a hard 4 MiB limit, a call carries one message, then the same protobuf reader; bad framing is `INVALID_ARGUMENT` (decision 0043, `OtlpGrpcIngestTests`, `GrpcWireTests`) | ✅ after 1.0 |
+| **S** | The gRPC port skips authentication or the rate limits | It is the same application on a second Kestrel endpoint: the same middleware, `ApiKeyAuthenticationHandler`, `Ingest` policy and token buckets; other routes answer there with their own authentication too. A failed key is `UNAUTHENTICATED`, throttling `RESOURCE_EXHAUSTED` (decision 0043, `OtlpGrpcIngestTests`) | ✅ after 1.0 |
+| **D** | HTTP/2 abuse on the gRPC port (stream floods, rapid reset, large header lists) | Kestrel's HTTP/2 limits on concurrent streams and header sizes, and its defence against rapid reset; Compose binds the port to 127.0.0.1, and beyond one machine it sits behind the operator's TLS proxy (decision 0043) | ✅ after 1.0 |
 | **T** | OTLP spans claim another project through resource attributes | As for `/v1/spans`: the project comes only from the key; attributes are data and never select a project | ✅ M6 (decision 0030) |
 | **D** | Flood from one key or IP | Redis token bucket per key and per IP, `429` + `Retry-After` | ✅ M1 (decision 0010) |
 | **D** | Workers fall behind, stream grows without bound | Stream length limit → `429` backpressure (SDK keeps the batch and retries) | ✅ M1 (decision 0010) |

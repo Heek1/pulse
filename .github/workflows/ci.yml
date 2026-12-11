@@ -185,6 +185,14 @@ jobs:
             test "$(jq -r .status <<<"$body")" = Healthy
           done
 
+      - name: The OTLP gRPC port answers over HTTP/2
+        run: |
+          # Without a key, a trailers-only UNAUTHENTICATED (docs/decisions/0043).
+          url=http://127.0.0.1:4317/opentelemetry.proto.collector.trace.v1.TraceService/Export
+          headers=$(curl -sS --http2-prior-knowledge -o /dev/null -D - -X POST -H 'Content-Type: application/grpc' -H 'TE: trailers' --data-binary @/dev/null "$url")
+          echo "$headers"
+          grep -qi '^grpc-status: 16' <<<"$headers"
+
       - name: A span sent to the API is stored by the worker
         run: |
           key=$(docker compose exec -T worker /app/pulse create-key --project smoke)

@@ -26,8 +26,8 @@ stored by the same path and feed themselves. Metrics describe storage instead.
 
 | Instrument | What it counts |
 |---|---|
-| `pulse.ingest.spans` | Spans accepted and queued, by `pulse.ingest.protocol` (`pulse` or `otlp`) |
-| `pulse.ingest.spans.rejected` | Spans left out of an accepted OTLP request |
+| `pulse.ingest.spans` | Spans accepted and queued, by `pulse.ingest.protocol` (`pulse`, `otlp`, or `otlp_grpc` for OTLP over gRPC) |
+| `pulse.ingest.spans.rejected` | Spans left out of an accepted OTLP request, by `pulse.ingest.protocol` |
 | `pulse.worker.spans` | Spans read from the stream, by `pulse.outcome` (`stored`, `duplicate`, `expired`) |
 | `pulse.worker.batch.duration` | Seconds to store one batch in PostgreSQL |
 | `pulse.worker.dead_letters` | Stream entries the workers could not store, by `pulse.outcome`: `stored` (kept for the project), `over_limit` (only counted: the project has 1,000) or `no_project` (logged and dropped) |
@@ -46,7 +46,7 @@ Pulse reads the standard OpenTelemetry variables, on the API and the worker alik
 | Variable | Effect |
 |---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL of the OTLP receiver. Setting it turns telemetry on. |
-| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` (what Pulse itself accepts) or `grpc`. The Compose file defaults to `http/protobuf`. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` or `grpc`; Pulse itself accepts both, gRPC on port 4317. The Compose file defaults to `http/protobuf`. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Headers for every export, such as `Authorization=Bearer pk_...`. Treat it as a secret. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `..._METRICS_ENDPOINT` | Turn on, and point, one signal only. |
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `none` turns that signal off. |

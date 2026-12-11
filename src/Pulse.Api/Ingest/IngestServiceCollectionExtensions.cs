@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication;
+using Pulse.Core.Otlp;
 
 namespace Pulse.Api.Ingest;
 
@@ -39,6 +40,9 @@ internal static class IngestServiceCollectionExtensions
         endpoints.MapPost(OtlpEndpoint.Path, OtlpEndpoint.HandleAsync)
             .RequireAuthorization(Policy)
             .WithName("IngestOtlpTraces");
+        endpoints.MapPost(GrpcWire.ExportPath, OtlpGrpcEndpoint.HandleAsync)
+            .RequireAuthorization(Policy)
+            .WithName("IngestOtlpGrpcTraces");
         endpoints.MapGet(GuardEndpoint.Path, GuardEndpoint.HandleAsync)
             .RequireAuthorization(Policy)
             .WithName("GetGuardState");
