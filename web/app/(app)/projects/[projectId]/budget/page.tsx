@@ -149,7 +149,8 @@ function BudgetBody({ projectId, owner, organization }: { projectId: string; own
       <p className={styles.note}>
         Days and months are UTC. Spend is the cost of the model calls Pulse could price, a few seconds behind the calls. The SDK
         reads where spend stands every 30 seconds and never waits for Pulse: if it cannot be reached, calls run as asked unless
-        the app sets <code>guard_on_error=&quot;closed&quot;</code>. Changes to the budget are recorded in the{" "}
+        the app sets <code>guard_on_error=&quot;closed&quot;</code> (Python) or <code>guardOnError: &quot;closed&quot;</code>{" "}
+        (TypeScript). Changes to the budget are recorded in the{" "}
         <Link href={`/organizations/${organization.id}#audit`}>audit log of {organization.name}</Link>.{" "}
         <a href={SDK_GUARD_DOCS}>How Budget Guard works</a>
       </p>

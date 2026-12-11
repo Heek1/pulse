@@ -5,9 +5,12 @@
  * property path of its main method), and a transparent proxy intercepts only the
  * methods listed for that shape; everything else reaches the real client
  * untouched. The proxy never throws because of Pulse: if recording fails, the
- * call still runs and returns exactly what the provider SDK returned.
+ * call still runs and returns exactly what the provider SDK returned. Budget
+ * Guard is the one deliberate exception: its `block` policy rejects the call
+ * with `BudgetExceeded`, and `downgrade` sends it to a cheaper model.
  */
 
+import { annotate, type Decision } from "./guard.js";
 import { log } from "./log.js";
 import type { Span } from "./span.js";
 import type { Tracer } from "./tracer.js";
@@ -227,8 +230,23 @@ function rewrapping(method: AnyFunction, target: object, router: Router): AnyFun
 
 function instrument(method: AnyFunction, target: object, operation: Operation, router: Router): AnyFunction {
   return (...args: unknown[]) => {
-    const params = isObject(args[0]) ? (args[0] as Record<string, unknown>) : {};
-    const call = start(operation, router, params);
+    let params = isObject(args[0]) ? (args[0] as Record<string, unknown>) : {};
+    const decision = decide(router, params);
+    if (decision?.model !== undefined && isObject(args[0])) {
+      params = { ...params, model: decision.model };
+      args = [params, ...args.slice(1)];
+    }
+
+    const call = start(operation, router, params, decision);
+    if (decision?.error !== undefined) {
+      if (call !== null) {
+        end(call, decision.error);
+      }
+
+      // Every routed method returns a promise, so the refusal arrives the same way.
+      return Promise.reject(decision.error);
+    }
+
     let result: unknown;
     try {
       result = Reflect.apply(method, target, args);
@@ -248,7 +266,22 @@ function instrument(method: AnyFunction, target: object, operation: Operation, r
   };
 }
 
-function start(operation: Operation, router: Router, params: Readonly<Record<string, unknown>>): Call | null {
+/** What Budget Guard does to this call; `null` when it runs as asked (or the guard fails). */
+function decide(router: Router, params: Readonly<Record<string, unknown>>): Decision | null {
+  try {
+    const guard = router.tracer().guard;
+    if (guard === null) {
+      return null;
+    }
+
+    return guard.decide(router.provider, typeof params.model === "string" ? params.model : null);
+  } catch (error) {
+    log.warn("Budget Guard could not decide on a call; it runs as asked", error);
+    return null;
+  }
+}
+
+function start(operation: Operation, router: Router, params: Readonly<Record<string, unknown>>, decision: Decision | null): Call | null {
   try {
     const tracer = router.tracer();
     if (!tracer.recording) {
@@ -264,6 +297,10 @@ function start(operation: Operation, router: Router, params: Readonly<Record<str
     operation.request(span, params);
     if (span.model) {
       span.name = `${operation.name} ${span.model}`;
+    }
+
+    if (decision !== null) {
+      annotate(span, decision);
     }
 
     return { tracer, span, operation, started: performance.now() };
