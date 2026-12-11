@@ -56,3 +56,20 @@ only stages a release: it goes live when a maintainer approves it with 2FA
    `npm stage list pulse-llm`), check that its SHASUM is the one the build
    job's *Pack* step printed, and approve it with 2FA. Until then nobody can
    install it; `npm stage reject` removes a staged version instead.
+
+## When a publish job fails
+
+Both registries record a provenance signature in Rekor, sigstore's public
+transparency log. When Rekor refuses new entries, the job fails with
+`error creating tlog entry` before anything is uploaded. The npm job retries
+this itself, six times a minute apart; the PyPI job does not.
+
+If the job still fails, check [status.sigstore.dev](https://status.sigstore.dev).
+Once Rekor works again, re-run only the failed job and approve it once more:
+
+```bash
+gh run rerun <run id> --failed
+```
+
+A re-run uses the workflow from the tagged commit, so a fix to the workflow
+reaches only the next version.

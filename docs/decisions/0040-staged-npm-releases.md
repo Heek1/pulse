@@ -44,3 +44,9 @@ the workflow's `npm publish` would be refused.
   workflow; it also validates the trusted publisher, which npm expires if it is
   not used within two days. The run for 0.1.1 stopped before it reached npm,
   because npm read the tarball path without `./` as a GitHub repository.
+- On 2026-12-11 the TypeScript SDK 0.2.0 run failed three times after
+  approval: Rekor, which records the provenance signature, refused new entries
+  during a sigstore incident. The job now retries that error up to six times a
+  minute apart, so one approval survives a short outage. Each attempt signs
+  afresh, so a retry cannot collide with an entry an earlier attempt left in
+  the log.
