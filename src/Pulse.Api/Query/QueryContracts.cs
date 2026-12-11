@@ -90,6 +90,9 @@ internal sealed record SpanView(
     int? InputTokens,
     int? OutputTokens,
     decimal? CostUsd,
+    int? CacheReadTokens,
+    int? CacheWriteTokens,
+    decimal? CacheSavedUsd,
     SpanGuard? Guard)
 {
     public static SpanView From(Placed<SpanSummary> placed)
@@ -111,6 +114,9 @@ internal sealed record SpanView(
             span.InputTokens,
             span.OutputTokens,
             span.CostUsd,
+            span.CacheReadTokens,
+            span.CacheWriteTokens,
+            span.CacheSavedUsd,
             span.Guard);
     }
 }
@@ -121,7 +127,17 @@ internal sealed record SpanContentView(string SpanId, JsonElement? Input, JsonEl
 
 /// <summary>Model-call measures of a window or of one bucket.</summary>
 internal sealed record StatsView(
-    long Calls, long Errors, long InputTokens, long OutputTokens, decimal CostUsd, double? AvgMs, double? P50Ms, double? P95Ms)
+    long Calls,
+    long Errors,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    decimal CacheSavedUsd,
+    double? AvgMs,
+    double? P50Ms,
+    double? P95Ms)
 {
     public static StatsView From(CallStats stats) => new(
         stats.Calls,
@@ -129,6 +145,9 @@ internal sealed record StatsView(
         stats.InputTokens,
         stats.OutputTokens,
         stats.CostUsd,
+        stats.CacheReadTokens,
+        stats.CacheWriteTokens,
+        stats.CacheSavedUsd,
         Milliseconds(stats.AvgMs),
         Milliseconds(stats.P50Ms),
         Milliseconds(stats.P95Ms));
@@ -180,10 +199,24 @@ internal sealed record PrivacyMetricsView(
         [.. report.SpanNames.Select(n => new PrivacySpanNameView(n.Name, n.Masked, n.Kinds))]);
 }
 
-/// <summary>A model's list price now.</summary>
-internal sealed record PriceView(string Provider, string Model, decimal InputPerMTok, decimal OutputPerMTok)
+/// <summary>A model's list price now; a cache price is <c>null</c> when the input price applies (docs/decisions/0042).</summary>
+internal sealed record PriceView(
+    string Provider,
+    string Model,
+    decimal InputPerMTok,
+    decimal OutputPerMTok,
+    decimal? CacheReadPerMTok,
+    decimal? CacheWritePerMTok,
+    decimal? CacheWriteLongPerMTok)
 {
-    public static PriceView From(ModelPricePoint price) => new(price.Provider, price.Model, price.InputPerMTok, price.OutputPerMTok);
+    public static PriceView From(ModelPricePoint price) => new(
+        price.Provider,
+        price.Model,
+        price.InputPerMTok,
+        price.OutputPerMTok,
+        price.CacheReadPerMTok,
+        price.CacheWritePerMTok,
+        price.CacheWriteLongPerMTok);
 }
 
 /// <summary>Every model Pulse can price, with its price at <see cref="At"/>.</summary>
@@ -191,7 +224,14 @@ internal sealed record PriceListView(DateTimeOffset At, IReadOnlyList<PriceView>
 
 internal sealed record ModelRefView(string Provider, string Model);
 
-internal sealed record SwapTotalsView(long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
+internal sealed record SwapTotalsView(
+    long Calls,
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    decimal RecordedCostUsd,
+    decimal SimulatedCostUsd);
 
 internal sealed record SwapDayView(string Day, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
 
@@ -200,7 +240,16 @@ internal sealed record SwapFeatureView(string? Name, long Calls, long InputToken
 internal sealed record SwapUserView(string UserRef, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
 
 internal sealed record SwapModelView(
-    string Provider, string Model, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd, long UnpricedCalls);
+    string Provider,
+    string Model,
+    long Calls,
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    decimal RecordedCostUsd,
+    decimal SimulatedCostUsd,
+    long UnpricedCalls);
 
 internal sealed record LatencyView(long Calls, double? P50Ms, double? P95Ms)
 {
@@ -232,14 +281,29 @@ internal sealed record ModelSwapView(
         PriceView.From(result.Target),
         source is { } s ? new ModelRefView(s.Provider, s.Model) : null,
         new SwapTotalsView(
-            result.Totals.Calls, result.Totals.InputTokens, result.Totals.OutputTokens, result.Totals.RecordedCostUsd, result.Totals.SimulatedCostUsd),
+            result.Totals.Calls,
+            result.Totals.InputTokens,
+            result.Totals.OutputTokens,
+            result.Totals.CacheReadTokens,
+            result.Totals.CacheWriteTokens,
+            result.Totals.RecordedCostUsd,
+            result.Totals.SimulatedCostUsd),
         result.UnpricedCalls,
         new SwapLatencyView(LatencyView.From(result.RecordedLatency), LatencyView.From(result.TargetLatency)),
         [.. result.Days.Select(l => new SwapDayView(l.Key!, l.Calls, l.InputTokens, l.OutputTokens, l.RecordedCostUsd, l.SimulatedCostUsd))],
         [.. result.Features.Select(l => new SwapFeatureView(l.Key, l.Calls, l.InputTokens, l.OutputTokens, l.RecordedCostUsd, l.SimulatedCostUsd))],
         [.. result.Users.Select(l => new SwapUserView(l.Key!, l.Calls, l.InputTokens, l.OutputTokens, l.RecordedCostUsd, l.SimulatedCostUsd))],
         [.. result.Models.Select(m => new SwapModelView(
-            m.Provider, m.Model, m.Calls, m.InputTokens, m.OutputTokens, m.RecordedCostUsd, m.SimulatedCostUsd, m.UnpricedCalls))]);
+            m.Provider,
+            m.Model,
+            m.Calls,
+            m.InputTokens,
+            m.OutputTokens,
+            m.CacheReadTokens,
+            m.CacheWriteTokens,
+            m.RecordedCostUsd,
+            m.SimulatedCostUsd,
+            m.UnpricedCalls))]);
 }
 
 /// <summary>A parsed model swap request: the target is looked up in the price table afterwards.</summary>

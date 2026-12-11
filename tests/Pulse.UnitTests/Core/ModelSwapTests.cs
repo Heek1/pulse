@@ -109,6 +109,29 @@ public sealed class ModelSwapTests
         unseen.TargetLatency.ShouldBe(new LatencyEstimate(0, null, null));
     }
 
+    [Fact]
+    public void PricesCachedInputAtTheTargetsCachePrices()
+    {
+        // Claude Sonnet 4.6: $3 input, $15 output, reads $0.30, writes $3.75 (the 1-hour price is not used).
+        var sonnet = new ModelPricePoint("anthropic", "claude-sonnet-4-6", Jan2025, 3.00m, 15.00m, 0.30m, 3.75m, 6.00m);
+        var cached = Usage("2026-12-05", "openai", "gpt-4.1", calls: 10, input: 1_000_000, output: 10_000, recorded: 1.18m) with
+        {
+            CacheReadTokens = 800_000,
+            CacheWriteTokens = 100_000,
+        };
+        var usage = new SwapUsageReport([cached], [], [], []);
+
+        var result = ModelSwap.Simulate(sonnet, null, usage, Prices, Now);
+
+        // 100,000 plain × $3 + 800,000 read × $0.30 + 100,000 written × $3.75 + 10,000 output × $15, per million.
+        result.Totals.SimulatedCostUsd.ShouldBe(1.065m);
+        (result.Totals.CacheReadTokens, result.Totals.CacheWriteTokens).ShouldBe((800_000L, 100_000L));
+        result.Models.ShouldHaveSingleItem().SimulatedCostUsd.ShouldBe(1.065m);
+
+        // gpt-4.1-mini has no cache prices: cached input costs its input price.
+        ModelSwap.Simulate(Mini, null, usage, Prices, Now).Totals.SimulatedCostUsd.ShouldBe(0.416m);
+    }
+
     private static SwapUsage Usage(
         string? key, string provider, string model, long calls, long input, long output, decimal recorded, long unpriced = 0) =>
         new(key, provider, model, calls, input, output, recorded, unpriced);

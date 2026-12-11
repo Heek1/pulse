@@ -6,10 +6,20 @@ namespace Pulse.Core.Simulation;
 /// <summary>
 /// Model calls of one group (a day, a feature or a user) on one source model.
 /// Token counts and the recorded cost cover only calls whose cost Pulse knows;
-/// the others are counted in <see cref="UnpricedCalls"/>.
+/// the others are counted in <see cref="UnpricedCalls"/>. The cache counts are
+/// parts of <see cref="InputTokens"/> (docs/decisions/0042).
 /// </summary>
 public sealed record SwapUsage(
-    string? Key, string Provider, string Model, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, long UnpricedCalls);
+    string? Key,
+    string Provider,
+    string Model,
+    long Calls,
+    long InputTokens,
+    long OutputTokens,
+    decimal RecordedCostUsd,
+    long UnpricedCalls,
+    long CacheReadTokens = 0,
+    long CacheWriteTokens = 0);
 
 /// <summary>How many calls a model answered in the window, and its latency histogram.</summary>
 public sealed record ObservedLatency(string Provider, string Model, long Calls, IReadOnlyList<int> Histogram);
@@ -22,11 +32,28 @@ public sealed record SwapUsageReport(
     IReadOnlyList<ObservedLatency> Latency);
 
 /// <summary>What a group's priced calls cost, and what they would have cost on the target model.</summary>
-public sealed record SwapLine(string? Key, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd);
+public sealed record SwapLine(
+    string? Key,
+    long Calls,
+    long InputTokens,
+    long OutputTokens,
+    decimal RecordedCostUsd,
+    decimal SimulatedCostUsd,
+    long CacheReadTokens = 0,
+    long CacheWriteTokens = 0);
 
 /// <summary>One source model's calls, and how many of them had no known cost.</summary>
 public sealed record SwapModel(
-    string Provider, string Model, long Calls, long InputTokens, long OutputTokens, decimal RecordedCostUsd, decimal SimulatedCostUsd, long UnpricedCalls);
+    string Provider,
+    string Model,
+    long Calls,
+    long InputTokens,
+    long OutputTokens,
+    decimal RecordedCostUsd,
+    decimal SimulatedCostUsd,
+    long UnpricedCalls,
+    long CacheReadTokens = 0,
+    long CacheWriteTokens = 0);
 
 /// <summary>Median and p95 latency of <see cref="Calls"/> observed calls; <c>null</c> without calls.</summary>
 public sealed record LatencyEstimate(long Calls, double? P50Ms, double? P95Ms)
@@ -61,7 +88,9 @@ public sealed record ModelSwapResult(
 /// <summary>
 /// The Model Swap Simulator (docs/decisions/0022): re-prices the recorded token
 /// counts of model calls at another model's price. Only calls whose cost Pulse
-/// recorded are compared, so both sides cover the same calls. The target's
+/// recorded are compared, so both sides cover the same calls. Cached input is
+/// priced at the target's cache prices, as if it hit the cache as often, and
+/// every write at its default-lifetime price (docs/decisions/0042). The target's
 /// latency is estimated from its own calls in the same project and window.
 /// </summary>
 public static class ModelSwap
@@ -79,15 +108,21 @@ public static class ModelSwap
         var days = Lines(target, usage.Days).OrderBy(l => l.Key, StringComparer.Ordinal).ToList();
         var models = usage.Days
             .GroupBy(u => (u.Provider, u.Model))
-            .Select(g => new SwapModel(
-                g.Key.Provider,
-                g.Key.Model,
-                g.Sum(u => u.Calls),
-                g.Sum(u => u.InputTokens),
-                g.Sum(u => u.OutputTokens),
-                g.Sum(u => u.RecordedCostUsd),
-                target.CostOf(g.Sum(u => u.InputTokens), g.Sum(u => u.OutputTokens)),
-                g.Sum(u => u.UnpricedCalls)))
+            .Select(g =>
+            {
+                var line = Line(target, null, g);
+                return new SwapModel(
+                    g.Key.Provider,
+                    g.Key.Model,
+                    line.Calls,
+                    line.InputTokens,
+                    line.OutputTokens,
+                    line.RecordedCostUsd,
+                    line.SimulatedCostUsd,
+                    g.Sum(u => u.UnpricedCalls),
+                    line.CacheReadTokens,
+                    line.CacheWriteTokens);
+            })
             .OrderByDescending(m => m.RecordedCostUsd)
             .ThenBy(m => m.Provider, StringComparer.Ordinal)
             .ThenBy(m => m.Model, StringComparer.Ordinal)
@@ -116,7 +151,7 @@ public static class ModelSwap
 
     private static SwapLine Line(ModelPricePoint target, string? key, IEnumerable<SwapUsage> usage)
     {
-        long calls = 0, input = 0, output = 0;
+        long calls = 0, input = 0, output = 0, read = 0, written = 0;
         decimal recorded = 0;
         foreach (var u in usage)
         {
@@ -124,9 +159,12 @@ public static class ModelSwap
             input += u.InputTokens;
             output += u.OutputTokens;
             recorded += u.RecordedCostUsd;
+            read += u.CacheReadTokens;
+            written += u.CacheWriteTokens;
         }
 
-        return new SwapLine(key, calls, input, output, recorded, target.CostOf(input, output));
+        var simulated = target.CostOf(input, output, new CacheUsage(read, written, 0)).Cost;
+        return new SwapLine(key, calls, input, output, recorded, simulated, read, written);
     }
 
     private static List<SwapLine> Costliest(IEnumerable<SwapLine> lines) =>
