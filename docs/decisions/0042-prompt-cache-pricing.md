@@ -85,7 +85,7 @@ and nothing read them.
   current models; existing rows are never edited. Models whose provider no
   longer lists a cached price (`gpt-4.1-nano`, `o4-mini`) get none. Gemini 3.6
   and 3.8 Flash have a second row from 2027-01-01, when their prices double.
-- **The SDKs (0.2.0)** send the attributes above. For Anthropic `inputTokens`
+- **The SDKs** (Python 0.2.0, TypeScript 0.2.1) send the attributes above. For Anthropic `inputTokens`
   becomes `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`,
   the whole prompt Anthropic bills for; OpenAI and Google already count it that
   way. Against an older Pulse server an updated SDK still works: cached input is
@@ -95,7 +95,7 @@ and nothing read them.
 
 - An app that caches sees the cost it is billed, and how much the cache saved
   or cost, per call and per model.
-- Anthropic spans from SDK 0.2.0 show larger input counts than from SDK 0.1,
+- Anthropic spans from these SDK versions show larger input counts than from SDK 0.1,
   because cached input is now counted.
 - Not modelled: Google's per-hour storage price for explicit caches, the higher
   prices above a context length (Gemini Pro above 200K tokens, OpenAI above

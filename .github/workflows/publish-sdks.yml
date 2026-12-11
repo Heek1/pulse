@@ -160,7 +160,7 @@ jobs:
     name: Publish the TypeScript SDK to npm
     needs: typescript-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: npm
       url: https://www.npmjs.com/package/pulse-llm
@@ -192,5 +192,28 @@ jobs:
       # "Staged Packages" (docs/RELEASING.md). Provenance is the same as for
       # a direct publish. The path starts with ./ because npm reads
       # "package/pulse-llm-x.tgz" as a GitHub repository and runs git.
+      #
+      # Rekor, sigstore's public log that records the provenance signature,
+      # sometimes refuses new entries for a while; on 2026-12-11 it failed
+      # three approved runs in a row. Those errors are retried, up to six
+      # attempts a minute apart. Each attempt signs afresh, so it cannot
+      # collide with an entry an earlier attempt left in the log. Any other
+      # error fails the job at once.
       - name: Stage with trusted publishing and provenance
-        run: npm stage publish ./package/pulse-llm-*.tgz --access public --provenance --ignore-scripts
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/npm-stage.log"
+          for attempt in 1 2 3 4 5 6; do
+            if npm stage publish ./package/pulse-llm-*.tgz --access public --provenance --ignore-scripts 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -qE 'TLOG_(CREATE|FETCH)_ENTRY_ERROR' "$log"; then
+              exit 1
+            fi
+            if [ "$attempt" -lt 6 ]; then
+              echo "::warning::Attempt $attempt: sigstore's transparency log refused the provenance entry. Retrying in 60 seconds."
+              sleep 60
+            fi
+          done
+          echo "::error::sigstore's transparency log refused the provenance entry 6 times. Check https://status.sigstore.dev and re-run this job."
+          exit 1
