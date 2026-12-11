@@ -75,6 +75,18 @@ def _set(span: Span, key: str, value: Any) -> None:
         span.set_attribute(key, value)
 
 
+CACHE_READ = "gen_ai.usage.cache_read.input_tokens"
+CACHE_WRITE = "gen_ai.usage.cache_creation.input_tokens"
+CACHE_WRITE_LONG = "pulse.usage.cache_creation.long_input_tokens"
+
+
+def _cache(span: Span, *, read: Any, written: Any = None, written_long: Any = None) -> None:
+    """Prompt-cache counts, each a part of the span's input tokens; Pulse prices them at the cache rates."""
+    _set(span, CACHE_READ, _int(read))
+    _set(span, CACHE_WRITE, _int(written))
+    _set(span, CACHE_WRITE_LONG, _int(written_long))
+
+
 def _parameters(span: Span, source: Any, names: Mapping[str, str]) -> None:
     for key, attribute in names.items():
         _set(span, attribute, get(source, key))
@@ -123,9 +135,19 @@ def _openai_chat_request(span: Span, kwargs: Mapping[str, Any]) -> None:
     _parameters(span, kwargs, _OPENAI_PARAMETERS)
 
 
+def _openai_cache(span: Span, details: Any) -> None:
+    """OpenAI counts cached tokens inside its input count, as the attributes expect."""
+    _cache(
+        span,
+        read=get(details, "cached_tokens"),
+        written=get(details, "cache_write_tokens"),
+        written_long=get(details, "cache_write_tokens_details", "ttl_12h_tokens"),
+    )
+
+
 def _openai_usage(span: Span, usage: Any) -> None:
     span.set_usage(_int(get(usage, "prompt_tokens")), _int(get(usage, "completion_tokens")))
-    _set(span, "pulse.usage.cache_read_tokens", get(usage, "prompt_tokens_details", "cached_tokens"))
+    _openai_cache(span, get(usage, "prompt_tokens_details"))
     _set(span, "pulse.usage.reasoning_tokens", get(usage, "completion_tokens_details", "reasoning_tokens"))
 
 
@@ -209,7 +231,7 @@ def _openai_responses_response(span: Span, response: Any) -> None:
     _set(span, "gen_ai.response.id", get(response, "id"))
     usage = get(response, "usage")
     span.set_usage(_int(get(usage, "input_tokens")), _int(get(usage, "output_tokens")))
-    _set(span, "pulse.usage.cache_read_tokens", get(usage, "input_tokens_details", "cached_tokens"))
+    _openai_cache(span, get(usage, "input_tokens_details"))
     _set(span, "pulse.usage.reasoning_tokens", get(usage, "output_tokens_details", "reasoning_tokens"))
     _finish_reasons(span, [get(response, "status")])
     texts: list[str] = []
@@ -276,9 +298,18 @@ def _anthropic_request(span: Span, kwargs: Mapping[str, Any]) -> None:
 
 def _anthropic_usage(span: Span, usage: Any, *, output_only: bool = False) -> None:
     if not output_only:
-        span.input_tokens = _int(get(usage, "input_tokens"))
-        _set(span, "pulse.usage.cache_write_tokens", get(usage, "cache_creation_input_tokens"))
-        _set(span, "pulse.usage.cache_read_tokens", get(usage, "cache_read_input_tokens"))
+        uncached = _int(get(usage, "input_tokens"))
+        read = _int(get(usage, "cache_read_input_tokens"))
+        written = _int(get(usage, "cache_creation_input_tokens"))
+        # Anthropic's input_tokens leaves out what was read from or written to the cache;
+        # the span counts the whole prompt, as OpenAI and Google do.
+        span.input_tokens = None if uncached is None else uncached + (read or 0) + (written or 0)
+        _cache(
+            span,
+            read=read,
+            written=written,
+            written_long=get(usage, "cache_creation", "ephemeral_1h_input_tokens"),
+        )
     span.output_tokens = _int(get(usage, "output_tokens"))
 
 
@@ -368,7 +399,7 @@ def _gemini_usage(span: Span, usage: Any) -> None:
     # Thinking tokens are billed as output tokens.
     output = None if candidates is None and thoughts is None else (candidates or 0) + (thoughts or 0)
     span.set_usage(_int(get(usage, "prompt_token_count")), output)
-    _set(span, "pulse.usage.cache_read_tokens", get(usage, "cached_content_token_count"))
+    _cache(span, read=get(usage, "cached_content_token_count"))
     _set(span, "pulse.usage.reasoning_tokens", thoughts)
 
 
