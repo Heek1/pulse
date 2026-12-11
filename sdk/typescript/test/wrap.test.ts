@@ -53,7 +53,7 @@ describe("wrap: OpenAI chat completions", () => {
         "gen_ai.request.max_tokens": 50,
         "gen_ai.response.id": "chatcmpl-1",
         "gen_ai.response.finish_reasons": "stop",
-        "pulse.usage.cache_read_tokens": 8,
+        "gen_ai.usage.cache_read.input_tokens": 8,
         "pulse.usage.reasoning_tokens": 0,
       },
     });
@@ -209,6 +209,37 @@ describe("wrap: OpenAI responses and embeddings", () => {
     });
   });
 
+  it("records what the prompt cache read and wrote, with the write lifetime", async () => {
+    const server = setup();
+    const client = pulse.wrap(
+      new OpenAI({
+        responses: () => ({
+          id: "resp_2",
+          model: "gpt-5",
+          status: "completed",
+          output: [],
+          usage: {
+            input_tokens: 15_000,
+            output_tokens: 5,
+            input_tokens_details: {
+              cached_tokens: 12_000,
+              cache_write_tokens: 3_000,
+              cache_write_tokens_details: { ttl_30m_tokens: 1_000, ttl_12h_tokens: 2_000 },
+            },
+          },
+        }),
+      }),
+    );
+    await client.responses.create({ model: "gpt-5", input: "Hi" });
+    const [span] = await server.sent();
+    expect(span?.inputTokens).toBe(15_000); // OpenAI's input count already holds the cached tokens
+    expect(span?.attributes).toMatchObject({
+      "gen_ai.usage.cache_read.input_tokens": 12_000,
+      "gen_ai.usage.cache_creation.input_tokens": 3_000,
+      "pulse.usage.cache_creation.long_input_tokens": 2_000,
+    });
+  });
+
   it("records a streamed response from its final event", async () => {
     const server = setup();
     const events = [
@@ -270,16 +301,46 @@ describe("wrap: Anthropic messages", () => {
     expect(span).toMatchObject({
       name: "chat claude-opus-5-5",
       provider: "anthropic",
-      inputTokens: 30,
+      inputTokens: 50, // 30 uncached + 20 read from the cache
       outputTokens: 4,
       input: { system: "Be brief", messages: MESSAGES },
       output: { role: "assistant", content: "Paris." },
       attributes: {
         "gen_ai.request.max_tokens": 100,
         "gen_ai.response.finish_reasons": "end_turn",
-        "pulse.usage.cache_read_tokens": 20,
-        "pulse.usage.cache_write_tokens": 0,
+        "gen_ai.usage.cache_read.input_tokens": 20,
+        "gen_ai.usage.cache_creation.input_tokens": 0,
       },
+    });
+    expect(span?.attributes).not.toHaveProperty("pulse.usage.cache_read_tokens");
+  });
+
+  it("counts cache writes as input, with their lifetime", async () => {
+    const server = setup();
+    const client = pulse.wrap(
+      new Anthropic({
+        messages: () => ({
+          id: "msg_3",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "Paris." }],
+          usage: {
+            input_tokens: 20,
+            output_tokens: 4,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 3000,
+            cache_creation: { ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 2000 },
+          },
+        }),
+      }),
+    );
+    await client.messages.create({ model: "claude-opus-5-5", messages: MESSAGES, max_tokens: 100 });
+    const [span] = await server.sent();
+    expect(span?.inputTokens).toBe(3020);
+    expect(span?.attributes).toMatchObject({
+      "gen_ai.usage.cache_read.input_tokens": 0,
+      "gen_ai.usage.cache_creation.input_tokens": 3000,
+      "pulse.usage.cache_creation.long_input_tokens": 2000,
     });
   });
 
