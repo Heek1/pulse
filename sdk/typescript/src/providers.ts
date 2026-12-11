@@ -59,6 +59,17 @@ function set(span: Span, key: string, value: unknown): void {
   }
 }
 
+const CACHE_READ = "gen_ai.usage.cache_read.input_tokens";
+const CACHE_WRITE = "gen_ai.usage.cache_creation.input_tokens";
+const CACHE_WRITE_LONG = "pulse.usage.cache_creation.long_input_tokens";
+
+/** Prompt-cache counts, each a part of the span's input tokens; Pulse prices them at the cache rates. */
+function cache(span: Span, read: unknown, written?: unknown, writtenLong?: unknown): void {
+  set(span, CACHE_READ, int(read));
+  set(span, CACHE_WRITE, int(written));
+  set(span, CACHE_WRITE_LONG, int(writtenLong));
+}
+
 function parameters(span: Span, source: Params, names: Readonly<Record<string, string>>): void {
   for (const [key, attribute] of Object.entries(names)) {
     set(span, attribute, source[key]);
@@ -109,9 +120,19 @@ function openaiChatRequest(span: Span, params: Params): void {
   parameters(span, params, OPENAI_PARAMETERS);
 }
 
+/** OpenAI counts cached tokens inside its input count, as the attributes expect. */
+function openaiCache(span: Span, details: unknown): void {
+  cache(
+    span,
+    get(details, "cached_tokens"),
+    get(details, "cache_write_tokens"),
+    get(details, "cache_write_tokens_details", "ttl_12h_tokens"),
+  );
+}
+
 function openaiUsage(span: Span, usage: unknown): void {
   span.setUsage(int(get(usage, "prompt_tokens")), int(get(usage, "completion_tokens")));
-  set(span, "pulse.usage.cache_read_tokens", get(usage, "prompt_tokens_details", "cached_tokens"));
+  openaiCache(span, get(usage, "prompt_tokens_details"));
   set(span, "pulse.usage.reasoning_tokens", get(usage, "completion_tokens_details", "reasoning_tokens"));
 }
 
@@ -213,7 +234,7 @@ function openaiResponsesResponse(span: Span, response: unknown): void {
   set(span, "gen_ai.response.id", get(response, "id"));
   const usage = get(response, "usage");
   span.setUsage(int(get(usage, "input_tokens")), int(get(usage, "output_tokens")));
-  set(span, "pulse.usage.cache_read_tokens", get(usage, "input_tokens_details", "cached_tokens"));
+  openaiCache(span, get(usage, "input_tokens_details"));
   set(span, "pulse.usage.reasoning_tokens", get(usage, "output_tokens_details", "reasoning_tokens"));
   finishReasons(span, [get(response, "status")]);
   const texts: string[] = [];
@@ -287,9 +308,13 @@ function anthropicRequest(span: Span, params: Params): void {
 
 function anthropicUsage(span: Span, usage: unknown, outputOnly = false): void {
   if (!outputOnly) {
-    span.inputTokens = int(get(usage, "input_tokens"));
-    set(span, "pulse.usage.cache_write_tokens", get(usage, "cache_creation_input_tokens"));
-    set(span, "pulse.usage.cache_read_tokens", get(usage, "cache_read_input_tokens"));
+    const uncached = int(get(usage, "input_tokens"));
+    const read = int(get(usage, "cache_read_input_tokens"));
+    const written = int(get(usage, "cache_creation_input_tokens"));
+    // Anthropic's input_tokens leaves out what was read from or written to the cache;
+    // the span counts the whole prompt, as OpenAI does.
+    span.inputTokens = uncached === null ? null : uncached + (read ?? 0) + (written ?? 0);
+    cache(span, read, written, get(usage, "cache_creation", "ephemeral_1h_input_tokens"));
   }
 
   span.outputTokens = int(get(usage, "output_tokens"));
