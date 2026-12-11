@@ -12,13 +12,14 @@ interface SeedRow {
 }
 
 const seed = JSON.parse(readFileSync(new URL("../../../src/Pulse.Data/Seed/model-prices.json", import.meta.url), "utf8")) as {
+  asOf: string;
   prices: SeedRow[];
 };
 
 describe("the demo's price list", () => {
-  it("is the seed's latest price of each model, ordered by provider and model", () => {
+  it("is the seed's price of each model on the seed's date, ordered by provider and model", () => {
     const latest = new Map<string, SeedRow>();
-    for (const row of seed.prices) {
+    for (const row of seed.prices.filter((r) => r.validFrom <= seed.asOf)) {
       const key = `${row.provider}/${row.model}`;
       if ((latest.get(key)?.validFrom ?? "") <= row.validFrom) {
         latest.set(key, row);
