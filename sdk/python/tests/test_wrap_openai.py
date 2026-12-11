@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -48,7 +49,7 @@ def test_a_chat_completion_becomes_an_llm_span(transport: FakeTransport) -> None
     assert llm["attributes"] == {
         "gen_ai.request.temperature": 0.2,
         "gen_ai.response.id": "chatcmpl-Bx1aQ2c3d4e5f6g7h8i9j0",
-        "pulse.usage.cache_read_tokens": 0,
+        "gen_ai.usage.cache_read.input_tokens": 0,
         "pulse.usage.reasoning_tokens": 0,
         "gen_ai.response.finish_reasons": "stop",
     }
@@ -67,7 +68,7 @@ def test_tool_calls_are_recorded_in_the_neutral_shape(transport: FakeTransport) 
         "tool_calls": [{"id": "call_order01", "name": "get_order", "arguments": '{"order_id":"A-1"}'}],
     }
     assert span["attributes"]["gen_ai.response.finish_reasons"] == "tool_calls"
-    assert span["attributes"]["pulse.usage.cache_read_tokens"] == 64
+    assert span["attributes"]["gen_ai.usage.cache_read.input_tokens"] == 64  # a part of the input tokens
 
 
 def test_a_streamed_completion_passes_every_chunk_through_and_is_recorded_at_the_end(
@@ -214,6 +215,27 @@ def test_the_responses_api_is_recorded(transport: FakeTransport) -> None:
     assert plain["attributes"]["gen_ai.response.finish_reasons"] == "completed"
     assert streamed["output"] == {"role": "assistant", "content": "Paris."}
     assert streamed["outputTokens"] == 3
+
+
+def test_openai_cache_reads_and_writes_are_recorded_with_their_lifetime(transport: FakeTransport) -> None:
+    def cached(endpoint: str, kwargs: dict[str, Any]) -> Any:
+        response = load("openai_response.json")
+        response.usage.input_tokens = 15_000
+        response.usage.input_tokens_details = SimpleNamespace(
+            cached_tokens=12_000,
+            cache_write_tokens=3_000,
+            cache_write_tokens_details=SimpleNamespace(ttl_30m_tokens=1_000, ttl_12h_tokens=2_000),
+        )
+        return response
+
+    pulse.wrap(OpenAI(cached)).responses.create(model="gpt-5-mini", input="Capital of France?")
+
+    (span,) = sent(transport)
+    assert span["inputTokens"] == 15_000  # OpenAI's input count already holds the cached tokens
+    attributes = span["attributes"]
+    assert attributes["gen_ai.usage.cache_read.input_tokens"] == 12_000
+    assert attributes["gen_ai.usage.cache_creation.input_tokens"] == 3_000
+    assert attributes["pulse.usage.cache_creation.long_input_tokens"] == 2_000
 
 
 def test_a_responses_stream_without_a_final_event_keeps_the_text(transport: FakeTransport) -> None:

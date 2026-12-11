@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pulse-llm"
-version = "0.1.1"
+version = "0.2.0"
 description = "Observability for LLM applications: traces, cost, latency and privacy, with zero runtime dependencies."
 readme = "README.md"
 license = "MIT"

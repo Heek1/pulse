@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pulse
@@ -31,17 +32,39 @@ def test_an_anthropic_message_becomes_an_llm_span(transport: FakeTransport) -> N
     assert span["name"] == "chat claude-opus-5-5"
     assert span["provider"] == "anthropic"
     assert span["model"] == "claude-opus-5-5"
-    assert (span["inputTokens"], span["outputTokens"]) == (25, 9)
+    assert (span["inputTokens"], span["outputTokens"]) == (1225, 9)  # 25 uncached + 1,200 read from the cache
     assert span["input"] == {"system": "You are a support agent.", "messages": QUESTION}
     assert span["output"] == {"role": "assistant", "content": "Your order shipped yesterday."}
     assert span["attributes"] == {
         "gen_ai.request.top_k": 40,
         "gen_ai.request.max_tokens": 512,
         "gen_ai.response.id": "msg_01XFDUDYJgAACzvnptvVoYEL",
-        "pulse.usage.cache_write_tokens": 0,
-        "pulse.usage.cache_read_tokens": 1200,
+        "gen_ai.usage.cache_read.input_tokens": 1200,
+        "gen_ai.usage.cache_creation.input_tokens": 0,
         "gen_ai.response.finish_reasons": "end_turn",
     }
+
+
+def test_anthropic_cache_writes_count_as_input_with_their_lifetime(transport: FakeTransport) -> None:
+    def written(endpoint: str, kwargs: dict[str, Any]) -> Any:
+        message = load("anthropic_message.json")
+        message.usage = SimpleNamespace(
+            input_tokens=20,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=3000,
+            cache_creation=SimpleNamespace(ephemeral_5m_input_tokens=1000, ephemeral_1h_input_tokens=2000),
+            output_tokens=9,
+        )
+        return message
+
+    pulse.wrap(Anthropic(written)).messages.create(model="claude-opus-5-5", messages=QUESTION, max_tokens=512)
+
+    (span,) = sent(transport)
+    assert span["inputTokens"] == 3020
+    attributes = span["attributes"]
+    assert attributes["gen_ai.usage.cache_read.input_tokens"] == 0
+    assert attributes["gen_ai.usage.cache_creation.input_tokens"] == 3000
+    assert attributes["pulse.usage.cache_creation.long_input_tokens"] == 2000
 
 
 def test_anthropic_tool_use_is_recorded(transport: FakeTransport) -> None:
@@ -134,6 +157,19 @@ def test_a_gemini_call_becomes_an_llm_span(transport: FakeTransport) -> None:
         "pulse.usage.reasoning_tokens": 20,
         "gen_ai.response.finish_reasons": "STOP",
     }
+
+
+def test_gemini_cached_content_is_recorded_as_a_cache_read(transport: FakeTransport) -> None:
+    def cached(endpoint: str, kwargs: dict[str, Any]) -> Any:
+        response = load("gemini_response.json")
+        response.usage_metadata.cached_content_token_count = 8
+        return response
+
+    pulse.wrap(Gemini(cached)).models.generate_content(model="gemini-2.5-flash", contents="Where is order A-1?")
+
+    (span,) = sent(transport)
+    assert span["inputTokens"] == 12  # Google's prompt count already holds the cached tokens
+    assert span["attributes"]["gen_ai.usage.cache_read.input_tokens"] == 8
 
 
 def test_a_gemini_stream_is_reassembled(transport: FakeTransport) -> None:

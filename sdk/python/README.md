@@ -51,9 +51,15 @@ finish reason, and (with content capture on) the prompt and the answer.
   the span failed); if Pulse cannot read a response, the call still returns it.
   A client Pulse does not recognise is returned as is. `wrap` works before
   `init`, and costs nothing while Pulse is not configured.
-- Prompt caching and reasoning token counts are recorded as attributes
-  (`pulse.usage.cache_read_tokens`, `pulse.usage.reasoning_tokens`, …). Cost is
-  computed from input and output tokens at list price.
+- **Prompt caching:** input read from or written to the provider's prompt
+  cache is recorded as attributes, each a part of the span's input tokens:
+  `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_creation.input_tokens`,
+  and `pulse.usage.cache_creation.long_input_tokens` for Anthropic's 1-hour and
+  OpenAI's 12-hour writes. Anthropic's input count includes the cached tokens
+  (since 0.2.0), as OpenAI's and Google's do, so Pulse prices them at the cache
+  rates ([decision 0042](../../docs/decisions/0042-prompt-cache-pricing.md)).
+  Reasoning tokens are recorded as `pulse.usage.reasoning_tokens`. Cost is
+  computed at list price.
 
 For any other call, a `with pulse.span("...", kind="llm") as span:` block with
 `span.set_model(...)` and `span.set_usage(...)` records the same fields. Design notes:
