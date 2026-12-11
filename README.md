@@ -172,7 +172,8 @@ make up FAKE_GITHUB=1
 
    Any other language can post to the
    [ingest API](docs/api/ingest.md), and apps already instrumented with
-   OpenTelemetry can point their OTLP exporter at `/v1/traces`; the GenAI
+   OpenTelemetry can point their OTLP exporter at `/v1/traces`, or at port 4317
+   over gRPC; the GenAI
    semantic conventions become Pulse spans
    ([how](docs/api/ingest.md#opentelemetry-otlp)).
 

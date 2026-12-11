@@ -104,8 +104,9 @@ cached tokens out for Anthropic.
 
 ## OpenTelemetry (OTLP)
 
-Apps already instrumented with OpenTelemetry can send to Pulse without the SDK
-([decision 0030](../decisions/0030-otlp-ingest.md)):
+Apps already instrumented with OpenTelemetry can send to Pulse without the SDK,
+over HTTP ([decision 0030](../decisions/0030-otlp-ingest.md)) or
+[gRPC](#over-grpc) ([decision 0043](../decisions/0043-otlp-over-grpc.md)):
 
 ```
 POST /v1/traces
@@ -135,7 +136,60 @@ exporters:
       Authorization: Bearer ${env:PULSE_API_KEY}
 ```
 
-gRPC is not accepted; use OTLP/HTTP.
+### Over gRPC
+
+Exporters that speak gRPC by default can keep it. The API serves
+`opentelemetry.proto.collector.trace.v1.TraceService/Export` on its own port,
+4317 (OTLP's port for gRPC), over HTTP/2 without TLS. The Compose file
+publishes it on `localhost:4317` (`PULSE_OTLP_GRPC_PORT` in `.env`).
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317
+OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=grpc
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20pk_..."
+```
+
+From an OpenTelemetry Collector:
+
+```yaml
+exporters:
+  otlp/pulse:
+    endpoint: localhost:4317
+    tls:
+      insecure: true
+    headers:
+      Authorization: Bearer ${env:PULSE_API_KEY}
+```
+
+The key, the rate limits, the 4 MiB and 2,000-span limits and the mapping
+below are the same as for `/v1/traces`. Messages may be gzipped
+(`grpc-encoding: gzip`).
+
+Beyond one machine, put the port behind a TLS proxy that forwards gRPC over
+HTTP/2 (Caddy, nginx `grpc_pass`, Envoy, most cloud load balancers) and give
+exporters its `https://` address. The dashboard's address does not carry gRPC.
+To run the API image without the Compose file, give it both endpoints:
+
+```bash
+ASPNETCORE_HTTP_PORTS=
+Kestrel__Endpoints__Http__Url=http://+:8080
+Kestrel__Endpoints__OtlpGrpc__Url=http://+:4317
+Kestrel__Endpoints__OtlpGrpc__Protocols=Http2
+```
+
+| gRPC status | When | Retry? |
+|---|---|---|
+| `OK` | Accepted; the `ExportTraceServiceResponse` carries `partial_success` when spans were left out | No |
+| `INVALID_ARGUMENT` | The message could not be decoded, the call sent more than one, or a compressed message came without `grpc-encoding` | No |
+| `RESOURCE_EXHAUSTED` | The message is over 4 MiB | No |
+| `RESOURCE_EXHAUSTED` with `RetryInfo` | Rate limited, or too many wrong keys from one address | After the delay |
+| `UNIMPLEMENTED` | A `grpc-encoding` other than `gzip` or `identity` | No |
+| `UNAVAILABLE` with `RetryInfo` | Pulse is catching up on stored spans | After the delay |
+| `UNAUTHENTICATED` | The key is missing, wrong or revoked | No |
+
+A failed call has no message: its status and `grpc-message` arrive in the
+headers. A request that is not `application/grpc` gets HTTP `415`, and one over
+HTTP/1.1 gets HTTP `426`.
 
 ### How spans are read
 
@@ -166,7 +220,7 @@ SDKs, not on this endpoint.
 Pulse stores every span in the request, not only model calls, so the trace tree
 stays whole. To send only model calls from a large app, filter in a collector.
 
-### Responses
+### Responses over HTTP
 
 | Status | Body | Retry? |
 |---|---|---|

@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
-using Pulse.Core.Ingest;
 using Pulse.Core.Otlp;
 using Pulse.Data.Redis;
 
@@ -38,12 +37,7 @@ internal static class OtlpEndpoint
         var known = protobuf || string.Equals(mediaType, OtlpResponse.JsonContentType, StringComparison.OrdinalIgnoreCase);
 
         // 1. Rate limits, before reading the body.
-        var buckets = new[]
-        {
-            new RateLimitBucket($"key:{caller.KeyId:N}", settings.KeyBurst, settings.KeyRequestsPerSecond),
-            new RateLimitBucket($"ip:{ApiKeyAuthenticationHandler.ClientAddress(http)}", settings.IpBurst, settings.IpRequestsPerSecond),
-        };
-        if (await limiter.TryAcquireAsync(buckets) is { } wait)
+        if (await OtlpIngest.RateLimitAsync(http, caller, limiter, settings) is { } wait)
         {
             return Failure(http, StatusCodes.Status429TooManyRequests, OtlpResponse.ResourceExhausted,
                 "Too many requests for this key; retry after the time in Retry-After.", protobuf, wait);
@@ -123,32 +117,15 @@ internal static class OtlpEndpoint
             return Invalid(http, "The body is not valid JSON.", protobuf);
         }
 
-        // 5. Map and validate span by span.
-        var receivedAt = time.GetUtcNow();
-        var validation = SpanBatchValidator.ValidateEach([.. export.Spans.Select(GenAiSpans.ToRequest)], receivedAt);
-        var rejected = validation.Rejected + export.Dropped;
-        var message = export.Dropped > 0
-            ? $"Only the first {OtlpLimits.MaxSpans} spans of a request are read; send smaller batches."
-            : validation.FirstProblem;
-
-        // 6. Enqueue in envelopes the size of a /v1/spans batch. If the queue is full part-way,
-        //    the exporter retries the whole request; storage ignores spans it already has.
-        foreach (var chunk in validation.Spans.Chunk(IngestLimits.MaxSpans))
+        // 5. Map, validate and queue.
+        var stored = await OtlpIngest.StoreAsync(export, caller, IngestMetrics.Otlp, stream, metrics, settings, time);
+        if (stored.RetryAfter is { } retryAfter)
         {
-            var envelope = new IngestEnvelope(IngestEnvelope.CurrentVersion, caller.ProjectId, caller.RetentionDays, caller.KeyId, receivedAt, chunk);
-            var payload = JsonSerializer.SerializeToUtf8Bytes(envelope, IngestJson.Envelope);
-            if (await stream.TryAppendAsync(caller.ProjectId, payload, settings.MaxBacklog) is null)
-            {
-                return Failure(http, StatusCodes.Status503ServiceUnavailable, OtlpResponse.Unavailable,
-                    "Pulse is catching up on stored spans; retry after the time in Retry-After.", protobuf,
-                    TimeSpan.FromSeconds(settings.BackpressureRetryAfterSeconds));
-            }
-
-            metrics.Accepted(IngestMetrics.Otlp, chunk.Length);
+            return Failure(http, StatusCodes.Status503ServiceUnavailable, OtlpResponse.Unavailable,
+                "Pulse is catching up on stored spans; retry after the time in Retry-After.", protobuf, retryAfter);
         }
 
-        metrics.Rejected(rejected);
-        return Body(OtlpResponse.Success(rejected, message, protobuf), StatusCodes.Status200OK, protobuf);
+        return Body(OtlpResponse.Success(stored.Rejected, stored.Message, protobuf), StatusCodes.Status200OK, protobuf);
     }
 
     private static OtlpResult Invalid(HttpContext http, string message, bool protobuf) =>

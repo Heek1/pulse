@@ -143,7 +143,7 @@ sequenceDiagram
 - **Poison messages:** a failing batch is retried entry by entry; an entry that fails three times *because of its data* becomes a dead letter of its project in PostgreSQL, with the error, for the project's retention and at most 7 days; members see it in the project's settings and owners retry or delete it ([decision 0041](decisions/0041-dead-letters-per-project.md)). Connectivity failures are never counted, so an outage delays data but never dead-letters it ([decision 0012](decisions/0012-worker-reliability.md)).
 - **Budget Guard:** every 30 seconds the worker evaluates each project's budget from `rollups_minute` and writes the guard state to Redis (`pulse:guard:<project>`, expiring after two minutes). The SDK reads it with `GET /v1/guard` in the background, which reads only Redis, and fails open when Pulse cannot be reached ([decision 0026](decisions/0026-budget-guard.md)).
 - **Alerts:** every 30 seconds the workers evaluate each enabled alert rule (error rate, cost, p95 latency or calls over its window of `rollups_minute`), sharing the rules with `FOR UPDATE SKIP LOCKED`. A rule that starts or stops breaching writes its event and a webhook delivery in one transaction; a delivery loop sends the outbox, signed with HMAC-SHA256, through a client that refuses private, loopback and link-local addresses after resolving the host, and retries on a fixed schedule ([decision 0028](decisions/0028-alerts-with-signed-webhooks.md)).
-- **OpenTelemetry (v1.0):** `POST /v1/traces` accepts OTLP/HTTP (protobuf or JSON) and maps the GenAI semantic conventions to Pulse spans, so apps already instrumented with OpenTelemetry can send to Pulse without the SDK. Spans are validated one by one and answered with OTLP partial success ([decision 0030](decisions/0030-otlp-ingest.md)).
+- **OpenTelemetry (v1.0):** `POST /v1/traces` accepts OTLP/HTTP (protobuf or JSON) and maps the GenAI semantic conventions to Pulse spans, so apps already instrumented with OpenTelemetry can send to Pulse without the SDK. Spans are validated one by one and answered with OTLP partial success ([decision 0030](decisions/0030-otlp-ingest.md)). OTLP over gRPC (`TraceService/Export`) is served on a second, HTTP/2-only port, 4317, through the same keys, limits and queue; Pulse writes the gRPC framing itself rather than taking a gRPC library ([decision 0043](decisions/0043-otlp-over-grpc.md)).
 
 ---
 
@@ -283,7 +283,7 @@ pulse/
 
 ### Later
 - Evals: rule checks and LLM-as-judge scores, compared across prompt versions (connects to Prompt Manager).
-- .NET SDK; OTLP over gRPC; object storage for payloads; ClickHouse path.
+- .NET SDK; object storage for payloads; ClickHouse path.
 
 ---
 
