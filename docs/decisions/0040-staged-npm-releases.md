@@ -50,3 +50,5 @@ the workflow's `npm publish` would be refused.
   minute apart, so one approval survives a short outage. Each attempt signs
   afresh, so a retry cannot collide with an entry an earlier attempt left in
   the log.
+  A re-run uses the workflow of the tagged commit, so 0.2.0 could not get the
+  retry; it never reached npm, and the same code was released as 0.2.1.
