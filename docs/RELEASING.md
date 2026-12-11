@@ -11,10 +11,11 @@ only stages a release: it goes live when a maintainer approves it with 2FA
 ## One-time setup
 
 1. **GitHub environments.** In the repository's settings, create the
-   environments `pypi` and `npm`. Add yourself as a required reviewer on both.
-   Under *Deployment branches and tags*, choose *Selected branches and tags*
-   and add a rule of type **Tag**, not Branch: `python-sdk/v*` for `pypi` and
-   `typescript-sdk/v*` for `npm`.
+   environments `pypi` and `npm`. Add yourself as a required reviewer on
+   `pypi`. `npm` needs no reviewer: a staged version goes live only when you
+   approve it on npm with 2FA. Under *Deployment branches and tags*, choose
+   *Selected branches and tags* and add a rule of type **Tag**, not Branch:
+   `python-sdk/v*` for `pypi` and `typescript-sdk/v*` for `npm`.
 2. **PyPI.** Under *Your projects → Publishing → Add a pending publisher*,
    enter:
    - project `pulse-llm`;
@@ -48,9 +49,9 @@ only stages a release: it goes live when a maintainer approves it with 2FA
    git tag python-sdk/v0.2.0 && git push origin python-sdk/v0.2.0
    git tag typescript-sdk/v0.2.0 && git push origin typescript-sdk/v0.2.0
    ```
-3. Approve the waiting deployment in the Actions tab. The build job has
-   already run the SDK's checks. The publish job then uploads exactly the files
-   the build job made.
+3. **PyPI only:** approve the waiting deployment in the Actions tab. The npm
+   publish job starts by itself. Either way, the build job has already run the
+   SDK's checks, and the publish job uploads exactly the files it made.
 4. **npm only:** the publish job stages the version. On npmjs.com, open
    *Staged Packages* in your account settings (or run
    `npm stage list pulse-llm`), check that its SHASUM is the one the build
@@ -65,7 +66,8 @@ transparency log. When Rekor refuses new entries, the job fails with
 this itself, six times a minute apart; the PyPI job does not.
 
 If the job still fails, check [status.sigstore.dev](https://status.sigstore.dev).
-Once Rekor works again, re-run only the failed job and approve it once more:
+Once Rekor works again, re-run only the failed job (a PyPI job waits for your
+approval once more):
 
 ```bash
 gh run rerun <run id> --failed

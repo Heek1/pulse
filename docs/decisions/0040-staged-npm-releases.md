@@ -29,7 +29,7 @@ the workflow's `npm publish` would be refused.
   requires 2FA and disallows tokens.
 - A release reaches npm only after two approvals: the GitHub environment's
   reviewer lets the job run, and a maintainer approves the staged version with
-  2FA on npm.
+  2FA on npm. (Since 2026-12-11 only the second; see the last consequence.)
 - PyPI has no staging, so Python releases are unchanged.
 
 ## Consequences
@@ -52,3 +52,10 @@ the workflow's `npm publish` would be refused.
   the log.
   A re-run uses the workflow of the tagged commit, so 0.2.0 could not get the
   retry; it never reached npm, and the same code was released as 0.2.1.
+- On 2026-12-11 the maintainer removed the required reviewer from the `npm`
+  environment, which asked for the same person's approval twice per release.
+  The approval with 2FA on npm is now the one human step. The environment
+  still accepts only `typescript-sdk/v*` tags, so whoever can push such a tag
+  can stage a version, but making it installable still needs the npm
+  account's second factor. The `pypi` environment keeps its reviewer, because
+  PyPI has no staging.
