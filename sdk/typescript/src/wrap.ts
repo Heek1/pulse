@@ -23,7 +23,7 @@ export interface Accumulator {
 
 /** How to record one client method. */
 export interface Operation {
-  /** OpenTelemetry GenAI operation name: chat, embeddings. */
+  /** OpenTelemetry GenAI operation name: chat, embeddings, generate_content. */
   name: string;
   request(span: Span, params: Readonly<Record<string, unknown>>): void;
   response(span: Span, response: unknown): void;
@@ -148,6 +148,10 @@ function providerOf(client: object, shape: Shape): string {
 
   if (name.startsWith("anthropic")) {
     return "anthropic"; // Anthropic, AnthropicBedrock, AnthropicVertex
+  }
+
+  if (name === "googlegenai") {
+    return "google";
   }
 
   return name === "" || name === "object" ? shape.provider : name;

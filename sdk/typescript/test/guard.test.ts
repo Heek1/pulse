@@ -6,7 +6,7 @@ import * as pulse from "../src/index.js";
 import { setLogger } from "../src/log.js";
 import type { WireSpan } from "../src/span.js";
 import { VERSION } from "../src/version.js";
-import { Anthropic, OpenAI } from "./fakes.js";
+import { Anthropic, GoogleGenAI, OpenAI } from "./fakes.js";
 import { captureLog, fakeFetch, type GuardAnswer } from "./helpers.js";
 
 const DOWNGRADES = [
@@ -365,6 +365,23 @@ describe("Budget Guard: wrapped calls", () => {
     expect(server.warnings).toEqual([
       "pulse: the daily budget of $25.00 is used up; calling anthropic/claude-haiku-4-5 instead of claude-sonnet-4-5-20250929",
     ]);
+  });
+
+  it("sends a downgraded Gemini call to the cheaper model, keeping its models/ prefix", async () => {
+    const server = await guarded({ status: 200, body: exceeded("downgrade") });
+    const ai = new GoogleGenAI({ generateStream: () => [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "Paris." }] } }] }] });
+    const client = pulse.wrap(ai);
+    for await (const _ of await client.models.generateContentStream({ model: "models/gemini-2.5-pro", contents: "Capital of France?" })) {
+      // reading
+    }
+
+    expect(ai.models.calls[0]).toEqual({ model: "models/gemini-2.5-flash", contents: "Capital of France?" });
+    const [span] = await server.sent();
+    expect(span).toMatchObject({
+      provider: "google",
+      model: "models/gemini-2.5-flash",
+      attributes: { "pulse.guard.action": "downgrade", "pulse.guard.requested_model": "models/gemini-2.5-pro" },
+    });
   });
 
   it("runs a warned call and marks it", async () => {

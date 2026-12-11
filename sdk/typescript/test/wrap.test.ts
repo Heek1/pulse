@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import * as pulse from "../src/index.js";
 import type { WireSpan } from "../src/span.js";
-import { Anthropic, FakeAPIPromise, FakeStream, OpenAI } from "./fakes.js";
+import { Anthropic, FakeAPIPromise, FakeStream, GoogleGenAI, OpenAI } from "./fakes.js";
 import { captureLog, fakeFetch } from "./helpers.js";
 
 function setup(options: pulse.PulseOptions = {}) {
@@ -369,6 +369,101 @@ describe("wrap: Anthropic messages", () => {
       output: { role: "assistant", content: "Checking.", tool_calls: [{ id: "toolu_1", name: "weather", arguments: { city: "Paris" } }] },
       attributes: { "gen_ai.response.finish_reasons": "tool_use", "pulse.stream": true },
     });
+  });
+});
+
+describe("wrap: Google Gen AI (Gemini)", () => {
+  const GEMINI_REPLY = {
+    responseId: "resp-1",
+    modelVersion: "gemini-2.5-flash-001",
+    candidates: [
+      {
+        finishReason: "STOP",
+        content: {
+          role: "model",
+          parts: [{ text: "The user asks for a capital.", thought: true }, { text: "Paris." }],
+        },
+      },
+    ],
+    usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 2, thoughtsTokenCount: 10, cachedContentTokenCount: 20, totalTokenCount: 42 },
+  };
+
+  it("records a call: thinking counts as output, and the cache read is part of the input", async () => {
+    const server = setup();
+    const client = pulse.wrap(new GoogleGenAI({ generate: () => GEMINI_REPLY }));
+    const reply = await client.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: "Capital of France?",
+      config: { systemInstruction: "Be brief", temperature: 0.2, topK: 40, maxOutputTokens: 200, thinkingConfig: { thinkingBudget: 512 } },
+    });
+    expect(reply).toBe(GEMINI_REPLY);
+
+    const [span] = await server.sent();
+    expect(span).toMatchObject({
+      name: "generate_content gemini-2.5-flash",
+      kind: "llm",
+      provider: "google",
+      model: "gemini-2.5-flash", // the requested id, which Pulse prices
+      inputTokens: 30,
+      outputTokens: 12, // 2 for the answer + 10 for thinking
+      input: { system: "Be brief", contents: "Capital of France?" },
+      output: { role: "assistant", content: "Paris." },
+      attributes: {
+        "gen_ai.request.temperature": 0.2,
+        "gen_ai.request.top_k": 40,
+        "gen_ai.request.max_tokens": 200,
+        "gen_ai.response.model": "gemini-2.5-flash-001",
+        "gen_ai.response.id": "resp-1",
+        "gen_ai.response.finish_reasons": "STOP",
+        "gen_ai.usage.cache_read.input_tokens": 20,
+        "pulse.usage.reasoning_tokens": 10,
+      },
+    });
+  });
+
+  it("reassembles a stream with a function call, handing every chunk through", async () => {
+    const server = setup();
+    const chunks = [
+      { responseId: "resp-2", modelVersion: "gemini-2.5-pro-002", candidates: [{ content: { role: "model", parts: [{ text: "Checking " }] } }] },
+      { candidates: [{ content: { role: "model", parts: [{ text: "the weather." }] } }], usageMetadata: { promptTokenCount: 8, candidatesTokenCount: 3 } },
+      {
+        candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ functionCall: { id: "call-1", name: "weather", args: { city: "Paris" } } }] } }],
+        usageMetadata: { promptTokenCount: 8, candidatesTokenCount: 9 },
+      },
+    ];
+    const client = pulse.wrap(new GoogleGenAI({ generateStream: () => chunks }));
+    const stream = await client.models.generateContentStream({ model: "gemini-2.5-pro", contents: "Weather in Paris?" });
+    const seen: unknown[] = [];
+    for await (const chunk of stream) {
+      seen.push(chunk);
+    }
+
+    expect(seen).toEqual(chunks);
+    const [span] = await server.sent();
+    expect(span).toMatchObject({
+      name: "generate_content gemini-2.5-pro",
+      provider: "google",
+      inputTokens: 8,
+      outputTokens: 9,
+      output: { role: "assistant", content: "Checking the weather.", tool_calls: [{ id: "call-1", name: "weather", arguments: { city: "Paris" } }] },
+      attributes: { "pulse.stream": true, "gen_ai.response.model": "gemini-2.5-pro-002", "gen_ai.response.id": "resp-2", "gen_ai.response.finish_reasons": "STOP" },
+    });
+  });
+
+  it("marks the span failed when the call fails, and leaves the rest of the client alone", async () => {
+    const server = setup();
+    const ai = new GoogleGenAI({
+      generate: () => {
+        throw new Error("429 RESOURCE_EXHAUSTED");
+      },
+    });
+    const client = pulse.wrap(ai);
+    await expect(client.models.generateContent({ model: "gemini-2.5-flash", contents: "Hi" })).rejects.toThrow("RESOURCE_EXHAUSTED");
+    expect(client.vertexai).toBe(false);
+    expect(client.models.calls).toBe(ai.models.calls);
+
+    const [span] = await server.sent();
+    expect(span).toMatchObject({ provider: "google", model: "gemini-2.5-flash", status: "error", errorMessage: expect.stringContaining("RESOURCE_EXHAUSTED") });
   });
 });
 

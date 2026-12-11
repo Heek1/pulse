@@ -1,5 +1,6 @@
 /**
- * What to record from each provider's requests and responses.
+ * What to record from each provider's requests and responses: OpenAI, Anthropic
+ * and Google Gen AI (Gemini).
  *
  * Responses are read by property name only, so these adapters work with the
  * SDKs' objects, with plain JSON, and across SDK versions that add fields;
@@ -31,6 +32,13 @@ const ANTHROPIC_PARAMETERS: Readonly<Record<string, string>> = {
   top_p: "gen_ai.request.top_p",
   top_k: "gen_ai.request.top_k",
   max_tokens: "gen_ai.request.max_tokens",
+};
+const GEMINI_PARAMETERS: Readonly<Record<string, string>> = {
+  temperature: "gen_ai.request.temperature",
+  topP: "gen_ai.request.top_p",
+  topK: "gen_ai.request.top_k",
+  maxOutputTokens: "gen_ai.request.max_tokens",
+  seed: "gen_ai.request.seed",
 };
 
 // -- helpers -------------------------------------------------------------------------------------
@@ -406,6 +414,94 @@ class AnthropicStream implements Accumulator {
   }
 }
 
+// -- Google Gen AI (Gemini) ----------------------------------------------------------------------
+
+function geminiRequest(span: Span, params: Params): void {
+  model(span, params.model);
+  const config = get(params, "config");
+  span.setInput(dropUndefined({ system: get(config, "systemInstruction"), contents: params.contents }));
+  if (typeof config === "object" && config !== null) {
+    parameters(span, config as Params, GEMINI_PARAMETERS);
+  }
+}
+
+function geminiUsage(span: Span, usage: unknown): void {
+  const candidates = int(get(usage, "candidatesTokenCount"));
+  const thoughts = int(get(usage, "thoughtsTokenCount"));
+  // Thinking tokens are billed as output tokens.
+  const output = candidates === null && thoughts === null ? null : (candidates ?? 0) + (thoughts ?? 0);
+  // Gemini's prompt count already includes what was read from the cache.
+  span.setUsage(int(get(usage, "promptTokenCount")), output);
+  cache(span, get(usage, "cachedContentTokenCount"));
+  set(span, "pulse.usage.reasoning_tokens", thoughts);
+}
+
+/** The answer's text and function calls; thought summaries are left out. */
+function geminiParts(candidate: unknown, texts: string[], calls: ToolCall[]): void {
+  for (const part of items(get(candidate, "content", "parts"))) {
+    if (get(part, "thought") === true) {
+      continue;
+    }
+
+    const text = str(get(part, "text"));
+    if (text !== null) {
+      texts.push(text);
+    }
+
+    const call = get(part, "functionCall");
+    if (call !== undefined && call !== null) {
+      calls.push({ id: get(call, "id"), name: get(call, "name"), arguments: get(call, "args") });
+    }
+  }
+}
+
+function geminiResponse(span: Span, response: unknown): void {
+  // The requested model id is kept for pricing; the version that served the call is an attribute.
+  set(span, "gen_ai.response.model", get(response, "modelVersion"));
+  set(span, "gen_ai.response.id", get(response, "responseId"));
+  geminiUsage(span, get(response, "usageMetadata"));
+  const candidates = items(get(response, "candidates"));
+  finishReasons(span, candidates.map((candidate) => get(candidate, "finishReason")));
+  const texts: string[] = [];
+  const calls: ToolCall[] = [];
+  if (candidates.length > 0) {
+    geminiParts(candidates[0], texts, calls);
+  }
+
+  span.setOutput(message(texts.join("") || null, calls));
+}
+
+class GeminiStream implements Accumulator {
+  private usage: unknown = null;
+  private version: unknown = null;
+  private id: unknown = null;
+  private reason: unknown = null;
+  private readonly texts: string[] = [];
+  private readonly calls: ToolCall[] = [];
+
+  add(chunk: unknown): void {
+    this.usage = get(chunk, "usageMetadata") || this.usage; // cumulative; the last one is complete
+    this.version = get(chunk, "modelVersion") || this.version;
+    this.id = get(chunk, "responseId") || this.id;
+    const candidates = items(get(chunk, "candidates"));
+    if (candidates.length > 0) {
+      this.reason = get(candidates[0], "finishReason") || this.reason;
+      geminiParts(candidates[0], this.texts, this.calls);
+    }
+  }
+
+  finish(span: Span): void {
+    set(span, "gen_ai.response.model", this.version);
+    set(span, "gen_ai.response.id", this.id);
+    if (this.usage) {
+      geminiUsage(span, this.usage);
+    }
+
+    finishReasons(span, [this.reason]);
+    span.setOutput(message(this.texts.join("") || null, this.calls));
+  }
+}
+
 // -- shapes --------------------------------------------------------------------------------------
 
 const OPENAI_CHAT: Operation = {
@@ -427,6 +523,13 @@ const ANTHROPIC_MESSAGES: Operation = {
   response: anthropicResponse,
   stream: (params) => (streams(params) ? new AnthropicStream() : null),
 };
+const GEMINI_GENERATE: Operation = { name: "generate_content", request: geminiRequest, response: geminiResponse };
+const GEMINI_STREAM: Operation = {
+  name: "generate_content",
+  request: geminiRequest,
+  response: geminiResponse,
+  stream: () => new GeminiStream(), // generateContentStream always streams
+};
 
 export const OPENAI: Shape = {
   provider: "openai",
@@ -446,4 +549,14 @@ export const ANTHROPIC: Shape = {
   rewrap: new Set(["withOptions"]),
 };
 
-export const SHAPES: readonly Shape[] = [OPENAI, ANTHROPIC];
+export const GEMINI: Shape = {
+  provider: "google",
+  detect: ["models", "generateContent"],
+  routes: new Map([
+    ["models.generateContent", GEMINI_GENERATE],
+    ["models.generateContentStream", GEMINI_STREAM],
+  ]),
+  rewrap: new Set(),
+};
+
+export const SHAPES: readonly Shape[] = [OPENAI, ANTHROPIC, GEMINI];

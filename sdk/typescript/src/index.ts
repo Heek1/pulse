@@ -5,7 +5,7 @@
  *     import OpenAI from "openai";
  *
  *     pulse.init({ apiKey: "pk_..." });         // or set PULSE_API_KEY
- *     const openai = pulse.wrap(new OpenAI());  // also Anthropic clients
+ *     const openai = pulse.wrap(new OpenAI());  // also Anthropic and Google Gen AI clients
  *
  *     await pulse.trace({ name: "answer_ticket", userRef: "user-42" }, async () => {
  *       const docs = await pulse.span({ name: "search", kind: "retrieval" }, () => search(question));
@@ -133,8 +133,9 @@ export function span<T>(nameOrOptions: string | SpanOptions, fn: (span: Span) =>
  * Records every model call made through `client` as an `llm` span: model, token
  * counts, latency, time to first token for streams, and (with content capture on)
  * the prompt and the answer. Supports OpenAI (chat completions, responses,
- * embeddings) and Anthropic (messages) clients, streamed or not, plus clients
- * with the same API layout (pass `provider`).
+ * embeddings), Anthropic (messages) and Google Gen AI (`models.generateContent`
+ * and `generateContentStream`) clients, streamed or not, plus clients with the
+ * same API layout (pass `provider`).
  *
  * The returned object behaves like `client`. A client Pulse does not recognise is
  * returned unchanged. `wrap` can be called before `init`. Budget Guard applies to
