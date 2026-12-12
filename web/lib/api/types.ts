@@ -254,6 +254,8 @@ export interface TraceDetail {
   metadata: unknown;
   spans: Span[];
   truncated: boolean;
+  /** The evaluators' results on the trace's model calls, by span start (docs/decisions/0044). */
+  evals: SpanEval[];
 }
 
 /** One evaluator's pass or fail on one span, under the evaluator's current name. */

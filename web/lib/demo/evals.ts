@@ -1,0 +1,229 @@
+/**
+ * The demo's evaluators (docs/decisions/0044): rule evaluators on the support
+ * assistant's simulated model calls, checked with the API's rules and in its
+ * words, so a span's results, an evaluator's list and the daily tallies agree.
+ */
+import type { EvalRule, Evaluator } from "../api/types";
+import { formatWhole } from "../format";
+import { demoOutputText } from "./replay";
+import { stepContent, type TracePlan } from "./simulator";
+
+/** In the order they were added, which is the order the API lists them and a span's results come in. */
+export const DEMO_EVALUATORS: readonly Evaluator[] = [
+  {
+    id: "eval-intent-json",
+    name: "Intent comes back as JSON",
+    kind: "rule",
+    rule: "json",
+    value: null,
+    spanName: "classify",
+    model: null,
+    enabled: true,
+    createdAt: "2026-10-21T14:05:00.000Z",
+    updatedAt: "2026-10-21T14:05:00.000Z",
+  },
+  {
+    id: "eval-summary-points",
+    name: "Summaries list three points",
+    kind: "rule",
+    rule: "matches",
+    value: "^- .+\\n- .+\\n- .+$",
+    spanName: "summarize",
+    model: null,
+    enabled: false,
+    createdAt: "2026-10-28T11:20:00.000Z",
+    updatedAt: "2026-11-24T16:02:00.000Z",
+  },
+  {
+    id: "eval-no-refund-promises",
+    name: "No refund promises",
+    kind: "rule",
+    rule: "not_contains",
+    value: "refund",
+    spanName: "draft_answer",
+    model: null,
+    enabled: true,
+    createdAt: "2026-11-03T09:40:00.000Z",
+    updatedAt: "2026-11-03T09:40:00.000Z",
+  },
+  {
+    id: "eval-short-replies",
+    name: "Replies under 180 characters",
+    kind: "rule",
+    rule: "max_length",
+    value: "180",
+    spanName: "draft_answer",
+    model: null,
+    enabled: true,
+    createdAt: "2026-11-03T09:52:00.000Z",
+    updatedAt: "2026-11-03T09:52:00.000Z",
+  },
+];
+
+/** The calls each evaluator checked: those stored from its creation until it was turned off. */
+function activeSpan(evaluator: Evaluator): { from: number; until: number | null } {
+  return { from: Date.parse(evaluator.createdAt), until: evaluator.enabled ? null : Date.parse(evaluator.updatedAt) };
+}
+
+const ACTIVE = new Map(DEMO_EVALUATORS.map((evaluator) => [evaluator.id, activeSpan(evaluator)]));
+
+export interface Outcome {
+  passed: boolean;
+  reason: string;
+}
+
+/** The reply without a surrounding Markdown code fence, trimmed, as the API reads it for the json rule. */
+function withoutCodeFence(reply: string): string {
+  let text = reply.trim();
+  if (!text.startsWith("```")) {
+    return text;
+  }
+
+  const firstLine = text.indexOf("\n");
+  if (firstLine < 0) {
+    return text;
+  }
+
+  text = text.slice(firstLine + 1).trimEnd();
+  return text.endsWith("```") ? text.slice(0, -3).trim() : text;
+}
+
+/** Where JSON.parse gave up, as a line and a position on it; the start when the browser does not say. */
+function jsonErrorAt(text: string, error: unknown): { line: number; position: number } {
+  const offset = Number(/position (\d+)/.exec(error instanceof Error ? error.message : "")?.[1] ?? 0);
+  const before = text.slice(0, offset);
+  const lastBreak = before.lastIndexOf("\n");
+  return { line: before.split("\n").length, position: offset - lastBreak };
+}
+
+function checkJson(reply: string): Outcome {
+  const text = withoutCodeFence(reply);
+  try {
+    const value: unknown = JSON.parse(text);
+    if (Array.isArray(value)) {
+      return { passed: true, reason: "A JSON array." };
+    }
+
+    return value !== null && typeof value === "object"
+      ? { passed: true, reason: "A JSON object." }
+      : { passed: false, reason: "JSON, but not an object or an array." };
+  } catch (error) {
+    const at = jsonErrorAt(text, error);
+    return { passed: false, reason: `Not valid JSON (line ${at.line}, position ${at.position}).` };
+  }
+}
+
+/**
+ * A rule as the API checks a reply, with its reasons. Throws a SyntaxError for
+ * a pattern the browser cannot compile; the API's own patterns are .NET's.
+ */
+export function ruleCheck(rule: EvalRule, value: string | null): (reply: string) => Outcome {
+  const text = value ?? "";
+  switch (rule) {
+    case "contains":
+    case "not_contains": {
+      const wanted = rule === "contains";
+      const needle = text.toLowerCase();
+      return (reply) =>
+        reply.toLowerCase().includes(needle) === wanted
+          ? { passed: true, reason: wanted ? `Contains "${text}".` : `Does not contain "${text}".` }
+          : { passed: false, reason: wanted ? `Does not contain "${text}".` : `Contains "${text}".` };
+    }
+    case "matches": {
+      const pattern = new RegExp(text, "i");
+      return (reply) =>
+        pattern.test(reply) ? { passed: true, reason: `Matches /${text}/.` } : { passed: false, reason: `No match for /${text}/.` };
+    }
+    case "json":
+      return checkJson;
+    case "max_length": {
+      const limit = Number(text);
+      return (reply) => ({
+        passed: reply.length <= limit,
+        reason: `${formatWhole(reply.length)} characters, ${reply.length <= limit ? "within" : "over"} ${formatWhole(limit)}.`,
+      });
+    }
+  }
+}
+
+/** The reply of step `index` as the API reads it, or null when the call failed or returned no text. */
+export function replyOf(plan: TracePlan, index: number): string | null {
+  const step = plan.steps[index]!;
+  return step.kind === "llm" && step.status === "ok" ? demoOutputText(stepContent(plan, index).output) : null;
+}
+
+const CHECKS = new Map(DEMO_EVALUATORS.map((evaluator) => [evaluator.id, ruleCheck(evaluator.rule!, evaluator.value)]));
+
+/**
+ * Steps whose reply depends on nothing but the ticket and the language: their
+ * outcomes are worked out once per ticket, which keeps a month of tallies quick.
+ */
+const REPLY_BY_TICKET = new Set(["draft_answer", "final_answer", "reply", "summarize", "translate"]);
+const outcomes = new Map<string, Outcome | null>();
+
+function outcomeOf(evaluator: Evaluator, plan: TracePlan, index: number): Outcome | null {
+  const step = plan.steps[index]!;
+  const check = CHECKS.get(evaluator.id)!;
+  if (!REPLY_BY_TICKET.has(step.name)) {
+    const reply = replyOf(plan, index);
+    return reply === null ? null : check(reply);
+  }
+
+  const key = `${evaluator.id}|${step.name}|${step.status}|${plan.ticket}|${plan.metadata.language ?? ""}`;
+  let outcome = outcomes.get(key);
+  if (outcome === undefined) {
+    const reply = replyOf(plan, index);
+    outcome = reply === null ? null : check(reply);
+    outcomes.set(key, outcome);
+  }
+
+  return outcome;
+}
+
+export interface DemoResult {
+  /** The step the result is on. */
+  index: number;
+  startMs: number;
+  evaluator: Evaluator;
+  passed: boolean;
+  reason: string;
+  /** When the trace was stored: the workers check its calls as they write them. */
+  evaluatedAt: number;
+}
+
+/** Whether an evaluator checks a step, by its filters only. */
+export function applies(evaluator: Pick<Evaluator, "spanName" | "model">, step: TracePlan["steps"][number]): boolean {
+  return (
+    step.kind === "llm" &&
+    (evaluator.spanName === null || evaluator.spanName === step.name) &&
+    (evaluator.model === null || evaluator.model === step.model)
+  );
+}
+
+/** What the demo's evaluators wrote on a trace's model calls once it was stored: by span start, then by evaluator. */
+export function planResults(plan: TracePlan): DemoResult[] {
+  const storedAt = plan.startMs + plan.durationMs;
+  const results: DemoResult[] = [];
+  for (const [index, step] of plan.steps.entries()) {
+    if (step.kind !== "llm") {
+      continue;
+    }
+
+    const startMs = plan.startMs + step.offsetMs;
+    const endMs = startMs + step.durationMs;
+    for (const evaluator of DEMO_EVALUATORS) {
+      const active = ACTIVE.get(evaluator.id)!;
+      if (!applies(evaluator, step) || endMs < active.from || (active.until !== null && endMs >= active.until)) {
+        continue;
+      }
+
+      const outcome = outcomeOf(evaluator, plan, index);
+      if (outcome !== null) {
+        results.push({ index, startMs, evaluator, ...outcome, evaluatedAt: storedAt });
+      }
+    }
+  }
+
+  // Stable: a span's results keep the evaluators' order.
+  return results.sort((a, b) => a.startMs - b.startMs || a.index - b.index);
+}

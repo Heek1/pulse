@@ -19,6 +19,13 @@ import type {
   BudgetResponse,
   CallStats,
   DeadLetterPage,
+  EvalPreview,
+  EvalPreviewCall,
+  EvalResult,
+  EvalResults,
+  EvalTally,
+  EvaluatorInput,
+  EvaluatorsResponse,
   LatencyEstimate,
   Me,
   Member,
@@ -46,6 +53,7 @@ import type {
   TraceList,
   TraceTotals,
 } from "../api/types";
+import { EVAL_RULES } from "../api/types";
 import {
   addUpSpend,
   BUDGET_USD,
@@ -71,6 +79,8 @@ import { dayIsFinal, demoAlerts, evaluateRange, historyDays, incidentRanges, LON
 import { auditEntryView, buildDemoChain } from "./audit";
 import { evaluateBudget, historyStart } from "./budget";
 import { demoDeadLetters } from "./deadLetters";
+import { applies, DEMO_EVALUATORS, planResults, replyOf, ruleCheck, type Outcome } from "./evals";
+import { isModelName, MAX_MODEL_LENGTH, MAX_SPAN_NAME_LENGTH, NO_REPLY, PREVIEW_CALLS, RECENT_DAYS, valueProblem } from "../evals";
 import { simulateSwap, type SwapUsage } from "./modelSwap";
 import { DEMO_PRICES, findPrice } from "./prices";
 import { DEMO_NO_ANSWER, DEMO_PROVIDER_KEYS, demoOutputText, demoPrompt, simulateReplay } from "./replay";
@@ -864,6 +874,51 @@ function latencyOf(accs: readonly Acc[]): LatencyEstimate {
   return { calls: merged.calls, p50Ms: percentile(merged, 0.5), p95Ms: percentile(merged, 0.95) };
 }
 
+// --- Evals ------------------------------------------------------------------------------
+
+/** The evaluator list's window: 1 to 30 whole UTC days, today included, as the API reads `days`. */
+function evalWindow(days: number | undefined, now: number): { days: number; from: number; today: number } {
+  const window = days ?? 7;
+  if (!Number.isInteger(window) || window < 1 || window > 30) {
+    invalid("days", "From 1 to 30.");
+  }
+
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  return { days: window, from: today - (window - 1) * DAY_MS, today };
+}
+
+/** A rule to preview, checked as the API checks an evaluator's settings. */
+function previewCheck(input: EvaluatorInput): (reply: string) => Outcome {
+  if (!EVAL_RULES.includes(input.rule)) {
+    invalid("rule", "Use contains, not_contains, matches, json or max_length.");
+  }
+
+  const problem =
+    input.rule === "json" ? (input.value === null ? undefined : "The json rule takes no value.") : valueProblem(input.rule, input.value ?? "");
+  if (problem !== undefined) {
+    invalid("value", problem);
+  }
+
+  if (input.spanName !== null && (input.spanName.length === 0 || input.spanName.length > MAX_SPAN_NAME_LENGTH)) {
+    invalid("spanName", `The span name is 1 to ${MAX_SPAN_NAME_LENGTH} characters.`);
+  }
+
+  if (input.model !== null && !isModelName(input.model)) {
+    invalid("model", `The model is 1 to ${MAX_MODEL_LENGTH} visible ASCII characters.`);
+  }
+
+  try {
+    return ruleCheck(input.rule, input.value);
+  } catch (error) {
+    invalid("value", `The pattern does not compile: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Newest first, as the API orders calls and results. */
+function newestCall(a: { startMs: number; spanId: string }, b: { startMs: number; spanId: string }): number {
+  return b.startMs - a.startMs || (a.spanId < b.spanId ? 1 : a.spanId > b.spanId ? -1 : 0);
+}
+
 // --- The API ----------------------------------------------------------------------------
 
 export interface DemoOptions {
@@ -900,6 +955,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const privacyHours = new Map<number, PrivacyHour>();
   // The alert firings of days whose incidents are over, evaluated once.
   const alertDays = new Map<number, AlertEvent[]>();
+  // The evaluators' tallies of days that are over.
+  const evalDays = new Map<number, EvalTally[]>();
   // The audit chain, hashed once.
   let auditChain: Promise<ChainEntry[]> | null = null;
   const chain = () => (auditChain ??= buildDemoChain(DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID));
@@ -947,6 +1004,56 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     await collectSwap(start, start + DAY_MS, now, calls, tick);
     swapDays.set(start, calls);
     return calls;
+  }
+
+  /** The demo evaluators' passes and checks on the calls that started on one UTC day, by evaluator and model. */
+  async function evalDay(start: number, now: number, tick: () => Promise<void>): Promise<EvalTally[]> {
+    const cached = evalDays.get(start);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const day = iso(start).slice(0, 10);
+    const counts = new Map<string, EvalTally>();
+    // A call can start a little after its trace, so traces from just before the day count too.
+    for (let minute = Math.floor(start / MINUTE_MS) - 3; minute < Math.ceil(Math.min(start + DAY_MS, now) / MINUTE_MS); minute++) {
+      await minuteTick(minute, tick);
+      for (const plan of tracesInMinute(minute)) {
+        if (!visible(plan, now)) {
+          continue;
+        }
+
+        for (const result of planResults(plan)) {
+          if (result.startMs < start || result.startMs >= start + DAY_MS) {
+            continue;
+          }
+
+          const model = plan.steps[result.index]!.model;
+          const key = `${result.evaluator.id}|${model ?? ""}`;
+          const tally = counts.get(key) ?? { evaluatorId: result.evaluator.id, day, model, passed: 0, checked: 0 };
+          tally.checked += 1;
+          tally.passed += result.passed ? 1 : 0;
+          counts.set(key, tally);
+        }
+      }
+    }
+
+    const tallies = [...counts.values()];
+    // Every trace that started on the day has ended a few minutes after it.
+    if (start + DAY_MS + 5 * MINUTE_MS <= now) {
+      evalDays.set(start, tallies);
+    }
+
+    return tallies;
+  }
+
+  async function evalTallies(window: { days: number; today: number }, now: number, tick: () => Promise<void>): Promise<EvalTally[]> {
+    const tallies: EvalTally[] = [];
+    for (let i = window.days - 1; i >= 0; i--) {
+      tallies.push(...(await evalDay(window.today - i * DAY_MS, now, tick)));
+    }
+
+    return tallies;
   }
 
   const begin = (signal?: AbortSignal) => {
@@ -1226,7 +1333,15 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         notFound("trace");
       }
 
-      return { trace: summary(plan), metadata: plan.metadata, spans: spansOf(plan), truncated: false };
+      const evals = planResults(plan).map((result) => ({
+        spanId: spanIdOf(plan, result.index),
+        evaluatorId: result.evaluator.id,
+        name: result.evaluator.name,
+        passed: result.passed,
+        reason: result.reason,
+        evaluatedAt: iso(result.evaluatedAt),
+      }));
+      return { trace: summary(plan), metadata: plan.metadata, spans: spansOf(plan), truncated: false, evals };
     },
 
     async spanContent(projectId, traceId, spanId, _at, signal): Promise<SpanContent> {
@@ -1552,6 +1667,108 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     removeAlert: async () => readOnly(),
     rotateAlertSecret: async () => readOnly(),
     testAlert: async () => readOnly(),
+
+    async evaluators(projectId, days, signal): Promise<EvaluatorsResponse> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = evalWindow(days, now);
+      const tallies = await evalTallies(window, now, slicer(signal));
+      return { evaluators: [...DEMO_EVALUATORS], tallies, days: window.days, maxEvaluators: 20 };
+    },
+    createEvaluator: async () => readOnly(),
+    updateEvaluator: async () => readOnly(),
+    removeEvaluator: async () => readOnly(),
+    checkRecentEvaluator: async () => readOnly(),
+
+    async previewEvaluator(projectId, input, signal): Promise<EvalPreview> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const check = previewCheck(input);
+      const tick = slicer(signal);
+      const from = now - RECENT_DAYS * DAY_MS;
+      const found: { plan: TracePlan; index: number; startMs: number; spanId: string }[] = [];
+      // Calls of a trace can start in the minute after it, so the scan goes a little past the last call it needs.
+      let past = 0;
+      for (let minute = Math.floor(now / MINUTE_MS); minute >= Math.floor(from / MINUTE_MS) - 3 && past <= 2; minute--) {
+        await minuteTick(minute, tick);
+        for (const plan of tracesInMinute(minute)) {
+          if (!visible(plan, now)) {
+            continue;
+          }
+
+          for (const [index, step] of plan.steps.entries()) {
+            const startMs = plan.startMs + step.offsetMs;
+            if (applies(input, step) && startMs >= from) {
+              found.push({ plan, index, startMs, spanId: spanIdOf(plan, index) });
+            }
+          }
+        }
+
+        past += found.length >= PREVIEW_CALLS ? 1 : 0;
+      }
+
+      const calls: EvalPreviewCall[] = found
+        .sort(newestCall)
+        .slice(0, PREVIEW_CALLS)
+        .map(({ plan, index, startMs, spanId }) => {
+          const step = plan.steps[index]!;
+          const reply = replyOf(plan, index);
+          const outcome = reply === null ? { passed: null, reason: NO_REPLY } : check(reply);
+          return { traceId: traceIdOf(plan), spanId, name: step.name, model: step.model, startedAt: iso(startMs), ...outcome };
+        });
+      return { calls };
+    },
+
+    async evalResults(projectId, evaluatorId, failedOnly, days, signal): Promise<EvalResults> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const evaluator = DEMO_EVALUATORS.find((candidate) => candidate.id === evaluatorId);
+      if (evaluator === undefined) {
+        notFound("evaluator");
+      }
+
+      const window = evalWindow(days, now);
+      const tick = slicer(signal);
+      // The tallies say how many there are to find, so a window without any is not scanned.
+      const expected = (await evalTallies(window, now, tick))
+        .filter((tally) => tally.evaluatorId === evaluatorId)
+        .reduce((sum, tally) => sum + (failedOnly ? tally.checked - tally.passed : tally.checked), 0);
+      const wanted = Math.min(100, expected);
+      const found: (EvalResult & { startMs: number })[] = [];
+      const last = evaluator.enabled ? now : Math.min(now, Date.parse(evaluator.updatedAt) + 5 * MINUTE_MS);
+      let past = 0;
+      for (let minute = Math.floor(last / MINUTE_MS); wanted > 0 && minute >= Math.floor(window.from / MINUTE_MS) - 3 && past <= 2; minute--) {
+        await minuteTick(minute, tick);
+        for (const plan of tracesInMinute(minute)) {
+          if (!visible(plan, now)) {
+            continue;
+          }
+
+          for (const result of planResults(plan)) {
+            if (result.evaluator.id !== evaluatorId || result.startMs < window.from || (failedOnly && result.passed)) {
+              continue;
+            }
+
+            const step = plan.steps[result.index]!;
+            found.push({
+              traceId: traceIdOf(plan),
+              spanId: spanIdOf(plan, result.index),
+              spanName: step.name,
+              model: step.model,
+              startedAt: iso(result.startMs),
+              passed: result.passed,
+              reason: result.reason,
+              evaluatedAt: iso(result.evaluatedAt),
+              startMs: result.startMs,
+            });
+          }
+        }
+
+        past += found.length >= wanted ? 1 : 0;
+      }
+
+      return { results: found.sort(newestCall).slice(0, 100).map(({ startMs: _, ...result }) => result) };
+    },
 
     async prices(signal): Promise<PriceList> {
       const now = begin(signal);

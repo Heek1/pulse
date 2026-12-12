@@ -14,6 +14,12 @@ import type {
   CreatedApiKey,
   DeadLetterPage,
   DeadLettersRetried,
+  EvalChecked,
+  EvalPreview,
+  EvalResults,
+  Evaluator,
+  EvaluatorInput,
+  EvaluatorsResponse,
   ExportQuery,
   Me,
   Member,
@@ -99,6 +105,18 @@ export interface PulseApi {
   rotateAlertSecret(projectId: string, ruleId: string): Promise<AlertSecret>;
   /** Queues an alert.test delivery for the workers to send. */
   testAlert(projectId: string, ruleId: string): Promise<{ deliveryId: string }>;
+
+  evaluators(projectId: string, days?: number, signal?: AbortSignal): Promise<EvaluatorsResponse>;
+  createEvaluator(projectId: string, input: EvaluatorInput): Promise<Evaluator>;
+  updateEvaluator(projectId: string, evaluatorId: string, input: EvaluatorInput): Promise<Evaluator>;
+  /** Removes the evaluator and every result it wrote. */
+  removeEvaluator(projectId: string, evaluatorId: string): Promise<void>;
+  /** Checks a rule on the 20 most recent matching calls of the last 7 days; stores nothing. */
+  previewEvaluator(projectId: string, input: EvaluatorInput, signal?: AbortSignal): Promise<EvalPreview>;
+  /** Checks up to 500 matching calls of the last 7 days and stores the results. */
+  checkRecentEvaluator(projectId: string, evaluatorId: string): Promise<EvalChecked>;
+  /** The evaluator's 100 most recent results, newest first. */
+  evalResults(projectId: string, evaluatorId: string, failedOnly: boolean, days?: number, signal?: AbortSignal): Promise<EvalResults>;
 
   /** The project's provider keys for Replay: which exist, never the keys themselves. */
   providerKeys(projectId: string, signal?: AbortSignal): Promise<ProviderKeys>;
