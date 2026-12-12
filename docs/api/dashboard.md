@@ -134,6 +134,11 @@ rule's id. `provider_key.set` holds the `provider` and whether it `replaced`
 a key, `provider_key.removed` the `provider`; their `subject` is the
 provider. `replay.run` holds the `traceId`, `spanId`, `provider`, `model`,
 `maxTokens` and whether the prompt was `edited`; its `subject` is the span.
+`evaluator.created` holds the evaluator (`name`, `kind`, `enabled`, and
+`rule`, `value`, `spanName` and `model` when set); `evaluator.updated` its name
+and what changed, with an empty value for one that was cleared;
+`evaluator.removed` its name; `evaluator.checked_recent` its name, the
+`calls` checked and `since` when. Their `subject` is the evaluator's id.
 `project.deleted` holds the project's `name` and `slug`, so the entry still
 reads after the project is gone.
 
@@ -469,6 +474,69 @@ export function verify(header, secret, body, toleranceSeconds = 300) {
     });
 }
 ```
+
+## Evaluators
+
+Checks a project runs on the replies of its model calls, each a pass or a fail
+with a reason ([decision 0044](../decisions/0044-evals.md)). The workers check
+every new model call as they store it; the API previews rules and checks recent
+calls on request. Members read evaluators and results and preview rules; owners
+add, change and remove evaluators and check recent calls.
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /v1/projects/{id}/evaluators?days=7` | member | The evaluators, their passes and checks per UTC day and model over the last `days` (1–30, default 7), and `maxEvaluators` |
+| `POST /v1/projects/{id}/evaluators` | owner | Adds an evaluator (`201`) |
+| `PUT /v1/projects/{id}/evaluators/{evaluatorId}` | owner | Replaces its settings; answers with the evaluator |
+| `DELETE /v1/projects/{id}/evaluators/{evaluatorId}` | owner | Removes it and every result it wrote (`204`, idempotent) |
+| `POST /v1/projects/{id}/evaluators/preview` | member | Checks a rule on the 20 most recent matching calls of the last 7 days; stores nothing |
+| `POST /v1/projects/{id}/evaluators/{evaluatorId}/check-recent` | owner | Checks up to 500 matching calls of the last 7 days and stores the results |
+| `GET /v1/projects/{id}/evaluators/{evaluatorId}/results?failed=true&days=7` | member | Its 100 most recent results, newest first; `failed=true` lists failures only |
+
+```json
+POST /v1/projects/0193…/evaluators
+{ "name": "Mentions a refund", "rule": "contains", "value": "refund", "spanName": "answer_ticket" }
+
+201 {
+  "id": "0193…", "name": "Mentions a refund", "kind": "rule", "rule": "contains", "value": "refund",
+  "spanName": "answer_ticket", "model": null, "enabled": true,
+  "createdAt": "2026-12-12T12:00:00+00:00", "updatedAt": "2026-12-12T12:00:00+00:00"
+}
+
+GET /v1/projects/0193…/evaluators
+200 {
+  "evaluators": [ { "id": "0193…", "name": "Mentions a refund", "…": "…" } ],
+  "tallies": [ { "evaluatorId": "0193…", "day": "2026-12-12", "model": "gpt-5", "passed": 41, "checked": 44 } ],
+  "days": 7, "maxEvaluators": 20
+}
+
+POST /v1/projects/0193…/evaluators/0193…/check-recent
+200 { "checked": 312, "passed": 298, "skipped": 4 }
+```
+
+- **`rule`** and **`value`:** `contains` and `not_contains` take a text of 1–200
+  characters and ignore case; `matches` takes a regular expression of 1–300
+  characters, ignores case and runs on .NET's non-backtracking engine, so
+  lookarounds, backreferences, atomic groups and conditionals are refused;
+  `json` takes no value and passes a JSON object or array, with or without a
+  Markdown code fence; `max_length` takes a whole number of characters,
+  1–100,000.
+- **`spanName`** and **`model`** narrow the evaluator to model calls with that
+  span name or model; leave them out to check every model call.
+- **`kind`** is `rule` or left out. **`enabled`** defaults to `true`; on `PUT`,
+  leaving it out keeps it. A project holds at most 20 evaluators
+  (`409 limit_reached`).
+- **The reply** is read the way Replay reads it. A call stored without its
+  reply (content capture off, or the reply cut short at 32 KB) is not checked:
+  a preview shows it with `passed: null`, and a recent check counts it as
+  `skipped`.
+- **Results** keep the span name, model and start of the call they checked,
+  link to it by `traceId` and `spanId`, and are kept as long as the call is.
+  Changing an evaluator keeps its earlier results; checking recent calls again
+  replaces the results on the same calls.
+- **Audited** as `evaluator.created`, `evaluator.updated` (only what changed;
+  an empty value means it was cleared), `evaluator.removed` and
+  `evaluator.checked_recent` (`calls`, `since`), never with a call's content.
 
 ## Dead letters
 
