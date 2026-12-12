@@ -8,6 +8,7 @@ using Pulse.Core.Retention;
 using Pulse.Data.Entities;
 using AlertLimits = Pulse.Core.Alerts.AlertRules;
 using DeadLetterRules = Pulse.Core.Ingest.DeadLetters;
+using EvalLimits = Pulse.Core.Evals.EvalRules;
 
 namespace Pulse.Data;
 
@@ -61,6 +62,9 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
     public DbSet<DeadLetter> DeadLetters => Set<DeadLetter>();
 
     public DbSet<DeadLetterOverflow> DeadLetterOverflows => Set<DeadLetterOverflow>();
+
+    /// <summary>Checks a project runs on its model calls' replies (decision 0044).</summary>
+    public DbSet<Evaluator> Evaluators => Set<Evaluator>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -156,6 +160,26 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.Property(d => d.EntryId).HasMaxLength(DeadLetterRules.MaxEntryIdLength);
             entity.Property(d => d.Error).HasMaxLength(DeadLetterRules.MaxErrorLength);
             entity.HasOne<Project>().WithMany().HasForeignKey(d => d.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Evaluator>(entity =>
+        {
+            var rules = string.Join(", ", EvalLimits.Names.Select(r => $"'{r}'"));
+            entity.ToTable("evaluators", table =>
+            {
+                table.HasCheckConstraint("ck_evaluators_kind", "kind IN ('rule')");
+                table.HasCheckConstraint("ck_evaluators_rule", $"rule IS NULL OR rule IN ({rules})");
+                table.HasCheckConstraint("ck_evaluators_rule_set", "kind <> 'rule' OR rule IS NOT NULL");
+            });
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.HasIndex(e => new { e.ProjectId, e.CreatedAt });
+            entity.Property(e => e.Name).HasMaxLength(EvalLimits.MaxNameLength);
+            entity.Property(e => e.Kind).HasMaxLength(8);
+            entity.Property(e => e.Rule).HasMaxLength(16);
+            entity.Property(e => e.Value).HasMaxLength(EvalLimits.MaxPatternLength);
+            entity.Property(e => e.SpanName).HasMaxLength(EvalLimits.MaxSpanNameLength);
+            entity.Property(e => e.Model).HasMaxLength(BudgetRules.MaxModelLength);
+            entity.HasOne<Project>().WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<DeadLetterOverflow>(entity =>
