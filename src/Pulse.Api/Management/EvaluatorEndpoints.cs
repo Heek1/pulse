@@ -66,7 +66,7 @@ internal static class EvaluatorEndpoints
             .ToListAsync(cancellationToken);
         var now = time.GetUtcNow();
         var known = evaluators.Select(e => e.Id).ToHashSet();
-        var tallies = (await store.TallyAsync(projectId, now.AddDays(-window), now, cancellationToken))
+        var tallies = (await store.TallyAsync(projectId, StartOfDays(now, window), now, cancellationToken))
             .Where(t => known.Contains(t.EvaluatorId)) // a result written just as its evaluator was removed
             .Select(t => new EvalTallyView(t.EvaluatorId, t.Day, t.Model, t.Passed, t.Checked))
             .ToList();
@@ -336,7 +336,7 @@ internal static class EvaluatorEndpoints
         }
 
         var now = time.GetUtcNow();
-        var results = await store.ResultsAsync(projectId, evaluatorId, failed ?? false, now.AddDays(-(days ?? DefaultDays)), now, MaxResults, cancellationToken);
+        var results = await store.ResultsAsync(projectId, evaluatorId, failed ?? false, StartOfDays(now, days ?? DefaultDays), now, MaxResults, cancellationToken);
         return TypedResults.Ok(new EvalResultsResponse([.. results.Select(r => new EvalResultView(
             TraceIds.FormatTraceId(r.TraceId),
             TraceIds.FormatSpanId(r.SpanId),
@@ -347,6 +347,13 @@ internal static class EvaluatorEndpoints
             r.Reason,
             r.EvaluatedAt))]));
     }
+
+    /// <summary>
+    /// The start of the first of the last <paramref name="days"/> UTC days, today
+    /// included: a window of whole days, as the tallies are counted by day.
+    /// </summary>
+    internal static DateTimeOffset StartOfDays(DateTimeOffset now, int days) =>
+        new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero).AddDays(1 - days);
 
     /// <summary>What is wrong with the request, or <see langword="null"/> with its rule parsed.</summary>
     private static IResult? Validate(EvaluatorRequest? body, bool requireName, out EvalRule rule)

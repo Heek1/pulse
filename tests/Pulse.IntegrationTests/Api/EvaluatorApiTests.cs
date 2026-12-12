@@ -1,3 +1,6 @@
+extern alias api;
+
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +9,7 @@ using Npgsql;
 using Pulse.Core.Ingest;
 using Pulse.Data.Ingest;
 using Pulse.IntegrationTests.Infrastructure;
+using EvaluatorEndpoints = api::Pulse.Api.Management.EvaluatorEndpoints;
 
 namespace Pulse.IntegrationTests.Api;
 
@@ -292,6 +296,14 @@ public sealed class EvaluatorApiTests(InfrastructureFixture infrastructure) : IA
         using var missing = await octocat.GetAsync($"{path}/{id}/results", Ct);
         missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
+
+    [Theory]
+    [InlineData("2026-12-12T15:30:00Z", 1, "2026-12-12T00:00:00Z")]
+    [InlineData("2026-12-12T15:30:00Z", 7, "2026-12-06T00:00:00Z")]
+    [InlineData("2026-12-12T01:00:00+02:00", 7, "2026-12-05T00:00:00Z")]
+    public void Windows_AreWholeUtcDays_TodayIncluded(string now, int days, string start) =>
+        EvaluatorEndpoints.StartOfDays(DateTimeOffset.Parse(now, CultureInfo.InvariantCulture), days)
+            .ShouldBe(DateTimeOffset.Parse(start, CultureInfo.InvariantCulture));
 
     [Fact]
     public async Task Days_AreBetweenOneAndThirty()
