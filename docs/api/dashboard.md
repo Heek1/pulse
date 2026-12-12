@@ -485,13 +485,13 @@ add, change and remove evaluators and check recent calls.
 
 | Route | Who | What it does |
 |---|---|---|
-| `GET /v1/projects/{id}/evaluators?days=7` | member | The evaluators, their passes and checks per UTC day and model over the last `days` (1–30, default 7), and `maxEvaluators` |
+| `GET /v1/projects/{id}/evaluators?days=7` | member | The evaluators, their passes and checks per UTC day and model over the last `days` UTC days, today included (1–30, default 7), and `maxEvaluators` |
 | `POST /v1/projects/{id}/evaluators` | owner | Adds an evaluator (`201`) |
 | `PUT /v1/projects/{id}/evaluators/{evaluatorId}` | owner | Replaces its settings; answers with the evaluator |
 | `DELETE /v1/projects/{id}/evaluators/{evaluatorId}` | owner | Removes it and every result it wrote (`204`, idempotent) |
 | `POST /v1/projects/{id}/evaluators/preview` | member | Checks a rule on the 20 most recent matching calls of the last 7 days; stores nothing |
 | `POST /v1/projects/{id}/evaluators/{evaluatorId}/check-recent` | owner | Checks up to 500 matching calls of the last 7 days and stores the results |
-| `GET /v1/projects/{id}/evaluators/{evaluatorId}/results?failed=true&days=7` | member | Its 100 most recent results, newest first; `failed=true` lists failures only |
+| `GET /v1/projects/{id}/evaluators/{evaluatorId}/results?failed=true&days=7` | member | Its 100 most recent results of the last `days` UTC days, newest first; `failed=true` lists failures only |
 
 ```json
 POST /v1/projects/0193…/evaluators
