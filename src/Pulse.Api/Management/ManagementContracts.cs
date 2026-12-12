@@ -165,6 +165,43 @@ internal sealed record AlertSecretResponse(AlertRuleView Rule, string Secret);
 internal sealed record QueuedDelivery(Guid DeliveryId);
 
 /// <summary>
+/// An evaluator to create, replace or preview (decision 0044). <c>kind</c> is
+/// <c>rule</c> or left out; <c>enabled</c> defaults to true, or stays as it was.
+/// A preview needs no name.
+/// </summary>
+internal sealed record EvaluatorRequest(string? Name, string? Kind, string? Rule, string? Value, string? SpanName, string? Model, bool? Enabled);
+
+internal sealed record EvaluatorView(
+    Guid Id,
+    string Name,
+    string Kind,
+    string? Rule,
+    string? Value,
+    string? SpanName,
+    string? Model,
+    bool Enabled,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>Passes and checks of one evaluator on one UTC day for one model.</summary>
+internal sealed record EvalTallyView(Guid EvaluatorId, DateOnly Day, string? Model, long Passed, long Checked);
+
+internal sealed record EvaluatorsResponse(IReadOnlyList<EvaluatorView> Evaluators, IReadOnlyList<EvalTallyView> Tallies, int Days, int MaxEvaluators);
+
+/// <summary>A recent call as a preview checked it; <c>passed</c> is null when it was stored without its reply.</summary>
+internal sealed record EvalPreviewCall(string TraceId, string SpanId, string Name, string? Model, DateTimeOffset StartedAt, bool? Passed, string Reason);
+
+internal sealed record EvalPreviewResponse(IReadOnlyList<EvalPreviewCall> Calls);
+
+/// <summary>What a recent check stored: calls checked, how many passed, and calls skipped for want of a reply.</summary>
+internal sealed record EvalCheckedResponse(int Checked, int Passed, int Skipped);
+
+internal sealed record EvalResultView(
+    string TraceId, string SpanId, string SpanName, string? Model, DateTimeOffset StartedAt, bool Passed, string Reason, DateTimeOffset EvaluatedAt);
+
+internal sealed record EvalResultsResponse(IReadOnlyList<EvalResultView> Results);
+
+/// <summary>
 /// A stream entry Pulse accepted but could not store (decision 0041), without its
 /// content. <c>receivedAt</c> is null when the entry cannot be read by this version.
 /// </summary>
