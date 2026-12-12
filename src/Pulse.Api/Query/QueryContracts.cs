@@ -7,6 +7,7 @@ using Pulse.Core.Ingest;
 using Pulse.Core.Pricing;
 using Pulse.Core.Query;
 using Pulse.Core.Simulation;
+using Pulse.Data.Evals;
 using Pulse.Data.Query;
 
 namespace Pulse.Api.Query;
@@ -121,7 +122,15 @@ internal sealed record SpanView(
     }
 }
 
-internal sealed record TraceDetailView(TraceView Trace, JsonElement? Metadata, IReadOnlyList<SpanView> Spans, bool Truncated);
+internal sealed record TraceDetailView(
+    TraceView Trace, JsonElement? Metadata, IReadOnlyList<SpanView> Spans, bool Truncated, IReadOnlyList<SpanEvalView> Evals);
+
+/// <summary>An evaluator's pass or fail on one span (docs/decisions/0044).</summary>
+internal sealed record SpanEvalView(string SpanId, Guid EvaluatorId, string Name, bool Passed, string Reason, DateTimeOffset EvaluatedAt)
+{
+    public static SpanEvalView From(SpanEval result) =>
+        new(TraceIds.FormatSpanId(result.SpanId), result.EvaluatorId, result.Name, result.Passed, result.Reason, result.EvaluatedAt);
+}
 
 internal sealed record SpanContentView(string SpanId, JsonElement? Input, JsonElement? Output, JsonElement? Attributes);
 

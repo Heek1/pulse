@@ -14,6 +14,9 @@ public sealed record RecentCall(
 public sealed record StoredEvalResult(
     Guid EvaluatorId, Guid TraceId, long SpanId, string SpanName, string? Model, DateTimeOffset StartedAt, bool Passed, string Reason, DateTimeOffset EvaluatedAt);
 
+/// <summary>One evaluator's result on one span of a trace, under the evaluator's current name.</summary>
+public sealed record SpanEval(long SpanId, Guid EvaluatorId, string Name, bool Passed, string Reason, DateTimeOffset EvaluatedAt);
+
 /// <summary>Passes and checks of one evaluator, for one UTC day and one model.</summary>
 public sealed record EvalTally(Guid EvaluatorId, DateOnly Day, string? Model, long Passed, long Checked);
 
@@ -25,6 +28,9 @@ public sealed record EvalTally(Guid EvaluatorId, DateOnly Day, string? Model, lo
 /// </summary>
 public sealed class EvalStore(NpgsqlDataSource dataSource)
 {
+    /// <summary>The most results a trace shows: as many as the spans it shows.</summary>
+    public const int MaxTraceResults = 2000;
+
     /// <summary>Dashboard queries give up rather than hold a connection for long.</summary>
     private const int CommandTimeoutSeconds = 15;
 
@@ -184,6 +190,45 @@ public sealed class EvalStore(NpgsqlDataSource dataSource)
                 reader.GetBoolean(6),
                 reader.GetString(7),
                 reader.GetFieldValue<DateTimeOffset>(8)));
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// The results on a trace's spans, in the order the spans started and, per span,
+    /// the order the evaluators were added. Results of removed evaluators are gone
+    /// with them; the join only puts each result under its evaluator's name.
+    /// </summary>
+    public async Task<IReadOnlyList<SpanEval>> ForTraceAsync(Guid projectId, Guid traceId, StorageDays days, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            SELECT r.span_id, r.evaluator_id, e.name, r.passed, r.reason, r.evaluated_at
+            FROM eval_results r
+            JOIN evaluators e ON e.id = r.evaluator_id AND e.project_id = r.project_id
+            WHERE r.project_id = @project AND r.trace_id = @trace AND r.day BETWEEN @first_day AND @last_day
+            ORDER BY r.started_at, r.span_id, e.created_at, e.id
+            LIMIT @limit
+            """);
+        command.CommandTimeout = CommandTimeoutSeconds;
+        command.Parameters.Add(new NpgsqlParameter<Guid>("project", projectId));
+        command.Parameters.Add(new NpgsqlParameter<Guid>("trace", traceId));
+        command.Parameters.Add(new NpgsqlParameter<DateOnly>("first_day", days.First));
+        command.Parameters.Add(new NpgsqlParameter<DateOnly>("last_day", days.Last));
+        command.Parameters.Add(new NpgsqlParameter<int>("limit", MaxTraceResults));
+
+        var results = new List<SpanEval>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            results.Add(new SpanEval(
+                reader.GetInt64(0),
+                reader.GetGuid(1),
+                reader.GetString(2),
+                reader.GetBoolean(3),
+                reader.GetString(4),
+                reader.GetFieldValue<DateTimeOffset>(5)));
         }
 
         return results;
