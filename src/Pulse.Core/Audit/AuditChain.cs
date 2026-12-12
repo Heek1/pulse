@@ -44,6 +44,14 @@ public static class AuditActions
 
     /// <summary>Dead letters deleted by an owner (decision 0041), with how many.</summary>
     public const string DeadLettersDeleted = "dead_letters.deleted";
+
+    /// <summary>An evaluator added, changed or removed by an owner (decision 0044): its rule and filters, never a span's content.</summary>
+    public const string EvaluatorCreated = "evaluator.created";
+    public const string EvaluatorUpdated = "evaluator.updated";
+    public const string EvaluatorRemoved = "evaluator.removed";
+
+    /// <summary>Recent calls checked with an evaluator on an owner's request (decision 0044), with how many.</summary>
+    public const string EvaluatorCheckedRecent = "evaluator.checked_recent";
 }
 
 /// <summary>
