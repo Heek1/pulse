@@ -59,7 +59,7 @@ public sealed class DatabaseMigrationTests(InfrastructureFixture infrastructure)
         string[] expected =
         [
             "organizations", "users", "memberships", "projects", "api_keys", "model_prices", "audit_entries", "audit_heads", "budgets",
-            "traces", "spans", "rollups_minute", "privacy_rollups_hour",
+            "traces", "spans", "rollups_minute", "privacy_rollups_hour", "evaluators", "eval_results",
         ];
         expected.ShouldBeSubsetOf(tables);
     }
