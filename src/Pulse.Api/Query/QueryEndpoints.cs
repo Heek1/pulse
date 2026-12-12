@@ -4,6 +4,7 @@ using Pulse.Api.Management;
 using Pulse.Core.Ingest;
 using Pulse.Core.Simulation;
 using Pulse.Data;
+using Pulse.Data.Evals;
 using Pulse.Data.Ingest;
 using Pulse.Data.Query;
 
@@ -82,6 +83,7 @@ internal static class QueryEndpoints
         ClaimsPrincipal principal,
         PulseDbContext db,
         TraceReader traces,
+        EvalStore evals,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
@@ -101,10 +103,18 @@ internal static class QueryEndpoints
         }
 
         var trace = await traces.GetAsync(projectId, id, days, cancellationToken);
-        return trace is null
-            ? NotFound()
-            : TypedResults.Ok(new TraceDetailView(
-                TraceView.From(trace.Trace), trace.Metadata, [.. trace.Spans.Select(SpanView.From)], trace.Truncated));
+        if (trace is null)
+        {
+            return NotFound();
+        }
+
+        var results = await evals.ForTraceAsync(projectId, id, days, cancellationToken);
+        return TypedResults.Ok(new TraceDetailView(
+            TraceView.From(trace.Trace),
+            trace.Metadata,
+            [.. trace.Spans.Select(SpanView.From)],
+            trace.Truncated,
+            [.. results.Select(SpanEvalView.From)]));
     }
 
     private static async Task<IResult> GetSpanContentAsync(
