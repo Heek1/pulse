@@ -99,11 +99,15 @@ alert_rules    (id, project_id, name, metric, comparison, threshold, window_minu
 alert_events   (id, rule_id, fired_at, fired_value, resolved_at, resolved_value)   -- decision 0028
 alert_deliveries (id, rule_id, event_id, kind, body, status, attempts,
                 next_attempt_at, last_status_code, last_error)                     -- the webhook outbox
-scores         (project_id, trace_id, span_id, name, value, source: rule|judge|human, created_at)   -- v1.0
+evaluators     (id, project_id, name, kind: rule, rule, value, span_name, model,
+                enabled, created_at, updated_at)                             -- decision 0044
+eval_results   (project_id, retention_days, day, evaluator_id, trace_id, span_id,
+                span_name, model, started_at, passed, reason, evaluated_at)
+               PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
 ```
 
 ### Decisions
-- **Retention classes × daily partitions** on `traces` and `spans` ([decision 0008](decisions/0008-telemetry-storage-layout.md)): each allowed retention (1, 7, 30, 90 days) is a list partition, sub-partitioned by `day` — the UTC day a trace was first received, assigned once per trace so a trace and its spans share a partition. Retention is "drop old partitions", which is instant, instead of a slow `DELETE`, and it works per project. Queries are always time-bounded, so Postgres prunes partitions.
+- **Retention classes × daily partitions** on `traces`, `spans` and `eval_results` ([decision 0008](decisions/0008-telemetry-storage-layout.md)): each allowed retention (1, 7, 30, 90 days) is a list partition, sub-partitioned by `day` — the UTC day a trace was first received, assigned once per trace so a trace and its spans share a partition. Retention is "drop old partitions", which is instant, instead of a slow `DELETE`, and it works per project. Queries are always time-bounded, so Postgres prunes partitions.
 - **Indexes:** primary keys lead with `(project_id, trace_id)` for opening a trace, `(project_id, started_at DESC)` for lists, GIN on `tags`, BRIN on rollup buckets.
 - **Idempotency:** the primary key `(project_id, trace_id, span_id, day, retention_days)` plus `ON CONFLICT DO NOTHING` (via a staging table for `COPY`); trace and rollup increments are computed only from rows actually inserted, so SDK retries never create duplicates or double-count cost.
 - **Mergeable latency:** rollups keep a log-bucketed latency histogram per minute instead of p50/p95, because percentiles of separate batches cannot be combined; percentiles are computed when read.
@@ -133,6 +137,7 @@ sequenceDiagram
     W->>W: price spans, build trace updates
     W->>DB: COPY into staging → INSERT … ON CONFLICT DO NOTHING
     W->>DB: upsert traces, rollups_minute, privacy_rollups_hour
+    W->>DB: check new model calls with rule evaluators → eval_results
     W->>R: XACK
     W-->>W: evaluate alert rules, PUBLISH live events
 ```
@@ -143,6 +148,7 @@ sequenceDiagram
 - **Poison messages:** a failing batch is retried entry by entry; an entry that fails three times *because of its data* becomes a dead letter of its project in PostgreSQL, with the error, for the project's retention and at most 7 days; members see it in the project's settings and owners retry or delete it ([decision 0041](decisions/0041-dead-letters-per-project.md)). Connectivity failures are never counted, so an outage delays data but never dead-letters it ([decision 0012](decisions/0012-worker-reliability.md)).
 - **Budget Guard:** every 30 seconds the worker evaluates each project's budget from `rollups_minute` and writes the guard state to Redis (`pulse:guard:<project>`, expiring after two minutes). The SDK reads it with `GET /v1/guard` in the background, which reads only Redis, and fails open when Pulse cannot be reached ([decision 0026](decisions/0026-budget-guard.md)).
 - **Alerts:** every 30 seconds the workers evaluate each enabled alert rule (error rate, cost, p95 latency or calls over its window of `rollups_minute`), sharing the rules with `FOR UPDATE SKIP LOCKED`. A rule that starts or stops breaching writes its event and a webhook delivery in one transaction; a delivery loop sends the outbox, signed with HMAC-SHA256, through a client that refuses private, loopback and link-local addresses after resolving the host, and retries on a fixed schedule ([decision 0028](decisions/0028-alerts-with-signed-webhooks.md)).
+- **Evals:** the transaction that stores a batch also checks the model calls it inserted against their project's enabled rule evaluators (contains, does not contain, matches a pattern on .NET's non-backtracking engine, is JSON, at most a length) and writes a pass or a fail with a reason per call. A retried batch inserts no span twice, so nothing is checked twice; results that cannot be written are dropped behind a savepoint, never the spans. The worker caches evaluators for 30 seconds ([decision 0044](decisions/0044-evals.md)).
 - **OpenTelemetry (v1.0):** `POST /v1/traces` accepts OTLP/HTTP (protobuf or JSON) and maps the GenAI semantic conventions to Pulse spans, so apps already instrumented with OpenTelemetry can send to Pulse without the SDK. Spans are validated one by one and answered with OTLP partial success ([decision 0030](decisions/0030-otlp-ingest.md)). OTLP over gRPC (`TraceService/Export`) is served on a second, HTTP/2-only port, 4317, through the same keys, limits and queue; Pulse writes the gRPC framing itself rather than taking a gRPC library ([decision 0043](decisions/0043-otlp-over-grpc.md)).
 
 ---
@@ -282,7 +288,7 @@ pulse/
 - Demo deployment, SDKs published to PyPI and npm, docs site.
 
 ### Later
-- Evals: rule checks and LLM-as-judge scores, compared across prompt versions (connects to Prompt Manager).
+- Evals: model-graded checks with the project's provider key, and comparing pass rates across prompt versions once spans carry one; rule checks are in place ([decision 0044](decisions/0044-evals.md)).
 - .NET SDK; object storage for payloads; ClickHouse path.
 
 ---

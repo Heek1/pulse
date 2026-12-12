@@ -58,9 +58,9 @@ Rule checks are deterministic and free, and run on every matching call:
   rules and writes the results. Storing a batch twice inserts no span twice,
   so it checks nothing twice. The worker reads evaluators from a cache it
   refreshes every 30 seconds, so a change applies within half a minute.
-- **A check never costs a batch.** An error in one evaluator is logged, and
-  that evaluator's results for the batch are dropped. The spans are stored
-  anyway.
+- **A check never costs a batch.** A check that fails is logged and its result
+  dropped. Results that cannot be written are dropped behind a savepoint. The
+  spans are stored either way.
 
 ### Model-graded checks
 
