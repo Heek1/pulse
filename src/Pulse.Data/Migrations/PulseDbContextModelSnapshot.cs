@@ -595,6 +595,76 @@ namespace Pulse.Data.Migrations
                     b.ToTable("deleted_projects", (string)null);
                 });
 
+            modelBuilder.Entity("Pulse.Data.Entities.Evaluator", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("model");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("Rule")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("rule");
+
+                    b.Property<string>("SpanName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("span_name");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_evaluators");
+
+                    b.HasIndex("ProjectId", "CreatedAt")
+                        .HasDatabaseName("ix_evaluators_project_id_created_at");
+
+                    b.ToTable("evaluators", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_evaluators_kind", "kind IN ('rule')");
+
+                            t.HasCheckConstraint("ck_evaluators_rule", "rule IS NULL OR rule IN ('contains', 'not_contains', 'matches', 'json', 'max_length')");
+
+                            t.HasCheckConstraint("ck_evaluators_rule_set", "kind <> 'rule' OR rule IS NOT NULL");
+                        });
+                });
+
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -957,6 +1027,16 @@ namespace Pulse.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_dead_letter_overflow_projects_project_id");
+                });
+
+            modelBuilder.Entity("Pulse.Data.Entities.Evaluator", b =>
+                {
+                    b.HasOne("Pulse.Data.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_evaluators_projects_project_id");
                 });
 
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>

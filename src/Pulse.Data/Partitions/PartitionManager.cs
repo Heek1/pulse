@@ -7,7 +7,7 @@ using Pulse.Core.Retention;
 namespace Pulse.Data.Partitions;
 
 /// <summary>
-/// Keeps the partition tree of <c>traces</c> and <c>spans</c> in shape:
+/// Keeps the partition tree of <c>traces</c>, <c>spans</c> and <c>eval_results</c> in shape:
 /// <code>
 /// spans                       PARTITION BY LIST (retention_days)
 /// └─ spans_r30                PARTITION BY RANGE (day)
@@ -21,7 +21,7 @@ namespace Pulse.Data.Partitions;
 public sealed partial class PartitionManager(NpgsqlDataSource dataSource, TimeProvider time, ILogger<PartitionManager> logger)
 {
     /// <summary>Partitioned tables, in the order they are maintained.</summary>
-    public static IReadOnlyList<string> Tables { get; } = ["traces", "spans"];
+    public static IReadOnlyList<string> Tables { get; } = ["traces", "spans", "eval_results"];
 
     /// <summary>Daily partitions are created this many days ahead of today (UTC).</summary>
     public const int DaysAhead = 2;

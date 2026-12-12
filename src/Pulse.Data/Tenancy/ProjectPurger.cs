@@ -35,6 +35,7 @@ public sealed partial class ProjectPurger(NpgsqlDataSource dataSource, ILogger<P
         ("traces", ["trace_id", "day", "retention_days"]),
         ("rollups_minute", ["bucket", "provider", "model"]),
         ("privacy_rollups_hour", ["bucket", "kind", "span_name"]),
+        ("eval_results", ["evaluator_id", "trace_id", "span_id", "day", "retention_days"]),
     ];
 
     /// <summary>

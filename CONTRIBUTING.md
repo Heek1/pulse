@@ -72,7 +72,8 @@ at a dashboard other than `http://localhost:3000`.
    dotnet test
    ```
 4. Open a pull request and fill in the template. CI must be green before merge;
-   pull requests are squash-merged.
+   pull requests are rebase-merged, so each commit lands on `main` as it is.
+   Keep every commit focused and passing its tests.
 
 The SDKs are released by a workflow when a release tag is pushed; see
 [`docs/RELEASING.md`](docs/RELEASING.md).

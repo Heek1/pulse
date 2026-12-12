@@ -9,6 +9,7 @@ using Pulse.Core.Diagnostics;
 using Pulse.Data.ApiKeys;
 using Pulse.Data.Audit;
 using Pulse.Data.Budgets;
+using Pulse.Data.Evals;
 using Pulse.Data.Health;
 using Pulse.Data.Ingest;
 using Pulse.Data.Live;
@@ -87,6 +88,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<RedisRateLimiter>();
         services.TryAddSingleton<SpanStreamProducer>();
         services.TryAddSingleton<PriceCatalog>();
+        services.TryAddSingleton<EvaluatorCatalog>();
         services.TryAddSingleton<TraceDayAssigner>();
         services.TryAddSingleton<SpanBatchWriter>();
         services.TryAddSingleton<ISpanBatchWriter>(serviceProvider => serviceProvider.GetRequiredService<SpanBatchWriter>());
