@@ -3,9 +3,11 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
+using Pulse.Core.Evals;
 using Pulse.Core.Ingest;
 using Pulse.Core.Pricing;
 using Pulse.Core.Retention;
+using Pulse.Data.Evals;
 using Pulse.Data.Partitions;
 
 namespace Pulse.Data.Ingest;
@@ -15,11 +17,14 @@ namespace Pulse.Data.Ingest;
 /// a staging table, inserts them with <c>ON CONFLICT DO NOTHING … RETURNING</c>,
 /// and upserts trace, per-minute model and hourly Privacy Shield rollup rows
 /// computed <em>only from the rows that were actually inserted</em>. Writing the same batch twice therefore
-/// changes nothing — no duplicate spans, no double-counted tokens or cost.
+/// changes nothing — no duplicate spans, no double-counted tokens or cost. The same
+/// transaction checks the inserted model calls against their project's rule
+/// evaluators (docs/decisions/0044), so a call is checked exactly once.
 /// </summary>
 public sealed partial class SpanBatchWriter(
     NpgsqlDataSource dataSource,
     PriceCatalog prices,
+    EvaluatorCatalog evaluators,
     TraceDayAssigner assigner,
     PartitionManager partitions,
     TimeProvider time,
@@ -43,6 +48,7 @@ public sealed partial class SpanBatchWriter(
                 .DistinctBy(t => (t.ProjectId, t.TraceId)),
         ]);
         var book = await prices.GetAsync(cancellationToken);
+        var rules = await evaluators.GetAsync(cancellationToken);
         var today = DayOf(time.GetUtcNow());
 
         var rows = new List<SpanRow>();
@@ -93,6 +99,8 @@ public sealed partial class SpanBatchWriter(
         await UpsertTracesAsync(connection, traces, traceInfo, cancellationToken);
         await UpsertRollupsAsync(connection, IngestAggregator.Rollups(inserted), cancellationToken);
         await UpsertPrivacyAsync(connection, IngestAggregator.Privacy(inserted), cancellationToken);
+        var results = Evaluate(inserted, rows, rules);
+        await StoreResultsAsync(connection, transaction, results, cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
         LogWritten(logger, received, inserted.Count, expired);
@@ -189,6 +197,100 @@ public sealed partial class SpanBatchWriter(
         }
 
         return inserted;
+    }
+
+    /// <summary>The rule verdicts on the model calls this batch inserted.</summary>
+    private List<EvalResultRow> Evaluate(List<StoredSpan> inserted, List<SpanRow> rows, EvaluatorSet rules)
+    {
+        var results = new List<EvalResultRow>();
+        if (rules.IsEmpty)
+        {
+            return results;
+        }
+
+        Dictionary<(Guid, Guid, long), IngestSpan>? calls = null;
+        var now = time.GetUtcNow();
+        foreach (var stored in inserted)
+        {
+            var applicable = rules.For(stored.ProjectId);
+            if (applicable.Count == 0 || stored.Kind != SpanKind.Llm)
+            {
+                continue;
+            }
+
+            if (calls is null)
+            {
+                calls = [];
+                foreach (var row in rows)
+                {
+                    if (row.Span.Kind == SpanKind.Llm)
+                    {
+                        calls.TryAdd((row.Key.ProjectId, row.Span.TraceId, row.Span.SpanId), row.Span);
+                    }
+                }
+            }
+
+            var span = calls[(stored.ProjectId, stored.TraceId, stored.SpanId)];
+            foreach (var verdict in RuleChecks.Run(applicable, stored.Kind, stored.Name, stored.Model, span.Output, (id, error) => LogCheckFailed(logger, error, id)))
+            {
+                results.Add(new EvalResultRow(stored, verdict, now));
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// Stores the verdicts behind a savepoint: if they cannot be written, they are
+    /// dropped and logged, and the batch's spans are stored anyway.
+    /// </summary>
+    private async Task StoreResultsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        List<EvalResultRow> results,
+        CancellationToken cancellationToken)
+    {
+        if (results.Count == 0)
+        {
+            return;
+        }
+
+        await transaction.SaveAsync("eval_results", cancellationToken);
+        try
+        {
+            await using var command = new NpgsqlCommand(
+                """
+                INSERT INTO eval_results (project_id, retention_days, day, evaluator_id, trace_id, span_id, span_name, model,
+                                          started_at, passed, reason, evaluated_at)
+                SELECT * FROM unnest(@projects, @retention, @days, @evaluators, @traces, @spans, @names, @models,
+                                     @started, @passed, @reasons, @evaluated)
+                ON CONFLICT DO NOTHING
+                """,
+                connection,
+                transaction);
+            command.Parameters.AddWithValue("projects", results.Select(r => r.Span.ProjectId).ToArray());
+            command.Parameters.AddWithValue("retention", results.Select(r => r.Span.RetentionDays).ToArray());
+            command.Parameters.AddWithValue("days", results.Select(r => r.Span.Day).ToArray());
+            command.Parameters.AddWithValue("evaluators", results.Select(r => r.Verdict.EvaluatorId).ToArray());
+            command.Parameters.AddWithValue("traces", results.Select(r => r.Span.TraceId).ToArray());
+            command.Parameters.AddWithValue("spans", results.Select(r => r.Span.SpanId).ToArray());
+            command.Parameters.AddWithValue("names", results.Select(r => r.Span.Name).ToArray());
+            command.Parameters.Add(new NpgsqlParameter("models", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = results.Select(r => r.Span.Model).ToArray() });
+            command.Parameters.AddWithValue("started", results.Select(r => r.Span.StartedAt).ToArray());
+            command.Parameters.AddWithValue("passed", results.Select(r => r.Verdict.Outcome.Passed).ToArray());
+            command.Parameters.AddWithValue("reasons", results.Select(r => Shorten(r.Verdict.Outcome.Reason)).ToArray());
+            command.Parameters.AddWithValue("evaluated", results.Select(r => r.EvaluatedAt).ToArray());
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.ReleaseAsync("eval_results", cancellationToken);
+        }
+        catch (PostgresException exception)
+        {
+            await transaction.RollbackAsync("eval_results", cancellationToken);
+            LogResultsDropped(logger, exception, results.Count);
+        }
+
+        static string Shorten(string reason) =>
+            reason.Length <= EvalRules.MaxReasonLength ? reason : string.Concat(reason.AsSpan(0, EvalRules.MaxReasonLength - 1), "…");
     }
 
     private static async Task UpsertTracesAsync(
@@ -360,6 +462,14 @@ public sealed partial class SpanBatchWriter(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Stored batch: {Received} spans received, {Inserted} new, {Expired} past retention")]
     private static partial void LogWritten(ILogger logger, int received, int inserted, int expired);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Evaluator {EvaluatorId} failed on a model call; its result is dropped")]
+    private static partial void LogCheckFailed(ILogger logger, Exception exception, Guid evaluatorId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not store {Results} eval results; they are dropped and the spans are stored")]
+    private static partial void LogResultsDropped(ILogger logger, Exception exception, int results);
+
+    private sealed record EvalResultRow(StoredSpan Span, RuleVerdict Verdict, DateTimeOffset EvaluatedAt);
 
     private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved);
 
