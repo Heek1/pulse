@@ -221,6 +221,74 @@ public static class AuditEvents
         return new AuditEvent(AuditActions.DeadLettersDeleted, projectId, Details: details);
     }
 
+    /// <summary>A new evaluator as it was saved (decision 0044): its rule and filters.</summary>
+    public static AuditEvent EvaluatorCreated(Evaluator evaluator)
+    {
+        ArgumentNullException.ThrowIfNull(evaluator);
+        return new AuditEvent(AuditActions.EvaluatorCreated, evaluator.ProjectId, evaluator.Id.ToString(), EvaluatorDetails(evaluator));
+    }
+
+    /// <summary>An evaluator's changed settings: only the values that changed, as they are now (empty when cleared), and its name.</summary>
+    public static AuditEvent EvaluatorUpdated(Evaluator before, Evaluator after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        var previous = EvaluatorDetails(before);
+        var current = EvaluatorDetails(after);
+        var details = current
+            .Where(pair => pair.Key == "name" || !previous.TryGetValue(pair.Key, out var was) || was != pair.Value)
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        foreach (var key in previous.Keys.Where(key => !current.ContainsKey(key)))
+        {
+            details[key] = string.Empty; // a value or filter that was cleared
+        }
+
+        return new AuditEvent(AuditActions.EvaluatorUpdated, after.ProjectId, after.Id.ToString(), details);
+    }
+
+    public static AuditEvent EvaluatorRemoved(Evaluator evaluator)
+    {
+        ArgumentNullException.ThrowIfNull(evaluator);
+        return new AuditEvent(
+            AuditActions.EvaluatorRemoved, evaluator.ProjectId, evaluator.Id.ToString(), new Dictionary<string, string> { ["name"] = evaluator.Name });
+    }
+
+    /// <summary>Recent calls checked with an evaluator: how many, and from when.</summary>
+    public static AuditEvent EvaluatorCheckedRecent(Evaluator evaluator, int checkedCalls, DateTimeOffset since)
+    {
+        ArgumentNullException.ThrowIfNull(evaluator);
+        return new AuditEvent(
+            AuditActions.EvaluatorCheckedRecent,
+            evaluator.ProjectId,
+            evaluator.Id.ToString(),
+            new Dictionary<string, string>
+            {
+                ["name"] = evaluator.Name,
+                ["calls"] = checkedCalls.ToString(CultureInfo.InvariantCulture),
+                ["since"] = since.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            });
+    }
+
+    /// <summary>An evaluator's settings; the optional ones only when set.</summary>
+    private static Dictionary<string, string> EvaluatorDetails(Evaluator evaluator)
+    {
+        var details = new Dictionary<string, string>
+        {
+            ["name"] = evaluator.Name,
+            ["kind"] = evaluator.Kind,
+            ["enabled"] = evaluator.Enabled ? "true" : "false",
+        };
+        foreach (var (key, value) in (ReadOnlySpan<(string, string?)>)[("rule", evaluator.Rule), ("value", evaluator.Value), ("spanName", evaluator.SpanName), ("model", evaluator.Model)])
+        {
+            if (value is not null)
+            {
+                details[key] = value;
+            }
+        }
+
+        return details;
+    }
+
     private static Dictionary<string, string> AlertDetails(AlertRule rule) => new()
     {
         ["name"] = rule.Name,
