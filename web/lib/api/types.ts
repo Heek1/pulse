@@ -256,6 +256,16 @@ export interface TraceDetail {
   truncated: boolean;
 }
 
+/** One evaluator's pass or fail on one span, under the evaluator's current name. */
+export interface SpanEval {
+  spanId: string;
+  evaluatorId: string;
+  name: string;
+  passed: boolean;
+  reason: string;
+  evaluatedAt: string;
+}
+
 export interface SpanContent {
   spanId: string;
   input: unknown;
@@ -662,6 +672,94 @@ export interface DeadLetterPage {
 export interface DeadLettersRetried {
   retried: number;
   remaining: number;
+}
+
+// --- Evals (docs/decisions/0044) ---------------------------------------------------------
+
+export type EvalRule = "contains" | "not_contains" | "matches" | "json" | "max_length";
+export const EVAL_RULES: readonly EvalRule[] = ["contains", "not_contains", "matches", "json", "max_length"];
+
+/** A check a project runs on the replies of its model calls. */
+export interface Evaluator {
+  id: string;
+  name: string;
+  /** Only "rule" for now; model-graded checks come later. */
+  kind: "rule";
+  rule: EvalRule | null;
+  /** The text, pattern or length the rule checks against; null for json. */
+  value: string | null;
+  /** Only calls with this span name, or every model call when null. */
+  spanName: string | null;
+  /** Only calls to this model, or every model when null. */
+  model: string | null;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Passes and checks of one evaluator on one UTC day for one model. */
+export interface EvalTally {
+  evaluatorId: string;
+  /** yyyy-mm-dd, UTC. */
+  day: string;
+  model: string | null;
+  passed: number;
+  checked: number;
+}
+
+export interface EvaluatorsResponse {
+  evaluators: Evaluator[];
+  tallies: EvalTally[];
+  /** The days the tallies cover, today included. */
+  days: number;
+  maxEvaluators: number;
+}
+
+export interface EvaluatorInput {
+  name: string;
+  rule: EvalRule;
+  value: string | null;
+  spanName: string | null;
+  model: string | null;
+  enabled: boolean;
+}
+
+/** A recent call as a preview checked it; `passed` is null when it was stored without its reply. */
+export interface EvalPreviewCall {
+  traceId: string;
+  spanId: string;
+  name: string;
+  model: string | null;
+  startedAt: string;
+  passed: boolean | null;
+  reason: string;
+}
+
+export interface EvalPreview {
+  calls: EvalPreviewCall[];
+}
+
+/** What a recent check stored. */
+export interface EvalChecked {
+  checked: number;
+  passed: number;
+  /** Calls stored without their reply, so not checked. */
+  skipped: number;
+}
+
+export interface EvalResult {
+  traceId: string;
+  spanId: string;
+  spanName: string;
+  model: string | null;
+  startedAt: string;
+  passed: boolean;
+  reason: string;
+  evaluatedAt: string;
+}
+
+export interface EvalResults {
+  results: EvalResult[];
 }
 
 export type ReplayRole = "user" | "assistant";
