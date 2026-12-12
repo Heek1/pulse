@@ -32,6 +32,7 @@ internal static class ManagementEndpoints
         ProjectEndpoints.Map(v1);
         BudgetEndpoints.Map(v1);
         AlertEndpoints.Map(v1);
+        EvaluatorEndpoints.Map(v1);
         AskEndpoints.Map(v1);
         QueryEndpoints.Map(v1);
         ExportEndpoints.Map(v1);
