@@ -247,6 +247,29 @@ public sealed class EvaluatorApiTests(InfrastructureFixture infrastructure) : IA
     }
 
     [Fact]
+    public async Task ATrace_ShowsTheResultsOnItsSpans_UnderTheEvaluatorsCurrentName()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var trace = Guid.CreateVersion7();
+        await SeedAsync(projectId, [
+            Call(trace, 1, "answer", "gpt-5", "\"Your refund is on its way.\"", secondsAgo: 30),
+            Call(trace, 2, "answer", "gpt-5-mini", "\"We cannot help.\"", secondsAgo: 20),
+        ]);
+        var path = $"/v1/projects/{projectId}/evaluators";
+        var id = (await octocat.SendJsonAsync(HttpMethod.Post, path, Evaluator(), HttpStatusCode.Created, Ct)).GetProperty("id").GetGuid();
+        await octocat.SendJsonAsync(HttpMethod.Post, $"{path}/{id}/check-recent", null, HttpStatusCode.OK, Ct);
+        await octocat.SendJsonAsync(HttpMethod.Put, $"{path}/{id}", Evaluator(name: "Offers a refund"), HttpStatusCode.OK, Ct);
+
+        var detail = await octocat.GetJsonAsync($"/v1/projects/{projectId}/traces/{TraceIds.FormatTraceId(trace)}", Ct);
+
+        detail.GetProperty("evals").EnumerateArray()
+            .Select(e => (e.GetProperty("spanId").GetString(), e.GetProperty("evaluatorId").GetGuid(), e.GetProperty("name").GetString(), e.GetProperty("passed").GetBoolean()))
+            .ToList()
+            .ShouldBe([(TraceIds.FormatSpanId(1), id, "Offers a refund", true), (TraceIds.FormatSpanId(2), id, "Offers a refund", false)]);
+    }
+
+    [Fact]
     public async Task RemovingAnEvaluator_RemovesItsResults_AndIsAudited()
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);

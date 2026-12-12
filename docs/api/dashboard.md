@@ -682,13 +682,21 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
       "model": "gpt-4.1-mini",
       "guard": { "action": "downgrade", "reason": "exceeded", "period": "day", "requestedModel": "gpt-4.1" } }
   ],
-  "truncated": false
+  "truncated": false,
+  "evals": [
+    { "spanId": "0000000000000002", "evaluatorId": "0193…", "name": "Mentions a refund",
+      "passed": false, "reason": "Does not contain \"refund\".", "evaluatedAt": "…" }
+  ]
 }
 ```
 
 Spans come depth-first, children by start time, with their `depth` below the
 root. A span whose parent never arrived is shown as a root. At most 2 000 spans
 are returned (`truncated: true` beyond that).
+
+`evals` are the [evaluators'](#evaluators) results on the trace's model calls,
+by span start and then in the order the evaluators were added, under each
+evaluator's current name; at most 2 000.
 
 `cacheReadTokens` and `cacheWriteTokens` are the parts of `inputTokens` read
 from and written to the provider's prompt cache, and `cacheSavedUsd` is what
