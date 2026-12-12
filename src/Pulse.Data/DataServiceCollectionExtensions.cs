@@ -89,6 +89,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<SpanStreamProducer>();
         services.TryAddSingleton<PriceCatalog>();
         services.TryAddSingleton<EvaluatorCatalog>();
+        services.TryAddSingleton<EvalStore>();
         services.TryAddSingleton<TraceDayAssigner>();
         services.TryAddSingleton<SpanBatchWriter>();
         services.TryAddSingleton<ISpanBatchWriter>(serviceProvider => serviceProvider.GetRequiredService<SpanBatchWriter>());
