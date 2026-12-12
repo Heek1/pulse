@@ -124,6 +124,9 @@ public static class EvalRules
     public const int MaxPatternLength = 300;
     public const int MaxLengthLimit = 100_000;
 
+    /// <summary>The longest reason a result keeps; a rule's own reasons are always shorter.</summary>
+    public const int MaxReasonLength = 500;
+
     /// <summary>The most recent matching calls a preview checks.</summary>
     public const int PreviewCalls = 20;
 
