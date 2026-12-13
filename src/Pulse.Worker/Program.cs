@@ -1,5 +1,7 @@
 using Pulse.Data;
 using Pulse.Data.Alerts;
+using Pulse.Data.Evals;
+using Pulse.Data.Replay;
 using Pulse.Hosting;
 using Pulse.Hosting.Telemetry;
 using Pulse.Worker;
@@ -34,6 +36,11 @@ builder.Services.AddHostedService<BudgetGuardService>();
 builder.Services.AddPulseAlerts();
 builder.Services.AddHostedService<AlertEvaluationService>();
 builder.Services.AddHostedService<WebhookDeliveryService>();
+
+// Judges call the provider an owner picked, with the project's own key (docs/decisions/0044).
+builder.Services.AddPulseReplay();
+builder.Services.AddSingleton<JudgeGrader>();
+builder.Services.AddHostedService<JudgeGradingService>();
 builder.Services.AddOptions<WorkerOptions>()
     .BindConfiguration(WorkerOptions.Section)
     .ValidateDataAnnotations()
