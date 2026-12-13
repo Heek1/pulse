@@ -1,5 +1,6 @@
 import { conditionText, formatAlertValue, listText, METRIC_TEXT, windowChoice } from "./alerts";
-import type { AlertMetric, AuditBreakReason, AuditEntry, AuditHead } from "./api/types";
+import { EVAL_RULES, type AlertMetric, type AuditBreakReason, type AuditEntry, type AuditHead, type EvalRule } from "./api/types";
+import { ruleText, scopeText } from "./evals";
 import { formatCost, formatDate, formatWhole, plural } from "./format";
 import { providerLabel } from "./replay";
 
@@ -168,6 +169,48 @@ function alertCondition(d: Readonly<Record<string, string>>): string | null {
 }
 
 /** What a change to a rule set, from the details that changed: "the threshold to 10%", "turned it off". */
+function isEvalRule(value: string | undefined): value is EvalRule {
+  return (EVAL_RULES as readonly string[]).includes(value ?? "");
+}
+
+/** A sentence from the evals page, to go mid-sentence. */
+function lower(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** What a new evaluator checks: "reply contains “refund”, on draft_answer calls". */
+function evaluatorCheck(d: Readonly<Record<string, string>>): string | null {
+  if (!isEvalRule(d.rule)) {
+    return null;
+  }
+
+  return `${lower(ruleText(d.rule, d.value ?? null))}, on ${lower(scopeText(d.spanName || null, d.model || null))}`;
+}
+
+/** What an evaluator's update changed; an empty value was cleared. */
+function evaluatorChanges(d: Readonly<Record<string, string>>): string[] {
+  const changes: string[] = [];
+  if (isEvalRule(d.rule)) {
+    changes.push(`the rule to ${lower(ruleText(d.rule, d.value || null))}`);
+  } else if (d.value !== undefined) {
+    changes.push(d.value === "" ? "cleared the rule's value" : `the rule's value to “${d.value}”`);
+  }
+
+  if (d.spanName !== undefined) {
+    changes.push(d.spanName === "" ? "checking calls of any name" : `checking only ${d.spanName} calls`);
+  }
+
+  if (d.model !== undefined) {
+    changes.push(d.model === "" ? "checking calls to any model" : `checking only calls to ${d.model}`);
+  }
+
+  if (d.enabled !== undefined) {
+    changes.push(`turned it ${d.enabled === "true" ? "on" : "off"}`);
+  }
+
+  return changes;
+}
+
 function alertChanges(d: Readonly<Record<string, string>>): string[] {
   const condition = alertCondition(d);
   const changes: string[] = [];
@@ -298,6 +341,27 @@ export function describeAuditEntry(entry: AuditEntry, projectName: (id: string) 
       return `Removed the alert ${alert}${inProject}`;
     case "alert.secret_rotated":
       return `Made a new signing secret for the alert ${alert}${inProject}`;
+    case "evaluator.created": {
+      const check = evaluatorCheck(d);
+      const off = d.enabled === "false" ? ", turned off" : "";
+      return `Added the evaluator ${alert}${inProject}${check === null ? "" : `: ${check}${off}`}`;
+    }
+    case "evaluator.updated": {
+      const changes = evaluatorChanges(d);
+      if (changes.length === 1 && d.enabled !== undefined) {
+        return `Turned ${d.enabled === "true" ? "on" : "off"} the evaluator ${alert}${inProject}`;
+      }
+
+      return changes.length === 0
+        ? `Renamed an evaluator${inProject} to “${d.name ?? ""}”`
+        : `Changed the evaluator ${alert}${inProject}: ${listText(changes)}`;
+    }
+    case "evaluator.removed":
+      return `Removed the evaluator ${alert}${inProject}, with its results`;
+    case "evaluator.checked_recent": {
+      const since = d.since && !Number.isNaN(Date.parse(d.since)) ? ` made since ${formatDate(d.since, undefined, "UTC")}` : "";
+      return `Checked ${plural(Number(d.calls ?? 0), "recent call")}${since} with the evaluator ${alert}${inProject}`;
+    }
     case "data.exported":
       return exportText(d, inProject);
     case "provider_key.set":
