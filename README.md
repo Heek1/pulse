@@ -38,6 +38,7 @@ There is nothing to sign up for.
 | **Audit log** | Every change to members, projects and keys, and every replay, goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
 | **Budget Guard** | Daily and monthly budgets, with a cone of where spend is likely to end. Once a budget is used up the SDK does what the dashboard says: warns, switches to the cheaper model paired with the one asked for, or stops the call with `BudgetExceeded`. Each call it changed is marked on its trace. The SDK never waits for Pulse, and runs calls as asked when Pulse is down. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/budget/). | In the SDK and the dashboard |
 | **Alerts** | Rules on a project's error rate, p95 latency, cost or calls over a window of a minute to a day. When a rule starts or stops holding, the workers call your webhook with a JSON body signed with the rule's own secret, and keep trying for two hours if your endpoint is down. Webhooks go only to public HTTPS addresses, checked after the name is resolved. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/alerts/). | In the dashboard |
+| **Evals** | Rules that read the reply of each model call as Pulse stores it: it contains or avoids a text, matches a pattern, comes back as JSON or stays under a length. Each call passes or fails with a reason, shown on its trace, and the Evals page shows pass rates by day and by model with the latest failures. Try a rule on the 20 most recent matching calls before saving it, then check the last 7 days with it. Patterns run in linear time, so no reply can stall the write path. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/evals/). | In the dashboard |
 | **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. Rules in your browser read it with no model key. With an Anthropic key set, Claude reads it on the server; it sees the question, never trace content, and its answer passes an allow-list before it runs. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
 
 ### Privacy Shield
@@ -124,6 +125,11 @@ The body, the other headers and a Node.js version are in the
   when the rules fired and resolved, and every webhook request with its
   outcome. Owners add, change and turn off rules, send a test, and make a new
   signing secret, which is shown once.
+- **Evals** shows each evaluator's pass rate over the last 7, 14 or 30 days,
+  day by day and by model, and its latest failures, each linked to its call.
+  Owners add evaluators, try them on recent calls first, check the last 7
+  days with one, and turn them off. A request's waterfall marks each call that
+  failed a check.
 - **Keyboard first.** `Ctrl K` (`⌘K`) jumps to any page, project or pasted
   trace id, `/` searches, `J` and `K` move through requests or steps, `Enter`
   opens, `←` and `→` fold a step, and `Esc` goes back.
