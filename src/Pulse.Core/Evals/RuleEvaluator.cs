@@ -8,10 +8,7 @@ namespace Pulse.Core.Evals;
 public sealed record RuleEvaluator(Guid Id, string? SpanName, string? Model, EvalCheck Check)
 {
     /// <summary>Whether a span is a model call this evaluator checks.</summary>
-    public bool Applies(SpanKind kind, string spanName, string? model) =>
-        kind == SpanKind.Llm
-        && (SpanName is null || string.Equals(SpanName, spanName, StringComparison.Ordinal))
-        && (Model is null || string.Equals(Model, model, StringComparison.Ordinal));
+    public bool Applies(SpanKind kind, string spanName, string? model) => EvalScope.Matches(SpanName, Model, kind, spanName, model);
 }
 
 /// <summary>One evaluator's verdict on one call.</summary>
