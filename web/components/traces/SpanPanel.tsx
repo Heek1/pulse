@@ -1,14 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
 import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/Copy";
-import { ErrorState, Notice, Skeleton } from "@/components/ui/States";
-import type { Span } from "@/lib/api/types";
+import { Badge, ErrorState, Notice, Skeleton } from "@/components/ui/States";
+import type { Span, SpanEval } from "@/lib/api/types";
 import { describeGuard } from "@/lib/budget";
 import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
+import { checksText } from "@/lib/evals";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
 import { cacheSavingText, cacheTokensText, cacheUse } from "@/lib/promptCache";
 import { useQuery } from "@/lib/useQuery";
@@ -22,6 +24,8 @@ interface SpanPanelProps {
   /** The trace's start, so the API reads only the days around it. */
   at: string;
   span: Span;
+  /** The evaluators' results on this span (docs/decisions/0044). */
+  checks: readonly SpanEval[];
   /** Where the waterfall starts, to show when the span began within the trace. */
   traceStartMs: number;
   onClose: () => void;
@@ -78,7 +82,33 @@ function ContentSection({
   );
 }
 
-export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose }: SpanPanelProps) {
+/** What the project's evaluators made of the span's reply. */
+function ChecksSection({ projectId, checks }: { projectId: string; checks: readonly SpanEval[] }) {
+  return (
+    <section className={styles.section} aria-labelledby="span-checks">
+      <div className={styles.sectionHead}>
+        <h3 id="span-checks" className={styles.sectionTitle}>
+          Checks
+        </h3>
+        <span className={styles.checksSummary}>{checksText(checks)}</span>
+      </div>
+      <ul className={styles.checks}>
+        {checks.map((check) => (
+          <li key={check.evaluatorId} className={styles.check} data-passed={check.passed}>
+            <Badge tone={check.passed ? "live" : "error"}>{check.passed ? "Passed" : "Failed"}</Badge>
+            <span className={styles.checkName}>{check.name}</span>
+            <span className={styles.checkReason}>{check.reason}</span>
+          </li>
+        ))}
+      </ul>
+      <Link className={styles.checksLink} href={`/projects/${encodeURIComponent(projectId)}/evals`}>
+        All evaluators
+      </Link>
+    </section>
+  );
+}
+
+export function SpanPanel({ projectId, traceId, at, span, checks, traceStartMs, onClose }: SpanPanelProps) {
   const api = useApi();
   const heading = useRef<HTMLHeadingElement>(null);
   const load = useCallback(
@@ -186,6 +216,8 @@ export function SpanPanel({ projectId, traceId, at, span, traceStartMs, onClose 
           />
         </div>
       )}
+
+      {checks.length > 0 && <ChecksSection projectId={projectId} checks={checks} />}
 
       {loading ? (
         <div className={styles.loading} role="status" aria-label="Loading span content">

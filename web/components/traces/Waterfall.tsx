@@ -3,8 +3,9 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/States";
-import type { Span, Trace } from "@/lib/api/types";
+import type { Span, SpanEval, Trace } from "@/lib/api/types";
 import { GUARD_LABEL } from "@/lib/budget";
+import { checksText } from "@/lib/evals";
 import { formatDuration } from "@/lib/format";
 import { modelColor } from "@/lib/modelColor";
 import { useHotkeys } from "@/lib/useHotkeys";
@@ -15,6 +16,8 @@ import styles from "./Waterfall.module.css";
 interface WaterfallProps {
   trace: Trace;
   spans: Span[];
+  /** The evaluators' results by span (docs/decisions/0044). */
+  checks?: ReadonlyMap<string, readonly SpanEval[]>;
   selectedId: string | null;
   onSelect: (spanId: string | null) => void;
 }
@@ -28,7 +31,13 @@ function barColor(span: Span): string | undefined {
   return span.kind === "llm" && span.model ? modelColor(span.model) : undefined;
 }
 
-function rowLabel(span: Span): string {
+const NO_CHECKS: readonly SpanEval[] = [];
+
+function failedChecks(checks: readonly SpanEval[]): number {
+  return checks.filter((check) => !check.passed).length;
+}
+
+function rowLabel(span: Span, checks: readonly SpanEval[]): string {
   const parts = [kindLabel(span.kind), formatDuration(span.durationMs)];
   if (span.model) {
     parts.push(span.model);
@@ -38,10 +47,14 @@ function rowLabel(span: Span): string {
     parts.push("failed");
   }
 
+  if (checks.length > 0) {
+    parts.push(checksText(checks));
+  }
+
   return parts.join(", ");
 }
 
-export function Waterfall({ trace, spans, selectedId, onSelect }: WaterfallProps) {
+export function Waterfall({ trace, spans, checks, selectedId, onSelect }: WaterfallProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const list = useRef<HTMLUListElement>(null);
   const line = useMemo(() => timeline(trace, spans), [trace, spans]);
@@ -164,6 +177,7 @@ export function Waterfall({ trace, spans, selectedId, onSelect }: WaterfallProps
         <ul ref={list} className={styles.rows} aria-label="Spans, in order" onKeyDown={onKeyDown}>
           {rows.map((row) => {
             const { span } = row;
+            const spanChecks = checks?.get(span.spanId) ?? NO_CHECKS;
             const selected = span.spanId === selectedId;
             const isCollapsed = collapsed.has(span.spanId);
             return (
@@ -212,7 +226,12 @@ export function Waterfall({ trace, spans, selectedId, onSelect }: WaterfallProps
                         <Badge tone={span.guard.action === "block" ? "error" : "warn"}>{GUARD_LABEL[span.guard.action]}</Badge>
                       </span>
                     )}
-                    <span className="visually-hidden">, {rowLabel(span)}</span>
+                    {failedChecks(spanChecks) > 0 && (
+                      <span className={styles.guard} aria-hidden="true">
+                        <Badge tone="warn">{failedChecks(spanChecks) === 1 ? "Check failed" : `${failedChecks(spanChecks)} checks failed`}</Badge>
+                      </span>
+                    )}
+                    <span className="visually-hidden">, {rowLabel(span, spanChecks)}</span>
                   </button>
                 </div>
                 <div className={styles.track} aria-hidden="true">
