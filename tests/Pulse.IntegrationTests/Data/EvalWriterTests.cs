@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Pulse.Core.Evals;
 using Pulse.Core.Ingest;
 using Pulse.Data.Evals;
 using Pulse.Data.Ingest;
@@ -11,7 +12,8 @@ namespace Pulse.IntegrationTests.Data;
 
 /// <summary>
 /// Rule evaluators run as the worker stores a batch: every new model call is
-/// checked once, in the same transaction (docs/decisions/0044).
+/// checked once, in the same transaction, and a judge's sample of them is queued
+/// for grading (docs/decisions/0044).
 /// </summary>
 public sealed class EvalWriterTests(InfrastructureFixture infrastructure) : IAsyncLifetime
 {
@@ -156,6 +158,146 @@ public sealed class EvalWriterTests(InfrastructureFixture infrastructure) : IAsy
         (await ResultsAsync(project)).ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task SampledCallsWithAReply_AreQueuedForTheirJudge()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        var judge = await AddJudgeAsync(project, spanName: "answer");
+        var trace = Guid.CreateVersion7();
+
+        await Writer.WriteAsync(
+        [
+            Envelope(project, [
+                Call(trace, 1, "answer", "gpt-5", "\"It ships tomorrow.\""),
+                Call(trace, 2, "answer", "gpt-5", null),
+                Call(trace, 3, "extract", "gpt-5", "\"{}\""),
+                Tool(trace, 4, "answer"),
+            ]),
+        ], Ct);
+
+        var queued = (await QueueAsync(project)).ShouldHaveSingleItem();
+        queued.ShouldBe(new Queued(judge, trace, 1, 30, DateOnly.FromDateTime(Now.UtcDateTime), 0));
+        (await ResultsAsync(project)).ShouldBeEmpty(); // a judge's results come from the worker
+    }
+
+    [Fact]
+    public async Task AJudge_QueuesItsSampleOnly()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        var judge = await AddJudgeAsync(project, samplePercent: 20);
+        var trace = Guid.CreateVersion7();
+
+        await Writer.WriteAsync([Envelope(project, [.. Enumerable.Range(1, 60).Select(span => Call(trace, span, "answer", "gpt-5", "\"Hi.\""))])], Ct);
+
+        var expected = Enumerable.Range(1, 60).Where(span => JudgeRules.Sampled(judge, trace, span, 20)).Select(span => (long)span).ToList();
+        expected.ShouldNotBeEmpty();
+        (await QueueAsync(project)).Select(q => q.SpanId).ShouldBe(expected, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task ABatchStoredTwice_IsQueuedOnce()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        await AddJudgeAsync(project);
+        var envelope = Envelope(project, [Call(Guid.CreateVersion7(), 1, "answer", "gpt-5", "\"Hi.\"")]);
+
+        await Writer.WriteAsync([envelope], Ct);
+        _host.Time.Advance(EvaluatorCatalog.RefreshInterval);
+        await Writer.WriteAsync([envelope, envelope], Ct);
+
+        (await QueueAsync(project)).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task AJudge_QueuesNoMoreThanItsDailyLimitLeaves()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        var judge = await AddJudgeAsync(project, dailyLimit: 4);
+        await ExecuteAsync(
+            $"""
+            INSERT INTO evaluator_usage (evaluator_id, day, calls, input_tokens, output_tokens, cost_usd, unpriced)
+            VALUES ('{judge}', '{DateOnly.FromDateTime(Now.UtcDateTime):yyyy-MM-dd}', 1, 0, 0, 0, 0)
+            """);
+        var trace = Guid.CreateVersion7();
+
+        await Writer.WriteAsync([Envelope(project, [.. Enumerable.Range(1, 5).Select(span => Call(trace, span, "answer", "gpt-5", "\"Hi.\""))])], Ct);
+        (await QueueAsync(project)).Count.ShouldBe(3); // 4 a day, 1 graded today
+
+        _host.Time.Advance(EvaluatorCatalog.RefreshInterval);
+        await Writer.WriteAsync([Envelope(project, [Call(Guid.CreateVersion7(), 1, "answer", "gpt-5", "\"Hi.\"")])], Ct);
+        (await QueueAsync(project)).Count.ShouldBe(3); // the 3 waiting count too
+    }
+
+    [Fact]
+    public async Task ADisabledJudge_QueuesNothing()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        await AddJudgeAsync(project, enabled: false);
+
+        await Writer.WriteAsync([Envelope(project, [Call(Guid.CreateVersion7(), 1, "answer", "gpt-5", "\"Hi.\"")])], Ct);
+
+        (await QueueAsync(project)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AQueueThatCannotBeWritten_IsDropped_NotTheBatch()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        await AddJudgeAsync(project);
+        await AddEvaluatorAsync(project, "contains", "hi");
+        await ExecuteAsync("ALTER TABLE eval_queue ADD CONSTRAINT ck_test_no_queue CHECK (span_id < 0)");
+        try
+        {
+            var result = await Writer.WriteAsync([Envelope(project, [Call(Guid.CreateVersion7(), 1, "answer", "gpt-5", "\"Hi.\"")])], Ct);
+
+            result.Inserted.ShouldBe(1);
+            (await ResultsAsync(project)).ShouldHaveSingleItem().Passed.ShouldBeTrue();
+            (await QueueAsync(project)).ShouldBeEmpty();
+        }
+        finally
+        {
+            await ExecuteAsync("ALTER TABLE eval_queue DROP CONSTRAINT ck_test_no_queue");
+        }
+    }
+
+    private async Task<Guid> AddJudgeAsync(
+        Guid projectId, int samplePercent = 100, int dailyLimit = 200, string? spanName = null, bool enabled = true)
+    {
+        var id = Guid.CreateVersion7();
+        await using var command = DataSource.CreateCommand(
+            """
+            INSERT INTO evaluators (id, project_id, name, kind, criterion, judge_provider, judge_model, sample_percent, daily_limit,
+                                    span_name, enabled, created_at, updated_at)
+            VALUES (@id, @project, 'Polite', 'judge', 'Answers politely.', 'anthropic', 'claude-haiku-5-5', @sample, @limit,
+                    @span, @enabled, @now, @now)
+            """);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("project", projectId);
+        command.Parameters.AddWithValue("sample", samplePercent);
+        command.Parameters.AddWithValue("limit", dailyLimit);
+        command.Parameters.AddWithValue("span", (object?)spanName ?? DBNull.Value);
+        command.Parameters.AddWithValue("enabled", enabled);
+        command.Parameters.AddWithValue("now", Now);
+        await command.ExecuteNonQueryAsync(Ct);
+        return id;
+    }
+
+    private async Task<List<Queued>> QueueAsync(Guid projectId)
+    {
+        await using var command = DataSource.CreateCommand(
+            "SELECT evaluator_id, trace_id, span_id, retention_days, day, attempts FROM eval_queue WHERE project_id = @p ORDER BY span_id");
+        command.Parameters.AddWithValue("p", projectId);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var queued = new List<Queued>();
+        while (await reader.ReadAsync(Ct))
+        {
+            queued.Add(new Queued(
+                reader.GetGuid(0), reader.GetGuid(1), reader.GetInt64(2), reader.GetInt16(3), reader.GetFieldValue<DateOnly>(4), reader.GetInt32(5)));
+        }
+
+        return queued;
+    }
+
     private async Task<Guid> AddEvaluatorAsync(
         Guid projectId, string rule, string? value, string? spanName = null, string? model = null, bool enabled = true)
     {
@@ -225,4 +367,6 @@ public sealed class EvalWriterTests(InfrastructureFixture infrastructure) : IAsy
     }
 
     private sealed record Result(Guid EvaluatorId, long SpanId, bool Passed, string Reason);
+
+    private sealed record Queued(Guid EvaluatorId, Guid TraceId, long SpanId, short RetentionDays, DateOnly Day, int Attempts);
 }
