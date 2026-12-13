@@ -42,6 +42,7 @@ function ProjectNav({ projectId }: { projectId: string }) {
     { href: `/projects/${projectId}/privacy`, label: "Privacy" },
     { href: `/projects/${projectId}/budget`, label: "Budget" },
     { href: `/projects/${projectId}/alerts`, label: "Alerts" },
+    { href: `/projects/${projectId}/evals`, label: "Evals" },
     { href: `/projects/${projectId}/settings`, label: "Settings" },
   ];
 
