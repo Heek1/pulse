@@ -166,11 +166,28 @@ internal sealed record QueuedDelivery(Guid DeliveryId);
 
 /// <summary>
 /// An evaluator to create, replace or preview (decision 0044). <c>kind</c> is
-/// <c>rule</c> or left out; <c>enabled</c> defaults to true, or stays as it was.
-/// A preview needs no name.
+/// <c>rule</c> or <c>judge</c>: left out, it is <c>rule</c> on a new evaluator
+/// and stays as it was on a saved one. A rule has <c>rule</c> and <c>value</c>;
+/// a judge has <c>criterion</c>, <c>judgeProvider</c> and <c>judgeModel</c>, and
+/// may set <c>samplePercent</c> (10) and <c>dailyLimit</c> (200).
+/// <c>enabled</c> defaults to true, or stays as it was. A preview needs no
+/// name, and previews rules only.
 /// </summary>
-internal sealed record EvaluatorRequest(string? Name, string? Kind, string? Rule, string? Value, string? SpanName, string? Model, bool? Enabled);
+internal sealed record EvaluatorRequest(
+    string? Name,
+    string? Kind,
+    string? Rule,
+    string? Value,
+    string? SpanName,
+    string? Model,
+    bool? Enabled,
+    string? Criterion = null,
+    string? JudgeProvider = null,
+    string? JudgeModel = null,
+    int? SamplePercent = null,
+    int? DailyLimit = null);
 
+/// <summary>An evaluator; a judge's last error is the reason it last stopped grading, cleared by its next verdict.</summary>
 internal sealed record EvaluatorView(
     Guid Id,
     string Name,
@@ -181,12 +198,23 @@ internal sealed record EvaluatorView(
     string? Model,
     bool Enabled,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? Criterion,
+    string? JudgeProvider,
+    string? JudgeModel,
+    int? SamplePercent,
+    int? DailyLimit,
+    string? LastError,
+    DateTimeOffset? LastErrorAt);
 
 /// <summary>Passes and checks of one evaluator on one UTC day for one model.</summary>
 internal sealed record EvalTallyView(Guid EvaluatorId, DateOnly Day, string? Model, long Passed, long Checked);
 
-internal sealed record EvaluatorsResponse(IReadOnlyList<EvaluatorView> Evaluators, IReadOnlyList<EvalTallyView> Tallies, int Days, int MaxEvaluators);
+/// <summary>What one judge spent on one UTC day; <c>unpriced</c> counts the calls Pulse has no price for.</summary>
+internal sealed record JudgeUsageView(Guid EvaluatorId, DateOnly Day, int Calls, long InputTokens, long OutputTokens, decimal CostUsd, int Unpriced);
+
+internal sealed record EvaluatorsResponse(
+    IReadOnlyList<EvaluatorView> Evaluators, IReadOnlyList<EvalTallyView> Tallies, IReadOnlyList<JudgeUsageView> Usage, int Days, int MaxEvaluators);
 
 /// <summary>A recent call as a preview checked it; <c>passed</c> is null when it was stored without its reply.</summary>
 internal sealed record EvalPreviewCall(string TraceId, string SpanId, string Name, string? Model, DateTimeOffset StartedAt, bool? Passed, string Reason);

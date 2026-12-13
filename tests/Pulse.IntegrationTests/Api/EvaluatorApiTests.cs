@@ -38,6 +38,17 @@ public sealed class EvaluatorApiTests(InfrastructureFixture infrastructure) : IA
         await _database.DisposeAsync();
     }
 
+    private static object Judge(
+        string? name = "Polite",
+        string? criterion = "Answers politely.",
+        int? samplePercent = null,
+        int? dailyLimit = null,
+        bool? enabled = null,
+        string? kind = "judge") =>
+        new { name, kind, criterion, judgeProvider = "anthropic", judgeModel = "claude-haiku-5-5", samplePercent, dailyLimit, enabled };
+
+    private static string Key(string label) => $"test-{label}-{new string('k', 24)}-9z9z";
+
     private static object Evaluator(
         string? name = "Mentions a refund",
         string? rule = "contains",
@@ -123,7 +134,15 @@ public sealed class EvaluatorApiTests(InfrastructureFixture infrastructure) : IA
 
     [Theory]
     [InlineData("""{"name":" ","rule":"contains","value":"x"}""", "name")]
-    [InlineData("""{"name":"A","kind":"judge","rule":"contains","value":"x"}""", "kind")]
+    [InlineData("""{"name":"A","kind":"model","rule":"contains","value":"x"}""", "kind")]
+    [InlineData("""{"name":"A","kind":"judge","rule":"contains","value":"x"}""", "rule")]
+    [InlineData("""{"name":"A","rule":"json","criterion":"Polite."}""", "criterion")]
+    [InlineData("""{"name":"A","rule":"json","dailyLimit":5}""", "dailyLimit")]
+    [InlineData("""{"name":"A","kind":"judge","judgeProvider":"anthropic","judgeModel":"claude-haiku-5-5"}""", "criterion")]
+    [InlineData("""{"name":"A","kind":"judge","criterion":"Polite.","judgeProvider":"google","judgeModel":"gemini-3"}""", "judgeProvider")]
+    [InlineData("""{"name":"A","kind":"judge","criterion":"Polite.","judgeProvider":"anthropic"}""", "judgeModel")]
+    [InlineData("""{"name":"A","kind":"judge","criterion":"Polite.","judgeProvider":"anthropic","judgeModel":"m","samplePercent":0}""", "samplePercent")]
+    [InlineData("""{"name":"A","kind":"judge","criterion":"Polite.","judgeProvider":"anthropic","judgeModel":"m","dailyLimit":10001}""", "dailyLimit")]
     [InlineData("""{"name":"A","rule":"regex","value":"x"}""", "rule")]
     [InlineData("""{"name":"A","rule":"contains"}""", "value")]
     [InlineData("""{"name":"A","rule":"matches","value":"(?=x)"}""", "value")]
@@ -297,6 +316,104 @@ public sealed class EvaluatorApiTests(InfrastructureFixture infrastructure) : IA
         missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task AnEnabledJudge_NeedsTheProjectsKey_AndIsSavedWithItsDefaults()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (organizationId, projectId) = await octocat.PersonalAsync(Ct);
+        var path = $"/v1/projects/{projectId}/evaluators";
+
+        var missing = await octocat.SendJsonAsync(HttpMethod.Post, path, Judge(), HttpStatusCode.Conflict, Ct);
+        missing.GetProperty("code").GetString().ShouldBe("provider_key_missing");
+        missing.GetProperty("title").GetString().ShouldBe("No Anthropic key.");
+        await octocat.SendJsonAsync(HttpMethod.Post, path, Judge(name: "Off for now", enabled: false), HttpStatusCode.Created, Ct);
+
+        await octocat.SendJsonAsync(HttpMethod.Put, $"/v1/projects/{projectId}/provider-keys/anthropic", new { key = Key("anthropic") }, HttpStatusCode.OK, Ct);
+        var created = await octocat.SendJsonAsync(HttpMethod.Post, path, Judge(criterion: "  Answers politely.  "), HttpStatusCode.Created, Ct);
+
+        created.GetProperty("kind").GetString().ShouldBe("judge");
+        (created.GetProperty("rule").ValueKind, created.GetProperty("value").ValueKind).ShouldBe((JsonValueKind.Null, JsonValueKind.Null));
+        (created.GetProperty("criterion").GetString(), created.GetProperty("judgeProvider").GetString(), created.GetProperty("judgeModel").GetString())
+            .ShouldBe(("Answers politely.", "anthropic", "claude-haiku-5-5"));
+        (created.GetProperty("samplePercent").GetInt32(), created.GetProperty("dailyLimit").GetInt32()).ShouldBe((10, 200));
+        (created.GetProperty("lastError").ValueKind, created.GetProperty("lastErrorAt").ValueKind).ShouldBe((JsonValueKind.Null, JsonValueKind.Null));
+
+        var entry = (await octocat.GetJsonAsync($"/v1/organizations/{organizationId}/audit?limit=1", Ct)).GetProperty("items")[0];
+        entry.GetProperty("action").GetString().ShouldBe("evaluator.created");
+        entry.GetProperty("details").Deserialize<Dictionary<string, string>>().ShouldBe(new Dictionary<string, string>
+        {
+            ["criterion"] = "Answers politely.",
+            ["dailyLimit"] = "200",
+            ["enabled"] = "true",
+            ["judgeModel"] = "claude-haiku-5-5",
+            ["judgeProvider"] = "anthropic",
+            ["kind"] = "judge",
+            ["name"] = "Polite",
+            ["samplePercent"] = "10",
+        });
+    }
+
+    [Fact]
+    public async Task AJudge_KeepsItsKind_CanBeTurnedOffWithoutAKey_AndIsNeitherPreviewedNorRunOnRecentCalls()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var path = $"/v1/projects/{projectId}/evaluators";
+        var keyPath = $"/v1/projects/{projectId}/provider-keys/anthropic";
+        await octocat.SendJsonAsync(HttpMethod.Put, keyPath, new { key = Key("anthropic") }, HttpStatusCode.OK, Ct);
+        var id = (await octocat.SendJsonAsync(HttpMethod.Post, path, Judge(), HttpStatusCode.Created, Ct)).GetProperty("id").GetGuid();
+
+        // Left out, the kind stays a judge's.
+        var changed = await octocat.SendJsonAsync(HttpMethod.Put, $"{path}/{id}", Judge(kind: null, samplePercent: 25, dailyLimit: 50), HttpStatusCode.OK, Ct);
+        (changed.GetProperty("kind").GetString(), changed.GetProperty("samplePercent").GetInt32(), changed.GetProperty("dailyLimit").GetInt32())
+            .ShouldBe(("judge", 25, 50));
+        (await octocat.SendJsonAsync(HttpMethod.Put, $"{path}/{id}", Evaluator(kind: "rule"), HttpStatusCode.BadRequest, Ct))
+            .GetProperty("errors").EnumerateObject().ShouldHaveSingleItem().Name.ShouldBe("kind");
+
+        await octocat.SendJsonAsync(HttpMethod.Delete, keyPath, null, HttpStatusCode.NoContent, Ct);
+        (await octocat.SendJsonAsync(HttpMethod.Put, $"{path}/{id}", Judge(kind: null), HttpStatusCode.Conflict, Ct))
+            .GetProperty("code").GetString().ShouldBe("provider_key_missing");
+        (await octocat.SendJsonAsync(HttpMethod.Put, $"{path}/{id}", Judge(kind: null, enabled: false), HttpStatusCode.OK, Ct))
+            .GetProperty("enabled").GetBoolean().ShouldBeFalse();
+
+        (await octocat.SendJsonAsync(HttpMethod.Post, $"{path}/preview", Judge(name: null), HttpStatusCode.BadRequest, Ct))
+            .GetProperty("errors").EnumerateObject().ShouldHaveSingleItem().Name.ShouldBe("kind");
+        (await octocat.SendJsonAsync(HttpMethod.Post, $"{path}/{id}/check-recent", null, HttpStatusCode.Conflict, Ct))
+            .GetProperty("code").GetString().ShouldBe("judge_grades_new_calls");
+    }
+
+    [Fact]
+    public async Task TheList_ShowsWhatEachJudgeSpentADay_AndItsLastError()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var path = $"/v1/projects/{projectId}/evaluators";
+        await octocat.SendJsonAsync(HttpMethod.Put, $"/v1/projects/{projectId}/provider-keys/anthropic", new { key = Key("anthropic") }, HttpStatusCode.OK, Ct);
+        var id = (await octocat.SendJsonAsync(HttpMethod.Post, path, Judge(), HttpStatusCode.Created, Ct)).GetProperty("id").GetGuid();
+        var today = DateOnly.FromDateTime(Now.UtcDateTime);
+        await ExecuteAsync(
+            $"""
+            INSERT INTO evaluator_usage (evaluator_id, day, calls, input_tokens, output_tokens, cost_usd, unpriced)
+            VALUES ('{id}', '{today:yyyy-MM-dd}', 3, 3000, 300, 0.00045, 1),
+                   ('{id}', '{today.AddDays(-7):yyyy-MM-dd}', 9, 9000, 900, 0.00135, 0);
+            UPDATE evaluators SET last_error = 'key_rejected', last_error_at = '{Now:O}' WHERE id = '{id}';
+            """);
+
+        var listed = await octocat.GetJsonAsync(path, Ct);
+
+        var usage = listed.GetProperty("usage").EnumerateArray().ShouldHaveSingleItem(); // a week is today and the 6 days before
+        usage.GetProperty("evaluatorId").GetGuid().ShouldBe(id);
+        usage.GetProperty("day").GetString().ShouldBe(today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        (usage.GetProperty("calls").GetInt32(), usage.GetProperty("inputTokens").GetInt64(), usage.GetProperty("outputTokens").GetInt64())
+            .ShouldBe((3, 3000L, 300L));
+        (usage.GetProperty("costUsd").GetDecimal(), usage.GetProperty("unpriced").GetInt32()).ShouldBe((0.00045m, 1));
+
+        var judge = listed.GetProperty("evaluators").EnumerateArray().ShouldHaveSingleItem();
+        judge.GetProperty("lastError").GetString().ShouldBe("key_rejected");
+        judge.GetProperty("lastErrorAt").GetDateTimeOffset().ShouldBe(Now);
+        (await octocat.GetJsonAsync($"{path}?days=8", Ct)).GetProperty("usage").GetArrayLength().ShouldBe(2);
+    }
+
     [Theory]
     [InlineData("2026-12-12T15:30:00Z", 1, "2026-12-12T00:00:00Z")]
     [InlineData("2026-12-12T15:30:00Z", 7, "2026-12-06T00:00:00Z")]
@@ -331,6 +448,12 @@ public sealed class EvaluatorApiTests(InfrastructureFixture infrastructure) : IA
     private Task SeedAsync(Guid projectId, IReadOnlyList<IngestSpan> spans) =>
         _host.WithServicesAsync(services => services.GetRequiredService<SpanBatchWriter>().WriteAsync(
             [new IngestEnvelope(IngestEnvelope.CurrentVersion, projectId, 30, Guid.CreateVersion7(), Now, spans)], Ct));
+
+    private Task ExecuteAsync(string sql) => _host.WithServicesAsync(async services =>
+    {
+        await using var command = services.GetRequiredService<NpgsqlDataSource>().CreateCommand(sql);
+        await command.ExecuteNonQueryAsync(Ct);
+    });
 
     private async Task<T> ScalarAsync<T>(string sql)
     {
