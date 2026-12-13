@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import type { EvaluatorInput } from "../api/types";
-import { createDemoApi, DEMO_PROJECT_ID } from "./demoApi";
+import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID } from "./demoApi";
 import { DEMO_EVALUATORS, planResults, replyOf, ruleCheck } from "./evals";
 import { DAY_MS, MINUTE_MS, spanIdOf, traceIdOf, tracesInMinute } from "./simulator";
 
@@ -150,6 +150,17 @@ describe("the demo API", () => {
     expect((await failure(api.previewEvaluator(P, { ...INPUT, model: "gpt 5" }))).field("model")).toBe("The model is 1 to 128 visible ASCII characters.");
     expect((await failure(api.evaluators(P, 31))).field("days")).toBe("From 1 to 30.");
     expect((await failure(api.evalResults(P, "nope", false))).status).toBe(404);
+  });
+
+  it("added each evaluator in the audit log, as it was then", async () => {
+    const log = (await api.audit(DEMO_ORGANIZATION_ID, { limit: 100 })).items;
+
+    for (const evaluator of DEMO_EVALUATORS) {
+      const added = log.find((entry) => entry.action === "evaluator.created" && entry.subject === evaluator.id);
+      expect(added?.at).toBe(evaluator.createdAt);
+      expect(added?.details).toMatchObject({ name: evaluator.name, rule: evaluator.rule, spanName: evaluator.spanName! });
+      expect(added?.details?.value).toBe(evaluator.value ?? undefined);
+    }
   });
 
   it("is read-only", async () => {
