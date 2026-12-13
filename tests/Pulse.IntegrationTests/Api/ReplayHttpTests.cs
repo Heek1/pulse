@@ -1,11 +1,7 @@
-extern alias api;
-
 using System.Net;
+using Pulse.Core.IO;
 using Pulse.Data.Outbound;
-using PayloadTooLargeException = api::Pulse.Api.Ingest.PayloadTooLargeException;
-using ReplayFailure = api::Pulse.Api.Replay.ReplayFailure;
-using ReplayHttp = api::Pulse.Api.Replay.ReplayHttp;
-using ResponseSizeLimit = api::Pulse.Api.Replay.ResponseSizeLimit;
+using Pulse.Data.Replay;
 
 namespace Pulse.IntegrationTests.Api;
 

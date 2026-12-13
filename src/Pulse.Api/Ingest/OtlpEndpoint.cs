@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
+using Pulse.Core.IO;
 using Pulse.Core.Otlp;
 using Pulse.Data.Redis;
 

@@ -1,13 +1,11 @@
-extern alias api;
-
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pulse.Core.Ingest;
 using Pulse.Data.Ingest;
+using Pulse.Data.Replay;
 using Pulse.IntegrationTests.Infrastructure;
-using ReplayHttp = api::Pulse.Api.Replay.ReplayHttp;
 
 namespace Pulse.IntegrationTests.Api;
 

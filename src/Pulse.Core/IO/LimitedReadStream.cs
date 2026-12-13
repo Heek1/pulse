@@ -1,12 +1,13 @@
-namespace Pulse.Api.Ingest;
+namespace Pulse.Core.IO;
 
 /// <summary>
 /// A read-only stream that throws <see cref="PayloadTooLargeException"/> once more
 /// than <c>limit</c> bytes have been read. Wrapped around both the raw request
 /// body and the gzip output, it caps compressed and decompressed size while
-/// streaming, so a gzip bomb never expands in memory.
+/// streaming, so a gzip bomb never expands in memory. Replay and the judge read
+/// providers' answers through it too.
 /// </summary>
-internal sealed class LimitedReadStream(Stream inner, long limit, bool ownsInner) : Stream
+public sealed class LimitedReadStream(Stream inner, long limit, bool ownsInner) : Stream
 {
     private long _read;
 
@@ -76,7 +77,7 @@ internal sealed class LimitedReadStream(Stream inner, long limit, bool ownsInner
     }
 }
 
-/// <summary>The request body exceeded the ingest size limit.</summary>
+/// <summary>A body was larger than its limit: an ingest request, or a provider's answer.</summary>
 public sealed class PayloadTooLargeException : Exception
 {
     public PayloadTooLargeException()

@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace Pulse.Api.Replay;
+namespace Pulse.Data.Replay;
 
 /// <summary><c>Pulse:Replay</c>: how often, and for how long, Replay may call a provider (docs/decisions/0035).</summary>
 public sealed class ReplayOptions

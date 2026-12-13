@@ -1,14 +1,16 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Pulse.Data;
-using Pulse.Data.Replay;
 
-namespace Pulse.Api.Replay;
+namespace Pulse.Data.Replay;
 
-/// <summary>Registers Replay and the projects' provider keys (docs/decisions/0035).</summary>
-internal static class ReplayServiceCollectionExtensions
+/// <summary>Registers the provider clients, their options and the projects' provider keys (docs/decisions/0035).</summary>
+public static class ReplayServiceCollectionExtensions
 {
+    /// <summary>Used by Replay in the API and by the judge in the worker (docs/decisions/0044).</summary>
     public static IServiceCollection AddPulseReplay(this IServiceCollection services)
     {
+        ArgumentNullException.ThrowIfNull(services);
+
         services.AddOptions<ReplayOptions>()
             .BindConfiguration(ReplayOptions.Section)
             .ValidateDataAnnotations()
@@ -17,8 +19,8 @@ internal static class ReplayServiceCollectionExtensions
         services.AddPulseDataProtection();
         services.TryAddSingleton<ProviderKeyVault>();
 
-        // Every replay leaves through the fence: public addresses only, no proxy or
-        // redirects, at most 1 MiB read back.
+        // Every call to a provider leaves through the fence: public addresses only,
+        // no proxy or redirects, at most 1 MiB read back.
         services.AddHttpClient(ReplayHttp.ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => ReplayHttp.CreateHandler())
             .AddHttpMessageHandler(() => new ResponseSizeLimit(ReplayHttp.MaxResponseBytes));

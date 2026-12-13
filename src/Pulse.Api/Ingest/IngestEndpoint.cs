@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
+using Pulse.Core.IO;
 using Pulse.Core.Ingest;
 using Pulse.Data.Redis;
 
