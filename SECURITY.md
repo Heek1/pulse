@@ -53,7 +53,7 @@ A summary of the controls (details in the threat model):
 - **Input limits:** strict schemas, unknown fields rejected, batch ≤ 1 MB and
   ≤ 500 spans, gzip-bomb protection, parameterised queries only.
 - **Rate limits** per API key and per IP, answered with `429` and `Retry-After`.
-- **Outbound requests** (webhooks, replay) are HTTPS-only and blocked from
+- **Outbound requests** (webhooks, replay, judges) are HTTPS-only and blocked from
   private, loopback and link-local addresses after DNS resolution.
 - **Privacy Shield:** the SDK masks emails, phone numbers, IBANs, card numbers,
   API keys and JWTs before data leaves the application.

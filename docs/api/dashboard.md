@@ -1034,7 +1034,7 @@ Every `POST`, `PUT`, `PATCH` and `DELETE` must:
 | `Pulse:Ask:QuestionsPerMinute`, `InstanceQuestionsPerMinute` | `Pulse__Ask__…` | Questions a minute per user (10) and for the whole instance (120). |
 | `Pulse:Ask:TimeoutSeconds` | `Pulse__Ask__TimeoutSeconds` | How long a question may take, retry included (30). |
 | `Pulse:Replay:RunsPerMinute`, `InstanceRunsPerMinute` | `Pulse__Replay__…` | Replays a minute per project (10) and for the whole instance (60). |
-| `Pulse:Replay:TimeoutSeconds` | `Pulse__Replay__TimeoutSeconds` | How long a replay may take, from 5 to 300 (60). |
+| `Pulse:Replay:TimeoutSeconds` | `Pulse__Replay__TimeoutSeconds` | How long a replay, or a judge's grading, may take, from 5 to 300 (60). Set it on the workers too: they call the judges. |
 | `Pulse:Alerts:AllowedNetworks` | `Pulse__Alerts__AllowedNetworks__0`, `__1`, … | Networks, in CIDR (`10.20.0.0/16`), that webhooks may reach although they are private, local or reserved: for receivers on your own network. Empty by default. Set the same list on the API and the workers. |
 
 Register the OAuth App at GitHub → Settings → Developer settings → OAuth Apps

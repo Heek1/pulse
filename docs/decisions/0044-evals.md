@@ -121,3 +121,31 @@ These are built in a second step, but decided now so the tables fit them.
   the owner sets.
 - Comparing prompt versions waits for spans to carry one. Pulse has no
   attribute for it today, so results are compared per model and per day.
+
+## Notes
+
+### 2026-12-14: grading, as built
+
+- **The queue.** `eval_queue` holds one row per judge and call. The writer
+  queues no more than a judge's daily limit leaves: the limit, less the calls
+  graded today and the calls already waiting.
+- **The limit.** `evaluator_usage` keeps each judge's calls, tokens and cost
+  per UTC day. A worker counts a call against the limit in one statement
+  before making it (`ON CONFLICT … DO UPDATE … WHERE calls < limit`), so
+  workers running side by side cannot go over it. A call that failed without
+  an answer gives its slot back.
+- **Claims.** A worker claims 4 calls at a time with `FOR UPDATE SKIP LOCKED`
+  and grades them at once. The lease is twice the provider timeout, and at
+  least 2 minutes. A claim counts as an attempt, so a call that keeps a worker
+  from finishing is dropped after 4 claims too.
+- **Retries.** A rate limit, a timeout, an outage, no connection or an answer
+  that could not be read is tried again after 30 seconds, 2 and 10 minutes,
+  then given up.
+- **Last error.** One of `key_missing`, `key_unreadable`, `key_rejected`,
+  `refused` and `no_verdict`, or a retried failure that was given up:
+  `rate_limited`, `provider_error`, `timeout`, `network`, `unreadable`. The
+  next verdict clears it.
+- **An answer that is not a verdict** stores no result, but its tokens and
+  cost count: the provider charged for them.
+- **Gone before graded.** A call whose span is gone, or whose judge was turned
+  off or removed, is dropped without a call.

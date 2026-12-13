@@ -17,7 +17,7 @@ Status legend: ✅ implemented and tested · 🔨 in progress · 🗓 planned (m
 |---|---|---|
 | **Trace content** (prompts, outputs, tool arguments) | Can contain customer PII, secrets pasted into prompts, business data | SDK memory → ingest → Redis stream → `spans.input/output` |
 | **Ingest API keys** (`pk_…`) | Let anyone write data into a project and spend its rate budget | Customer apps; Pulse stores prefix + Argon2id hash only |
-| **Provider API keys** (Replay) | Spend the customer's money at OpenAI / Anthropic / Google | Encrypted at rest (ASP.NET Data Protection), server-side only |
+| **Provider API keys** (Replay, judges) | Spend the customer's money at OpenAI / Anthropic / Google | Encrypted at rest (ASP.NET Data Protection), server-side only |
 | **Ask Pulse's Anthropic key** (optional) | Spends the operator's money at Anthropic | API configuration only (`Pulse:Ask:AnthropicApiKey`), never sent to the browser or logged |
 | **Dashboard sessions** | Full read access to a tenant's traces and settings | Browser cookie (HttpOnly) |
 | **Tenant boundaries** | One organisation must never see another's data | Every query scoped by `project_id` |
@@ -68,6 +68,7 @@ flowchart LR
     WORKER --> PG
     WORKER -- "TB4: outbound HTTPS" --> HOOK
     API -- "TB4: outbound HTTPS (Replay)" --> PROV
+    WORKER -- "TB4: outbound HTTPS (judges)" --> PROV
     API -- "TB5: OAuth" --> GH
 ```
 
@@ -127,6 +128,7 @@ flowchart LR
 | **T** | Crafted span content breaks SQL | Binary `COPY` and parameterised statements only; no string-built SQL | ✅ M1 |
 | **I** | Dead letters keep span content past the project's retention, or after the project is deleted | A dead letter belongs to its project in PostgreSQL, expires with the project's retention and at most 7 days from receipt, and is deleted with the project; an entry with no project is logged and dropped, never kept (decision 0041, `DeadLetterStoreTests`) | ✅ after 1.0 |
 | **D** | A flood of bad batches fills the database with dead letters | At most 1,000 per project, later ones only counted; at most 1,000 characters of error each; the body is the batch ingest already limited to 1 MB (decision 0041) | ✅ after 1.0 |
+| **D** | A crafted rule pattern stalls the transaction that stores a batch | Patterns are at most 300 characters, checked when saved, and run on .NET's non-backtracking engine, whose time grows linearly with the reply, with a one-second timeout as a guard (decision 0044) | ✅ after 1.0 |
 | **D** | Crash loses in-flight work | Acknowledge after commit; `XAUTOCLAIM` re-delivers pending entries to a live worker | ✅ M1 (decisions 0011, 0012) |
 | **S/I** | Alert webhooks used for SSRF into the internal network | HTTPS only, checked on save and before every attempt; the worker resolves the host itself and refuses it if any address is private, loopback, link-local (metadata), shared, multicast, documentation or reserved, IPv4-mapped and NAT64 addresses included; connects to the address it checked (no DNS rebinding); no proxy, no redirects, 5 s connect and 10 s total timeouts, 16 KiB body, response body never read; private networks only when listed in `Pulse:Alerts:AllowedNetworks` (decision 0028, `WebhookAddressPolicyTests`, `WebhookDeliveriesTests`) | ✅ M5 |
 | **S** | Receivers cannot tell real webhooks from forged ones | `Pulse-Signature: t=…,v1=…`, HMAC-SHA256 over `"<t>." + body` with a per-rule secret (32 random bytes, encrypted at rest with Data Protection); receivers compare in constant time and refuse timestamps older than five minutes; `Pulse-Delivery` lets them drop a retry they already handled (decision 0028, `WebhookSignatureTests`) | ✅ M5 |
@@ -173,7 +175,7 @@ flowchart LR
 | **I** | Question text sent to a third-party model | Off unless the operator sets `Pulse:Ask:AnthropicApiKey`; the rule-based parser runs in the browser with no model. With a key, only the question and model names go to Anthropic, the Ask page says questions are read by Claude, and questions are never logged (decision 0029) | ✅ M5 |
 | **D** | Signed-in users run up the operator's Anthropic bill | Members of a project only; questions of at most 300 characters; Redis token buckets per user (10 a minute) and for the whole instance (120 a minute), shared by every API instance; effort `low`; at most 30 seconds a question, retry included (decision 0029) | ✅ M5 |
 
-### 4.8 Replay (re-running a recorded call on another model)
+### 4.8 Replay and judges (calls to a provider with the project's key)
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
@@ -181,6 +183,9 @@ flowchart LR
 | **D** | Replay abused to burn the customer's provider credits | Owner-only; at most 10 replays a minute per project and 60 for the instance; token limit capped at 8,192; no retries; each run audit-logged before the call goes out; replays are not recorded as spans, so they cannot trip budgets or alerts (decision 0035) | ✅ M6 |
 | **S** | Replay used as an SSRF proxy | Two fixed endpoints (`api.openai.com`, `api.anthropic.com`); nothing in a request chooses where a call goes; the webhook fence resolves the host and refuses private, loopback, link-local and reserved addresses, with no proxy or redirects (decisions 0028, 0035) | ✅ M6 |
 | **I** | A provider's error echoes the key or the prompt back to the browser or the logs | Provider error bodies are never passed on: each failure maps to one of Pulse's own messages; logs carry the provider, model and kind of failure only; answers over 1 MiB are refused (decision 0035) | ✅ M6 |
+| **D** | Judges burn the customer's provider credits | A judge grades a sample (1 to 100 % of matching calls) and at most its daily limit (1 to 10,000 calls). Each call is counted against the limit in one atomic statement before it is made, and the writer queues no more than the limit leaves. Answers are capped at 1,024 tokens; only a rate limit, a timeout or an outage is retried, at most 3 times, giving its slot back; grading calls are not recorded as spans, so they cannot trip budgets or alerts (decision 0044) | ✅ after 1.0 |
+| **T** | Trace content steers a judge's verdict (prompt injection) | Pulse's fixed instructions are the system prompt; the criterion, the conversation and the reply go in tagged sections the instructions call material, not instructions, and a closing tag inside them is broken up. Only a JSON verdict and a reason of at most 500 characters are read from the answer; anything else stores no result. At worst one call gets a wrong verdict: the judge has no tools, and its reason is stored and shown as text (decision 0044) | ✅ after 1.0 |
+| **I** | Trace content sent to a third party without the owner's say | Nothing is graded until an owner adds a judge; only the sampled calls go, only to the provider the owner picked, with the project's own key, through Replay's two fixed endpoints and fence; logs carry the evaluator, provider, model and kind of failure only (decision 0044) | ✅ after 1.0 |
 
 ### 4.9 Build, release and supply chain
 
