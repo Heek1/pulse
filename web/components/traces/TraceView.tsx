@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/ui/Page";
 import { EmptyState, ErrorState, NotFoundState, Notice, Skeleton, SkeletonRows } from "@/components/ui/States";
 import { ApiError } from "@/lib/api/client";
 import { contentToText, isEmptyContent } from "@/lib/content";
+import { evalsBySpan } from "@/lib/evals";
 import { formatCost, formatCount, formatDateTime, formatDuration, shortId } from "@/lib/format";
 import { listHrefFor, tracesHref } from "@/lib/traceFilters";
 import { useHotkeys } from "@/lib/useHotkeys";
@@ -60,6 +61,7 @@ export function TraceView({ traceId }: { traceId: string }) {
   const load = useCallback((signal: AbortSignal) => api.trace(projectId!, traceId, at, signal), [api, projectId, traceId, at]);
   const { data, error, loading, refreshing, reload } = useQuery(projectId ? `trace:${projectId}:${traceId}` : null, load);
   const line = useMemo(() => (data ? timeline(data.trace, data.spans) : null), [data]);
+  const checks = useMemo(() => evalsBySpan(data?.evals ?? []), [data]);
   const span = data?.spans.find((s) => s.spanId === selected) ?? null;
 
   // The selected span lives in the address, so a link can point at one step.
@@ -232,13 +234,14 @@ export function TraceView({ traceId }: { traceId: string }) {
       {truncated && <Notice tone="warn">This trace has more than {formatCount(spans.length)} spans; only the first {formatCount(spans.length)} are shown.</Notice>}
 
       <div className={styles.layout} data-panel={span ? "" : undefined}>
-        <Waterfall trace={trace} spans={spans} selectedId={span?.spanId ?? null} onSelect={select} />
+        <Waterfall trace={trace} spans={spans} checks={checks} selectedId={span?.spanId ?? null} onSelect={select} />
         {span && (
           <SpanPanel
             projectId={context.project.id}
             traceId={trace.traceId}
             at={trace.startedAt}
             span={span}
+            checks={checks.get(span.spanId) ?? []}
             traceStartMs={line.startMs}
             onClose={() => select(null)}
           />
