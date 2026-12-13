@@ -9,6 +9,7 @@ using Pulse.Data.Entities;
 using AlertLimits = Pulse.Core.Alerts.AlertRules;
 using DeadLetterRules = Pulse.Core.Ingest.DeadLetters;
 using EvalLimits = Pulse.Core.Evals.EvalRules;
+using JudgeRules = Pulse.Core.Evals.JudgeRules;
 
 namespace Pulse.Data;
 
@@ -65,6 +66,12 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
 
     /// <summary>Checks a project runs on its model calls' replies (decision 0044).</summary>
     public DbSet<Evaluator> Evaluators => Set<Evaluator>();
+
+    /// <summary>Sampled calls waiting for their judge (decision 0044).</summary>
+    public DbSet<EvalQueueItem> EvalQueue => Set<EvalQueueItem>();
+
+    /// <summary>What each judge spent per day (decision 0044).</summary>
+    public DbSet<EvaluatorUsage> EvaluatorUsage => Set<EvaluatorUsage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -165,11 +172,20 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
         modelBuilder.Entity<Evaluator>(entity =>
         {
             var rules = string.Join(", ", EvalLimits.Names.Select(r => $"'{r}'"));
+            var providers = string.Join(", ", ReplayProviders.All.Select(p => $"'{p}'"));
             entity.ToTable("evaluators", table =>
             {
-                table.HasCheckConstraint("ck_evaluators_kind", "kind IN ('rule')");
+                table.HasCheckConstraint("ck_evaluators_kind", $"kind IN ('rule', '{JudgeRules.Kind}')");
                 table.HasCheckConstraint("ck_evaluators_rule", $"rule IS NULL OR rule IN ({rules})");
                 table.HasCheckConstraint("ck_evaluators_rule_set", "kind <> 'rule' OR rule IS NOT NULL");
+                table.HasCheckConstraint(
+                    "ck_evaluators_judge_set",
+                    $"kind <> '{JudgeRules.Kind}' OR (criterion IS NOT NULL AND judge_provider IS NOT NULL AND judge_model IS NOT NULL " +
+                    "AND sample_percent IS NOT NULL AND daily_limit IS NOT NULL)");
+                table.HasCheckConstraint("ck_evaluators_judge_provider", $"judge_provider IS NULL OR judge_provider IN ({providers})");
+                table.HasCheckConstraint(
+                    "ck_evaluators_sample_percent", $"sample_percent IS NULL OR sample_percent BETWEEN 1 AND {JudgeRules.MaxSamplePercent}");
+                table.HasCheckConstraint("ck_evaluators_daily_limit", $"daily_limit IS NULL OR daily_limit BETWEEN 1 AND {JudgeRules.MaxDailyLimit}");
             });
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.HasIndex(e => new { e.ProjectId, e.CreatedAt });
@@ -179,7 +195,28 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.Property(e => e.Value).HasMaxLength(EvalLimits.MaxPatternLength);
             entity.Property(e => e.SpanName).HasMaxLength(EvalLimits.MaxSpanNameLength);
             entity.Property(e => e.Model).HasMaxLength(BudgetRules.MaxModelLength);
+            entity.Property(e => e.Criterion).HasMaxLength(JudgeRules.MaxCriterionLength);
+            entity.Property(e => e.JudgeProvider).HasMaxLength(16);
+            entity.Property(e => e.JudgeModel).HasMaxLength(BudgetRules.MaxModelLength);
+            entity.Property(e => e.LastError).HasMaxLength(32);
             entity.HasOne<Project>().WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<EvalQueueItem>(entity =>
+        {
+            entity.ToTable("eval_queue");
+            // A call is queued once per judge: storing its batch again inserts nothing.
+            entity.HasKey(q => new { q.EvaluatorId, q.TraceId, q.SpanId });
+            entity.HasIndex(q => q.NextAttemptAt);
+            entity.HasOne<Evaluator>().WithMany().HasForeignKey(q => q.EvaluatorId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<EvaluatorUsage>(entity =>
+        {
+            entity.ToTable("evaluator_usage");
+            entity.HasKey(u => new { u.EvaluatorId, u.Day });
+            entity.Property(u => u.CostUsd).HasPrecision(18, 8);
+            entity.HasOne<Evaluator>().WithMany().HasForeignKey(u => u.EvaluatorId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<DeadLetterOverflow>(entity =>
