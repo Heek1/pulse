@@ -7,15 +7,15 @@ using Anthropic;
 using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
 using Microsoft.Extensions.Options;
-using Pulse.Api.Ingest;
+using System.Reflection;
 using Pulse.Core.Alerts;
+using Pulse.Core.IO;
 using Pulse.Core.Replay;
 using Pulse.Data.Outbound;
-using Pulse.Hosting.Telemetry;
 
-namespace Pulse.Api.Replay;
+namespace Pulse.Data.Replay;
 
-/// <summary>Why a replay did not get an answer; shown in Pulse's words, never the provider's.</summary>
+/// <summary>Why a replay or a grading did not get an answer; shown in Pulse's words, never the provider's.</summary>
 public enum ReplayFailure
 {
     None,
@@ -87,9 +87,17 @@ public interface IReplayClient
     Task<ReplayCall> CallAsync(string apiKey, string model, ReplayPrompt prompt, int maxTokens, CancellationToken cancellationToken);
 }
 
-/// <summary>The fenced HTTP client every replay goes through.</summary>
+/// <summary>The fenced HTTP client every replay and every grading goes through.</summary>
 internal static class ReplayHttp
 {
+    /// <summary>
+    /// Pulse's own activity source, by name: the hosting layer listens to every
+    /// source called <c>Pulse</c>, and this assembly does not reference it.
+    /// </summary>
+    private static readonly ActivitySource Source = new(
+        "Pulse",
+        typeof(ReplayHttp).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0");
+
     public const string ClientName = "pulse-replay";
     public const string UserAgent = "Pulse-Replay/1";
     public const long MaxResponseBytes = 1024 * 1024;
@@ -126,7 +134,7 @@ internal static class ReplayHttp
     /// <summary>A GenAI client span, as Ask Pulse records its own calls; never the prompt, the output or the key.</summary>
     public static Activity? StartActivity(string provider, string model, int maxTokens)
     {
-        var activity = PulseTelemetry.Source.StartActivity($"chat {model}", ActivityKind.Client);
+        var activity = Source.StartActivity($"chat {model}", ActivityKind.Client);
         activity?.SetTag("gen_ai.operation.name", "chat");
         activity?.SetTag("gen_ai.provider.name", provider);
         activity?.SetTag("gen_ai.request.model", model);
