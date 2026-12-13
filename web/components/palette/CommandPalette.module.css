@@ -244,8 +244,8 @@
 }
 
 /* Phones: the trigger is an icon, and keyboard hints make no sense on touch. */
-/* The bar is short of room below 1200px (Shell.module.css): the trigger keeps only its icon. */
-@media (max-width: 1200px) {
+/* The bar is short of room below 1300px (Shell.module.css): the trigger keeps only its icon. */
+@media (max-width: 1300px) {
   .trigger {
     justify-content: center;
     width: 36px;
