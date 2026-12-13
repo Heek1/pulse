@@ -1,8 +1,10 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pulse.Api.Auth;
 using Pulse.Core.Evals;
 using Pulse.Core.Ingest;
+using Pulse.Core.Replay;
 using Pulse.Data;
 using Pulse.Data.Audit;
 using Pulse.Data.Entities;
@@ -13,7 +15,8 @@ namespace Pulse.Api.Management;
 /// <summary>
 /// A project's evaluators and their results (docs/decisions/0044). Members read
 /// them and preview a rule on recent calls; owners add, change and remove them and
-/// check recent calls with one. The workers check new calls as they store them.
+/// check recent calls with a rule. The workers check new calls as they store them,
+/// and grade a sample of them with judges.
 /// </summary>
 internal static class EvaluatorEndpoints
 {
@@ -66,11 +69,19 @@ internal static class EvaluatorEndpoints
             .ToListAsync(cancellationToken);
         var now = time.GetUtcNow();
         var known = evaluators.Select(e => e.Id).ToHashSet();
-        var tallies = (await store.TallyAsync(projectId, StartOfDays(now, window), now, cancellationToken))
+        var from = StartOfDays(now, window);
+        var tallies = (await store.TallyAsync(projectId, from, now, cancellationToken))
             .Where(t => known.Contains(t.EvaluatorId)) // a result written just as its evaluator was removed
             .Select(t => new EvalTallyView(t.EvaluatorId, t.Day, t.Model, t.Passed, t.Checked))
             .ToList();
-        return TypedResults.Ok(new EvaluatorsResponse([.. evaluators.Select(ToView)], tallies, window, EvalRules.MaxEvaluatorsPerProject));
+        var firstDay = DateOnly.FromDateTime(from.UtcDateTime);
+        var usage = await db.EvaluatorUsage.AsNoTracking()
+            .Where(u => u.Day >= firstDay && db.Evaluators.Any(e => e.Id == u.EvaluatorId && e.ProjectId == projectId))
+            .OrderBy(u => u.Day)
+            .ThenBy(u => u.EvaluatorId)
+            .Select(u => new JudgeUsageView(u.EvaluatorId, u.Day, u.Calls, u.InputTokens, u.OutputTokens, u.CostUsd, u.Unpriced))
+            .ToListAsync(cancellationToken);
+        return TypedResults.Ok(new EvaluatorsResponse([.. evaluators.Select(ToView)], tallies, usage, window, EvalRules.MaxEvaluatorsPerProject));
     }
 
     private static async Task<IResult> CreateAsync(
@@ -87,9 +98,15 @@ internal static class EvaluatorEndpoints
             return denied;
         }
 
-        if (Validate(body, requireName: true, out _) is { } invalid)
+        if (Validate(body, requireName: true, RuleKind, out var settings) is { } invalid)
         {
             return invalid;
+        }
+
+        var enabled = body!.Enabled ?? true;
+        if (await KeyProblemAsync(db, projectId, settings, enabled, cancellationToken) is { } keyMissing)
+        {
+            return keyMissing;
         }
 
         var now = time.GetUtcNow();
@@ -97,16 +114,12 @@ internal static class EvaluatorEndpoints
         {
             Id = Guid.CreateVersion7(now),
             ProjectId = projectId,
-            Name = body!.Name!.Trim(),
-            Kind = RuleKind,
-            Rule = body.Rule,
-            Value = body.Value,
-            SpanName = body.SpanName,
-            Model = body.Model,
-            Enabled = body.Enabled ?? true,
+            Name = body.Name!.Trim(),
+            Kind = settings.Kind,
             CreatedAt = now,
             UpdatedAt = now,
         };
+        Apply(evaluator, body, settings, enabled);
 
         var actor = AuditActor.User(DashboardClaims.SignedInUserId(principal));
         var created = await audit.InTransactionAsync(async () =>
@@ -148,9 +161,29 @@ internal static class EvaluatorEndpoints
             return denied;
         }
 
-        if (Validate(body, requireName: true, out _) is { } invalid)
+        // An evaluator keeps its kind, so the request is read as one of that kind.
+        var stored = await db.Evaluators.AsNoTracking()
+            .Where(e => e.Id == evaluatorId && e.ProjectId == projectId)
+            .Select(e => new { e.Kind, e.Enabled })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (stored is null)
+        {
+            return DashboardProblems.Result(DashboardProblems.NotFound());
+        }
+
+        if (Validate(body, requireName: true, stored.Kind, out var settings) is { } invalid)
         {
             return invalid;
+        }
+
+        if (settings.Kind != stored.Kind)
+        {
+            return Invalid("kind", "An evaluator keeps its kind. Add a new one instead.");
+        }
+
+        if (await KeyProblemAsync(db, projectId, settings, body!.Enabled ?? stored.Enabled, cancellationToken) is { } keyMissing)
+        {
+            return keyMissing;
         }
 
         var actor = AuditActor.User(DashboardClaims.SignedInUserId(principal));
@@ -163,12 +196,8 @@ internal static class EvaluatorEndpoints
             }
 
             var before = Copy(evaluator);
-            evaluator.Name = body!.Name!.Trim();
-            evaluator.Rule = body.Rule;
-            evaluator.Value = body.Value;
-            evaluator.SpanName = body.SpanName;
-            evaluator.Model = body.Model;
-            evaluator.Enabled = body.Enabled ?? evaluator.Enabled;
+            evaluator.Name = body.Name!.Trim();
+            Apply(evaluator, body, settings, body.Enabled ?? evaluator.Enabled);
             if (SameSettings(before, evaluator))
             {
                 return before; // nothing to save or record
@@ -235,12 +264,17 @@ internal static class EvaluatorEndpoints
             return denied;
         }
 
-        if (Validate(body, requireName: false, out var rule) is { } invalid)
+        if (Validate(body, requireName: false, RuleKind, out var settings) is { } invalid)
         {
             return invalid;
         }
 
-        var evaluator = new RuleEvaluator(Guid.Empty, body!.SpanName, body.Model, EvalCheck.Create(rule, body.Value));
+        if (settings.IsJudge)
+        {
+            return Invalid("kind", "Only a rule can be previewed: a judge would spend the project's credits on every call it grades.");
+        }
+
+        var evaluator = new RuleEvaluator(Guid.Empty, body!.SpanName, body.Model, EvalCheck.Create(settings.ParsedRule, body.Value));
         var now = time.GetUtcNow();
         var calls = await store.RecentCallsAsync(projectId, body.SpanName, body.Model, now - EvalRules.RecentWindow, now, EvalRules.PreviewCalls, cancellationToken);
         var previewed = calls.Select(call =>
@@ -279,6 +313,11 @@ internal static class EvaluatorEndpoints
         }
 
         var evaluator = await db.Evaluators.AsNoTracking().SingleOrDefaultAsync(e => e.Id == evaluatorId && e.ProjectId == projectId, cancellationToken);
+        if (evaluator?.Kind == JudgeRules.Kind)
+        {
+            return DashboardProblems.Result(JudgeGradesNewCalls());
+        }
+
         if (evaluator is null || !EvalRules.TryParse(evaluator.Rule, out var rule) || EvalRules.Problem(rule, evaluator.Value) is not null)
         {
             return DashboardProblems.Result(DashboardProblems.NotFound());
@@ -355,10 +394,13 @@ internal static class EvaluatorEndpoints
     internal static DateTimeOffset StartOfDays(DateTimeOffset now, int days) =>
         new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero).AddDays(1 - days);
 
-    /// <summary>What is wrong with the request, or <see langword="null"/> with its rule parsed.</summary>
-    private static IResult? Validate(EvaluatorRequest? body, bool requireName, out EvalRule rule)
+    /// <summary>
+    /// What is wrong with the request, or <see langword="null"/> with its settings
+    /// read; <paramref name="defaultKind"/> is the kind when the request leaves it out.
+    /// </summary>
+    private static IResult? Validate(EvaluatorRequest? body, bool requireName, string defaultKind, out Settings settings)
     {
-        rule = default;
+        settings = null!;
         if (body is null)
         {
             return Invalid("rule", "A request body is required.");
@@ -369,19 +411,15 @@ internal static class EvaluatorEndpoints
             return Invalid("name", nameProblem);
         }
 
-        if (body.Kind is not (null or RuleKind))
+        var problem = (body.Kind ?? defaultKind) switch
         {
-            return Invalid("kind", "Only rule evaluators can be added for now.");
-        }
-
-        if (!EvalRules.TryParse(body.Rule, out rule))
+            RuleKind => RuleProblem(body, out settings),
+            JudgeRules.Kind => JudgeProblem(body, out settings),
+            _ => Invalid("kind", $"One of {RuleKind}, {JudgeRules.Kind}."),
+        };
+        if (problem is not null)
         {
-            return Invalid("rule", $"One of {string.Join(", ", EvalRules.Names)}.");
-        }
-
-        if (EvalRules.Problem(rule, body.Value) is { } valueProblem)
-        {
-            return Invalid("value", valueProblem);
+            return problem;
         }
 
         if (EvalRules.FilterProblem(body.SpanName, null) is { } spanNameProblem)
@@ -392,8 +430,123 @@ internal static class EvaluatorEndpoints
         return EvalRules.FilterProblem(null, body.Model) is { } modelProblem ? Invalid("model", modelProblem) : null;
     }
 
+    private static IResult? RuleProblem(EvaluatorRequest body, out Settings settings)
+    {
+        settings = null!;
+        if (!EvalRules.TryParse(body.Rule, out var rule))
+        {
+            return Invalid("rule", $"One of {string.Join(", ", EvalRules.Names)}.");
+        }
+
+        if (EvalRules.Problem(rule, body.Value) is { } valueProblem)
+        {
+            return Invalid("value", valueProblem);
+        }
+
+        var judgeSetting = body.Criterion is not null ? "criterion"
+            : body.JudgeProvider is not null ? "judgeProvider"
+            : body.JudgeModel is not null ? "judgeModel"
+            : body.SamplePercent is not null ? "samplePercent"
+            : body.DailyLimit is not null ? "dailyLimit"
+            : null;
+        if (judgeSetting is not null)
+        {
+            return Invalid(judgeSetting, "Only a judge has this setting.");
+        }
+
+        settings = new Settings(RuleKind, rule, body.Value, null, null, null, null, null);
+        return null;
+    }
+
+    private static IResult? JudgeProblem(EvaluatorRequest body, out Settings settings)
+    {
+        settings = null!;
+        if (body.Rule is not null || body.Value is not null)
+        {
+            return Invalid(body.Rule is not null ? "rule" : "value", "A judge has a criterion instead of a rule.");
+        }
+
+        if (JudgeRules.CriterionProblem(body.Criterion) is { } criterionProblem)
+        {
+            return Invalid("criterion", criterionProblem);
+        }
+
+        if (JudgeRules.ProviderProblem(body.JudgeProvider) is { } providerProblem)
+        {
+            return Invalid("judgeProvider", providerProblem);
+        }
+
+        if (JudgeRules.ModelProblem(body.JudgeModel) is { } modelProblem)
+        {
+            return Invalid("judgeModel", modelProblem);
+        }
+
+        var samplePercent = body.SamplePercent ?? JudgeRules.DefaultSamplePercent;
+        if (JudgeRules.SamplePercentProblem(samplePercent) is { } sampleProblem)
+        {
+            return Invalid("samplePercent", sampleProblem);
+        }
+
+        var dailyLimit = body.DailyLimit ?? JudgeRules.DefaultDailyLimit;
+        if (JudgeRules.DailyLimitProblem(dailyLimit) is { } limitProblem)
+        {
+            return Invalid("dailyLimit", limitProblem);
+        }
+
+        settings = new Settings(JudgeRules.Kind, default, null, body.Criterion!.Trim(), body.JudgeProvider, body.JudgeModel, samplePercent, dailyLimit);
+        return null;
+    }
+
+    /// <summary>
+    /// An enabled judge calls its provider with the project's own key, so it cannot
+    /// be saved without one; a turned-off judge can, so an owner can always stop it.
+    /// </summary>
+    private static async Task<IResult?> KeyProblemAsync(
+        PulseDbContext db, Guid projectId, Settings settings, bool enabled, CancellationToken cancellationToken)
+    {
+        if (!settings.IsJudge || !enabled)
+        {
+            return null;
+        }
+
+        var provider = settings.JudgeProvider!;
+        if (await db.ProviderKeys.AnyAsync(k => k.ProjectId == projectId && k.Provider == provider, cancellationToken))
+        {
+            return null;
+        }
+
+        var name = provider == ReplayProviders.OpenAi ? "OpenAI" : "Anthropic";
+        return DashboardProblems.Result(DashboardProblems.Create(
+            StatusCodes.Status409Conflict,
+            "provider_key_missing",
+            $"No {name} key.",
+            $"A judge calls {name} with the project's own key. An owner adds one in the project's settings."));
+    }
+
+    private static ProblemDetails JudgeGradesNewCalls() => DashboardProblems.Create(
+        StatusCodes.Status409Conflict,
+        "judge_grades_new_calls",
+        "A judge grades new calls only.",
+        "Checking recent calls would spend up to 500 calls of the project's credits at once. A judge grades a sample of new calls instead.");
+
+    private static void Apply(Evaluator evaluator, EvaluatorRequest body, Settings settings, bool enabled)
+    {
+        evaluator.Rule = settings.Kind == RuleKind ? EvalRules.Name(settings.ParsedRule) : null;
+        evaluator.Value = settings.Value;
+        evaluator.SpanName = body.SpanName;
+        evaluator.Model = body.Model;
+        evaluator.Criterion = settings.Criterion;
+        evaluator.JudgeProvider = settings.JudgeProvider;
+        evaluator.JudgeModel = settings.JudgeModel;
+        evaluator.SamplePercent = settings.SamplePercent;
+        evaluator.DailyLimit = settings.DailyLimit;
+        evaluator.Enabled = enabled;
+    }
+
     private static bool SameSettings(Evaluator a, Evaluator b) =>
-        a.Name == b.Name && a.Rule == b.Rule && a.Value == b.Value && a.SpanName == b.SpanName && a.Model == b.Model && a.Enabled == b.Enabled;
+        a.Name == b.Name && a.Rule == b.Rule && a.Value == b.Value && a.SpanName == b.SpanName && a.Model == b.Model && a.Enabled == b.Enabled
+        && a.Criterion == b.Criterion && a.JudgeProvider == b.JudgeProvider && a.JudgeModel == b.JudgeModel
+        && a.SamplePercent == b.SamplePercent && a.DailyLimit == b.DailyLimit;
 
     private static Evaluator Copy(Evaluator evaluator) => new()
     {
@@ -405,6 +558,13 @@ internal static class EvaluatorEndpoints
         Value = evaluator.Value,
         SpanName = evaluator.SpanName,
         Model = evaluator.Model,
+        Criterion = evaluator.Criterion,
+        JudgeProvider = evaluator.JudgeProvider,
+        JudgeModel = evaluator.JudgeModel,
+        SamplePercent = evaluator.SamplePercent,
+        DailyLimit = evaluator.DailyLimit,
+        LastError = evaluator.LastError,
+        LastErrorAt = evaluator.LastErrorAt,
         Enabled = evaluator.Enabled,
         CreatedAt = evaluator.CreatedAt,
         UpdatedAt = evaluator.UpdatedAt,
@@ -423,5 +583,19 @@ internal static class EvaluatorEndpoints
         evaluator.Model,
         evaluator.Enabled,
         evaluator.CreatedAt,
-        evaluator.UpdatedAt);
+        evaluator.UpdatedAt,
+        evaluator.Criterion,
+        evaluator.JudgeProvider,
+        evaluator.JudgeModel,
+        evaluator.SamplePercent,
+        evaluator.DailyLimit,
+        evaluator.LastError,
+        evaluator.LastErrorAt);
+
+    /// <summary>A request's settings once checked: a rule's, or a judge's.</summary>
+    private sealed record Settings(
+        string Kind, EvalRule ParsedRule, string? Value, string? Criterion, string? JudgeProvider, string? JudgeModel, int? SamplePercent, int? DailyLimit)
+    {
+        public bool IsJudge => Kind == JudgeRules.Kind;
+    }
 }
