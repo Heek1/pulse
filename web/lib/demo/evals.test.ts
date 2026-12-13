@@ -120,7 +120,9 @@ describe("the demo API", () => {
       reason: result.reason,
     }));
 
-    expect(detail.evals.map(({ evaluatedAt: _, ...result }) => result)).toEqual(expected);
+    const shown = detail.evals.map(({ spanId, evaluatorId, name, passed, reason }) => ({ spanId, evaluatorId, name, passed, reason }));
+    expect(shown).toEqual(expected);
+    expect(detail.evals.every((result) => result.evaluatedAt === detail.trace.endedAt)).toBe(true);
   });
 
   it("previews a rule on the 20 most recent matching calls", async () => {

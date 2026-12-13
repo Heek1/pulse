@@ -1734,7 +1734,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         .filter((tally) => tally.evaluatorId === evaluatorId)
         .reduce((sum, tally) => sum + (failedOnly ? tally.checked - tally.passed : tally.checked), 0);
       const wanted = Math.min(100, expected);
-      const found: (EvalResult & { startMs: number })[] = [];
+      const found: { startMs: number; spanId: string; result: EvalResult }[] = [];
       const last = evaluator.enabled ? now : Math.min(now, Date.parse(evaluator.updatedAt) + 5 * MINUTE_MS);
       let past = 0;
       for (let minute = Math.floor(last / MINUTE_MS); wanted > 0 && minute >= Math.floor(window.from / MINUTE_MS) - 3 && past <= 2; minute--) {
@@ -1750,16 +1750,20 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
             }
 
             const step = plan.steps[result.index]!;
+            const spanId = spanIdOf(plan, result.index);
             found.push({
-              traceId: traceIdOf(plan),
-              spanId: spanIdOf(plan, result.index),
-              spanName: step.name,
-              model: step.model,
-              startedAt: iso(result.startMs),
-              passed: result.passed,
-              reason: result.reason,
-              evaluatedAt: iso(result.evaluatedAt),
               startMs: result.startMs,
+              spanId,
+              result: {
+                traceId: traceIdOf(plan),
+                spanId,
+                spanName: step.name,
+                model: step.model,
+                startedAt: iso(result.startMs),
+                passed: result.passed,
+                reason: result.reason,
+                evaluatedAt: iso(result.evaluatedAt),
+              },
             });
           }
         }
@@ -1767,7 +1771,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         past += found.length >= wanted ? 1 : 0;
       }
 
-      return { results: found.sort(newestCall).slice(0, 100).map(({ startMs: _, ...result }) => result) };
+      return { results: found.sort(newestCall).slice(0, 100).map((call) => call.result) };
     },
 
     async prices(signal): Promise<PriceList> {
