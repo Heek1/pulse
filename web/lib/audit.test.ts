@@ -193,6 +193,34 @@ describe("describeAuditEntry", () => {
     expect(alert("alert.secret_rotated", { name: "No traffic" })).toBe("Made a new signing secret for the alert “No traffic” in Support bot");
   });
 
+  it("reads evaluators with their rules, and only what changed", () => {
+    const evaluator = (action: string, details: Record<string, string>) => say(entry(action, details, { projectId: "p1" }));
+
+    expect(evaluator("evaluator.created", { enabled: "true", kind: "rule", name: "No refunds", rule: "not_contains", spanName: "draft_answer", value: "refund" })).toBe(
+      "Added the evaluator “No refunds” in Support bot: reply does not contain “refund”, on draft_answer calls",
+    );
+    expect(evaluator("evaluator.created", { enabled: "false", kind: "rule", model: "gpt-5", name: "JSON", rule: "json" })).toBe(
+      "Added the evaluator “JSON” in Support bot: reply is a JSON object or array, on calls to gpt-5, turned off",
+    );
+    expect(evaluator("evaluator.created", { name: "Odd", rule: "sentiment" })).toBe("Added the evaluator “Odd” in Support bot");
+    expect(evaluator("evaluator.updated", { name: "JSON", enabled: "false" })).toBe("Turned off the evaluator “JSON” in Support bot");
+    expect(evaluator("evaluator.updated", { name: "Short", rule: "max_length", value: "1200", model: "" })).toBe(
+      "Changed the evaluator “Short” in Support bot: the rule to reply is at most 1,200 characters and checking calls to any model",
+    );
+    expect(evaluator("evaluator.updated", { name: "Order ids", value: "ORD-\d+", spanName: "reply", enabled: "true" })).toBe(
+      "Changed the evaluator “Order ids” in Support bot: the rule's value to “ORD-\d+”, checking only reply calls and turned it on",
+    );
+    expect(evaluator("evaluator.updated", { name: "JSON", rule: "json", value: "", spanName: "" })).toBe(
+      "Changed the evaluator “JSON” in Support bot: the rule to reply is a JSON object or array and checking calls of any name",
+    );
+    expect(evaluator("evaluator.updated", { name: "Refunds" })).toBe("Renamed an evaluator in Support bot to “Refunds”");
+    expect(evaluator("evaluator.removed", { name: "Refunds" })).toBe("Removed the evaluator “Refunds” in Support bot, with its results");
+    expect(evaluator("evaluator.checked_recent", { name: "Refunds", calls: "412", since: "2026-12-05T15:30:12.0000000Z" })).toBe(
+      "Checked 412 recent calls made since 5 Dec 2026 with the evaluator “Refunds” in Support bot",
+    );
+    expect(evaluator("evaluator.checked_recent", { name: "Refunds", calls: "1" })).toBe("Checked 1 recent call with the evaluator “Refunds” in Support bot");
+  });
+
   it("names only what changed in a project", () => {
     const update = (details: Record<string, string>) => say(entry("project.updated", details, { projectId: "p1" }));
 
