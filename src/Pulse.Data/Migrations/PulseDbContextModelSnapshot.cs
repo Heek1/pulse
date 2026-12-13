@@ -595,6 +595,53 @@ namespace Pulse.Data.Migrations
                     b.ToTable("deleted_projects", (string)null);
                 });
 
+            modelBuilder.Entity("Pulse.Data.Entities.EvalQueueItem", b =>
+                {
+                    b.Property<Guid>("EvaluatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("evaluator_id");
+
+                    b.Property<Guid>("TraceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("trace_id");
+
+                    b.Property<long>("SpanId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("span_id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<DateTimeOffset>("EnqueuedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("enqueued_at");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<short>("RetentionDays")
+                        .HasColumnType("smallint")
+                        .HasColumnName("retention_days");
+
+                    b.HasKey("EvaluatorId", "TraceId", "SpanId")
+                        .HasName("pk_eval_queue");
+
+                    b.HasIndex("NextAttemptAt")
+                        .HasDatabaseName("ix_eval_queue_next_attempt_at");
+
+                    b.ToTable("eval_queue", (string)null);
+                });
+
             modelBuilder.Entity("Pulse.Data.Entities.Evaluator", b =>
                 {
                     b.Property<Guid>("Id")
@@ -605,15 +652,43 @@ namespace Pulse.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("Criterion")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("criterion");
+
+                    b.Property<int?>("DailyLimit")
+                        .HasColumnType("integer")
+                        .HasColumnName("daily_limit");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean")
                         .HasColumnName("enabled");
+
+                    b.Property<string>("JudgeModel")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("judge_model");
+
+                    b.Property<string>("JudgeProvider")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("judge_provider");
 
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(8)
                         .HasColumnType("character varying(8)")
                         .HasColumnName("kind");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTimeOffset?>("LastErrorAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_error_at");
 
                     b.Property<string>("Model")
                         .HasMaxLength(128)
@@ -634,6 +709,10 @@ namespace Pulse.Data.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")
                         .HasColumnName("rule");
+
+                    b.Property<int?>("SamplePercent")
+                        .HasColumnType("integer")
+                        .HasColumnName("sample_percent");
 
                     b.Property<string>("SpanName")
                         .HasMaxLength(200)
@@ -657,12 +736,57 @@ namespace Pulse.Data.Migrations
 
                     b.ToTable("evaluators", null, t =>
                         {
-                            t.HasCheckConstraint("ck_evaluators_kind", "kind IN ('rule')");
+                            t.HasCheckConstraint("ck_evaluators_daily_limit", "daily_limit IS NULL OR daily_limit BETWEEN 1 AND 10000");
+
+                            t.HasCheckConstraint("ck_evaluators_judge_provider", "judge_provider IS NULL OR judge_provider IN ('openai', 'anthropic')");
+
+                            t.HasCheckConstraint("ck_evaluators_judge_set", "kind <> 'judge' OR (criterion IS NOT NULL AND judge_provider IS NOT NULL AND judge_model IS NOT NULL AND sample_percent IS NOT NULL AND daily_limit IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_evaluators_kind", "kind IN ('rule', 'judge')");
 
                             t.HasCheckConstraint("ck_evaluators_rule", "rule IS NULL OR rule IN ('contains', 'not_contains', 'matches', 'json', 'max_length')");
 
                             t.HasCheckConstraint("ck_evaluators_rule_set", "kind <> 'rule' OR rule IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_evaluators_sample_percent", "sample_percent IS NULL OR sample_percent BETWEEN 1 AND 100");
                         });
+                });
+
+            modelBuilder.Entity("Pulse.Data.Entities.EvaluatorUsage", b =>
+                {
+                    b.Property<Guid>("EvaluatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("evaluator_id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<int>("Calls")
+                        .HasColumnType("integer")
+                        .HasColumnName("calls");
+
+                    b.Property<decimal>("CostUsd")
+                        .HasPrecision(18, 8)
+                        .HasColumnType("numeric(18,8)")
+                        .HasColumnName("cost_usd");
+
+                    b.Property<long>("InputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("input_tokens");
+
+                    b.Property<long>("OutputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("output_tokens");
+
+                    b.Property<int>("Unpriced")
+                        .HasColumnType("integer")
+                        .HasColumnName("unpriced");
+
+                    b.HasKey("EvaluatorId", "Day")
+                        .HasName("pk_evaluator_usage");
+
+                    b.ToTable("evaluator_usage", (string)null);
                 });
 
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>
@@ -1029,6 +1153,16 @@ namespace Pulse.Data.Migrations
                         .HasConstraintName("fk_dead_letter_overflow_projects_project_id");
                 });
 
+            modelBuilder.Entity("Pulse.Data.Entities.EvalQueueItem", b =>
+                {
+                    b.HasOne("Pulse.Data.Entities.Evaluator", null)
+                        .WithMany()
+                        .HasForeignKey("EvaluatorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_eval_queue_evaluators_evaluator_id");
+                });
+
             modelBuilder.Entity("Pulse.Data.Entities.Evaluator", b =>
                 {
                     b.HasOne("Pulse.Data.Entities.Project", null)
@@ -1037,6 +1171,16 @@ namespace Pulse.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_evaluators_projects_project_id");
+                });
+
+            modelBuilder.Entity("Pulse.Data.Entities.EvaluatorUsage", b =>
+                {
+                    b.HasOne("Pulse.Data.Entities.Evaluator", null)
+                        .WithMany()
+                        .HasForeignKey("EvaluatorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_evaluator_usage_evaluators_evaluator_id");
                 });
 
             modelBuilder.Entity("Pulse.Data.Entities.Membership", b =>
