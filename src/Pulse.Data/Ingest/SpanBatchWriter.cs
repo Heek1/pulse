@@ -6,6 +6,7 @@ using NpgsqlTypes;
 using Pulse.Core.Evals;
 using Pulse.Core.Ingest;
 using Pulse.Core.Pricing;
+using Pulse.Core.Replay;
 using Pulse.Core.Retention;
 using Pulse.Data.Evals;
 using Pulse.Data.Partitions;
@@ -19,7 +20,8 @@ namespace Pulse.Data.Ingest;
 /// computed <em>only from the rows that were actually inserted</em>. Writing the same batch twice therefore
 /// changes nothing — no duplicate spans, no double-counted tokens or cost. The same
 /// transaction checks the inserted model calls against their project's rule
-/// evaluators (docs/decisions/0044), so a call is checked exactly once.
+/// evaluators and queues a sample of them for its judges (docs/decisions/0044),
+/// so a call is checked, and queued, exactly once.
 /// </summary>
 public sealed partial class SpanBatchWriter(
     NpgsqlDataSource dataSource,
@@ -48,7 +50,7 @@ public sealed partial class SpanBatchWriter(
                 .DistinctBy(t => (t.ProjectId, t.TraceId)),
         ]);
         var book = await prices.GetAsync(cancellationToken);
-        var rules = await evaluators.GetAsync(cancellationToken);
+        var checks = await evaluators.GetAsync(cancellationToken);
         var today = DayOf(time.GetUtcNow());
 
         var rows = new List<SpanRow>();
@@ -99,8 +101,9 @@ public sealed partial class SpanBatchWriter(
         await UpsertTracesAsync(connection, traces, traceInfo, cancellationToken);
         await UpsertRollupsAsync(connection, IngestAggregator.Rollups(inserted), cancellationToken);
         await UpsertPrivacyAsync(connection, IngestAggregator.Privacy(inserted), cancellationToken);
-        var results = Evaluate(inserted, rows, rules);
+        var (results, queued) = Evaluate(inserted, rows, checks);
         await StoreResultsAsync(connection, transaction, results, cancellationToken);
+        await QueueForJudgesAsync(connection, transaction, queued, cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
         LogWritten(logger, received, inserted.Count, expired);
@@ -199,21 +202,27 @@ public sealed partial class SpanBatchWriter(
         return inserted;
     }
 
-    /// <summary>The rule verdicts on the model calls this batch inserted.</summary>
-    private List<EvalResultRow> Evaluate(List<StoredSpan> inserted, List<SpanRow> rows, EvaluatorSet rules)
+    /// <summary>
+    /// The rule verdicts on the model calls this batch inserted, and the calls in
+    /// a judge's sample that it may still grade today. A call without its reply is
+    /// neither checked nor queued.
+    /// </summary>
+    private (List<EvalResultRow> Results, List<QueuedCall> Queued) Evaluate(List<StoredSpan> inserted, List<SpanRow> rows, EvaluatorSet checks)
     {
         var results = new List<EvalResultRow>();
-        if (rules.IsEmpty)
+        var queued = new List<QueuedCall>();
+        if (checks.IsEmpty)
         {
-            return results;
+            return (results, queued);
         }
 
         Dictionary<(Guid, Guid, long), IngestSpan>? calls = null;
         var now = time.GetUtcNow();
         foreach (var stored in inserted)
         {
-            var applicable = rules.For(stored.ProjectId);
-            if (applicable.Count == 0 || stored.Kind != SpanKind.Llm)
+            var applicable = checks.For(stored.ProjectId);
+            var judges = checks.JudgesFor(stored.ProjectId);
+            if ((applicable.Count == 0 && judges.Count == 0) || stored.Kind != SpanKind.Llm)
             {
                 continue;
             }
@@ -235,9 +244,67 @@ public sealed partial class SpanBatchWriter(
             {
                 results.Add(new EvalResultRow(stored, verdict, now));
             }
+
+            bool? replied = null;
+            foreach (var judge in judges)
+            {
+                if (judge.Applies(stored.Kind, stored.Name, stored.Model)
+                    && judge.Samples(stored.TraceId, stored.SpanId)
+                    && (replied ??= ReplayPrompts.OutputText(span.Output) is not null)
+                    && checks.TryQueue(judge.Id))
+                {
+                    queued.Add(new QueuedCall(stored, judge.Id));
+                }
+            }
         }
 
-        return results;
+        return (results, queued);
+    }
+
+    /// <summary>
+    /// Queues sampled calls for their judges behind a savepoint, like the verdicts:
+    /// a queue that cannot be written costs the batch nothing. A judge removed
+    /// since the catalog was read is skipped.
+    /// </summary>
+    private async Task QueueForJudgesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        List<QueuedCall> queued,
+        CancellationToken cancellationToken)
+    {
+        if (queued.Count == 0)
+        {
+            return;
+        }
+
+        await transaction.SaveAsync("eval_queue", cancellationToken);
+        try
+        {
+            await using var command = new NpgsqlCommand(
+                """
+                INSERT INTO eval_queue (evaluator_id, trace_id, span_id, project_id, retention_days, day, enqueued_at, next_attempt_at, attempts)
+                SELECT q.evaluator, q.trace, q.span, q.project, q.retention, q.day, @now, @now, 0
+                FROM unnest(@evaluators, @traces, @spans, @projects, @retention, @days) AS q (evaluator, trace, span, project, retention, day)
+                JOIN evaluators e ON e.id = q.evaluator AND e.project_id = q.project
+                ON CONFLICT DO NOTHING
+                """,
+                connection,
+                transaction);
+            command.Parameters.AddWithValue("now", time.GetUtcNow());
+            command.Parameters.AddWithValue("evaluators", queued.Select(q => q.EvaluatorId).ToArray());
+            command.Parameters.AddWithValue("traces", queued.Select(q => q.Span.TraceId).ToArray());
+            command.Parameters.AddWithValue("spans", queued.Select(q => q.Span.SpanId).ToArray());
+            command.Parameters.AddWithValue("projects", queued.Select(q => q.Span.ProjectId).ToArray());
+            command.Parameters.AddWithValue("retention", queued.Select(q => q.Span.RetentionDays).ToArray());
+            command.Parameters.AddWithValue("days", queued.Select(q => q.Span.Day).ToArray());
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.ReleaseAsync("eval_queue", cancellationToken);
+        }
+        catch (PostgresException exception)
+        {
+            await transaction.RollbackAsync("eval_queue", cancellationToken);
+            LogQueueDropped(logger, exception, queued.Count);
+        }
     }
 
     /// <summary>
@@ -469,7 +536,12 @@ public sealed partial class SpanBatchWriter(
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not store {Results} eval results; they are dropped and the spans are stored")]
     private static partial void LogResultsDropped(ILogger logger, Exception exception, int results);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not queue {Calls} calls for their judges; they are not graded and the spans are stored")]
+    private static partial void LogQueueDropped(ILogger logger, Exception exception, int calls);
+
     private sealed record EvalResultRow(StoredSpan Span, RuleVerdict Verdict, DateTimeOffset EvaluatedAt);
+
+    private sealed record QueuedCall(StoredSpan Span, Guid EvaluatorId);
 
     private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved);
 
