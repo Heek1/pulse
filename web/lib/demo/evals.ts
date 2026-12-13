@@ -155,10 +155,12 @@ export function replyOf(plan: TracePlan, index: number): string | null {
 const CHECKS = new Map(DEMO_EVALUATORS.map((evaluator) => [evaluator.id, ruleCheck(evaluator.rule!, evaluator.value)]));
 
 /**
- * Steps whose reply depends on nothing but the ticket and the language: their
- * outcomes are worked out once per ticket, which keeps a month of tallies quick.
+ * Steps whose outcomes depend on nothing but the ticket and the language, worked
+ * out once per ticket, which keeps a month of tallies quick. Most replies are
+ * written from the ticket alone; classify's also holds a random confidence, which
+ * the JSON rule, the only one on it, does not read.
  */
-const REPLY_BY_TICKET = new Set(["draft_answer", "final_answer", "reply", "summarize", "translate"]);
+const REPLY_BY_TICKET = new Set(["classify", "draft_answer", "final_answer", "reply", "summarize", "translate"]);
 const outcomes = new Map<string, Outcome | null>();
 
 function outcomeOf(evaluator: Evaluator, plan: TracePlan, index: number): Outcome | null {
