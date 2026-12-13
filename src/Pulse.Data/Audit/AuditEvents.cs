@@ -221,7 +221,7 @@ public static class AuditEvents
         return new AuditEvent(AuditActions.DeadLettersDeleted, projectId, Details: details);
     }
 
-    /// <summary>A new evaluator as it was saved (decision 0044): its rule and filters.</summary>
+    /// <summary>A new evaluator as it was saved (decision 0044): its rule or its judge's settings, and its filters.</summary>
     public static AuditEvent EvaluatorCreated(Evaluator evaluator)
     {
         ArgumentNullException.ThrowIfNull(evaluator);
@@ -278,7 +278,16 @@ public static class AuditEvents
             ["kind"] = evaluator.Kind,
             ["enabled"] = evaluator.Enabled ? "true" : "false",
         };
-        foreach (var (key, value) in (ReadOnlySpan<(string, string?)>)[("rule", evaluator.Rule), ("value", evaluator.Value), ("spanName", evaluator.SpanName), ("model", evaluator.Model)])
+        foreach (var (key, value) in (ReadOnlySpan<(string, string?)>)[
+            ("rule", evaluator.Rule),
+            ("value", evaluator.Value),
+            ("spanName", evaluator.SpanName),
+            ("model", evaluator.Model),
+            ("criterion", evaluator.Criterion),
+            ("judgeProvider", evaluator.JudgeProvider),
+            ("judgeModel", evaluator.JudgeModel),
+            ("samplePercent", evaluator.SamplePercent?.ToString(CultureInfo.InvariantCulture)),
+            ("dailyLimit", evaluator.DailyLimit?.ToString(CultureInfo.InvariantCulture))])
         {
             if (value is not null)
             {
