@@ -149,3 +149,7 @@ These are built in a second step, but decided now so the tables fit them.
   cost count: the provider charged for them.
 - **Gone before graded.** A call whose span is gone, or whose judge was turned
   off or removed, is dropped without a call.
+- **Saving a judge.** An enabled judge needs the project's key for its
+  provider; a turned-off one does not, so an owner can always stop it. A
+  judge's kind never changes. Previews and checks of recent calls are for
+  rules only: with a judge, both would spend the project's credits at once.

@@ -478,19 +478,22 @@ export function verify(header, secret, body, toleranceSeconds = 300) {
 ## Evaluators
 
 Checks a project runs on the replies of its model calls, each a pass or a fail
-with a reason ([decision 0044](../decisions/0044-evals.md)). The workers check
-every new model call as they store it; the API previews rules and checks recent
-calls on request. Members read evaluators and results and preview rules; owners
-add, change and remove evaluators and check recent calls.
+with a reason ([decision 0044](../decisions/0044-evals.md)). A **rule** is
+checked by Pulse itself: the workers check every new model call as they store
+it, and the API previews rules and checks recent calls on request. A **judge**
+is a model that grades a sample of new calls against a criterion, with the
+project's own provider key; the workers queue and grade them. Members read
+evaluators and results and preview rules; owners add, change and remove
+evaluators and check recent calls with a rule.
 
 | Route | Who | What it does |
 |---|---|---|
-| `GET /v1/projects/{id}/evaluators?days=7` | member | The evaluators, their passes and checks per UTC day and model over the last `days` UTC days, today included (1–30, default 7), and `maxEvaluators` |
+| `GET /v1/projects/{id}/evaluators?days=7` | member | The evaluators, their passes and checks per UTC day and model, and what each judge spent per UTC day, over the last `days` UTC days, today included (1–30, default 7), and `maxEvaluators` |
 | `POST /v1/projects/{id}/evaluators` | owner | Adds an evaluator (`201`) |
 | `PUT /v1/projects/{id}/evaluators/{evaluatorId}` | owner | Replaces its settings; answers with the evaluator |
 | `DELETE /v1/projects/{id}/evaluators/{evaluatorId}` | owner | Removes it and every result it wrote (`204`, idempotent) |
 | `POST /v1/projects/{id}/evaluators/preview` | member | Checks a rule on the 20 most recent matching calls of the last 7 days; stores nothing |
-| `POST /v1/projects/{id}/evaluators/{evaluatorId}/check-recent` | owner | Checks up to 500 matching calls of the last 7 days and stores the results |
+| `POST /v1/projects/{id}/evaluators/{evaluatorId}/check-recent` | owner | Checks up to 500 matching calls of the last 7 days with a rule and stores the results |
 | `GET /v1/projects/{id}/evaluators/{evaluatorId}/results?failed=true&days=7` | member | Its 100 most recent results of the last `days` UTC days, newest first; `failed=true` lists failures only |
 
 ```json
@@ -503,10 +506,23 @@ POST /v1/projects/0193…/evaluators
   "createdAt": "2026-12-12T12:00:00+00:00", "updatedAt": "2026-12-12T12:00:00+00:00"
 }
 
+POST /v1/projects/0193…/evaluators
+{ "name": "Polite", "kind": "judge", "criterion": "Answers politely, without blaming the customer.",
+  "judgeProvider": "anthropic", "judgeModel": "claude-haiku-5-5", "samplePercent": 20, "dailyLimit": 100 }
+
+201 {
+  "id": "0193…", "name": "Polite", "kind": "judge", "rule": null, "value": null, "spanName": null, "model": null,
+  "enabled": true, "createdAt": "…", "updatedAt": "…",
+  "criterion": "Answers politely, without blaming the customer.", "judgeProvider": "anthropic",
+  "judgeModel": "claude-haiku-5-5", "samplePercent": 20, "dailyLimit": 100, "lastError": null, "lastErrorAt": null
+}
+
 GET /v1/projects/0193…/evaluators
 200 {
   "evaluators": [ { "id": "0193…", "name": "Mentions a refund", "…": "…" } ],
   "tallies": [ { "evaluatorId": "0193…", "day": "2026-12-12", "model": "gpt-5", "passed": 41, "checked": 44 } ],
+  "usage": [ { "evaluatorId": "0193…", "day": "2026-12-12", "calls": 96, "inputTokens": 81233,
+               "outputTokens": 4120, "costUsd": 0.0102, "unpriced": 0 } ],
   "days": 7, "maxEvaluators": 20
 }
 
@@ -521,11 +537,29 @@ POST /v1/projects/0193…/evaluators/0193…/check-recent
   `json` takes no value and passes a JSON object or array, with or without a
   Markdown code fence; `max_length` takes a whole number of characters,
   1–100,000.
+- **`criterion`**, for a judge, is what a good reply does, in plain words
+  (1–1,000 characters). **`judgeProvider`** is `openai` or `anthropic`, and
+  **`judgeModel`** a model id of that provider. **`samplePercent`** (1–100,
+  default 10) is the share of matching new calls the judge grades: the same
+  calls whatever retries happen. **`dailyLimit`** (1–10,000, default 200) is
+  the most calls it grades in a UTC day.
+- **A judge needs the project's key** for its provider (see Replay); an
+  enabled judge cannot be saved without one (`409 provider_key_missing`). A
+  turned-off judge can, so an owner can always stop one. A judge is not
+  previewed and does not check recent calls (`409 judge_grades_new_calls`):
+  both would spend the project's credits at once.
 - **`spanName`** and **`model`** narrow the evaluator to model calls with that
   span name or model; leave them out to check every model call.
-- **`kind`** is `rule` or left out. **`enabled`** defaults to `true`; on `PUT`,
-  leaving it out keeps it. A project holds at most 20 evaluators
-  (`409 limit_reached`).
+- **`kind`** is `rule` or `judge`. Left out, a new evaluator is a rule, and a
+  saved one keeps its kind, which never changes. **`enabled`** defaults to
+  `true`; on `PUT`, leaving it out keeps it. A project holds at most 20
+  evaluators (`409 limit_reached`).
+- **A judge's `usage`** per UTC day counts its calls, tokens and cost;
+  `unpriced` counts calls to a model Pulse has no price for. Grading calls
+  are not spans: they count towards no budget or alert. **`lastError`** is
+  why the judge last stopped grading a call (`key_missing`, `key_unreadable`,
+  `key_rejected`, `refused`, `no_verdict`, `rate_limited`, `provider_error`,
+  `timeout`, `network`, `unreadable`), cleared by its next verdict.
 - **The reply** is read the way Replay reads it. A call stored without its
   reply (content capture off, or the reply cut short at 32 KB) is not checked:
   a preview shows it with `passed: null`, and a recent check counts it as
@@ -537,6 +571,7 @@ POST /v1/projects/0193…/evaluators/0193…/check-recent
 - **Audited** as `evaluator.created`, `evaluator.updated` (only what changed;
   an empty value means it was cleared), `evaluator.removed` and
   `evaluator.checked_recent` (`calls`, `since`), never with a call's content.
+  A judge's entries carry its criterion, provider, model, sample and limit.
 
 ## Dead letters
 
