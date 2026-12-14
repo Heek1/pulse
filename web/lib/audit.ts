@@ -1,6 +1,6 @@
 import { conditionText, formatAlertValue, listText, METRIC_TEXT, windowChoice } from "./alerts";
 import { EVAL_RULES, type AlertMetric, type AuditBreakReason, type AuditEntry, type AuditHead, type EvalRule } from "./api/types";
-import { ruleText, scopeText } from "./evals";
+import { ruleText, sampleText, scopeText } from "./evals";
 import { formatCost, formatDate, formatWhole, plural } from "./format";
 import { providerLabel } from "./replay";
 
@@ -178,8 +178,29 @@ function lower(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-/** What a new evaluator checks: "reply contains “refund”, on draft_answer calls". */
+/** A judge's criterion, short enough for a sentence. */
+function criterionText(criterion: string): string {
+  const text = criterion.replace(/\s+/g, " ").trim();
+  return `“${text.length <= 120 ? text : `${text.slice(0, 119).trimEnd()}…`}”`;
+}
+
+/** A whole number from the details, or null. */
+function whole(value: string | undefined): number | null {
+  return value !== undefined && /^\d+$/.test(value) ? Number(value) : null;
+}
+
+/**
+ * What a new evaluator checks: "reply contains “refund”, on draft_answer calls",
+ * or for a judge "a judge, claude-haiku-5-5 (Anthropic), grading 10% of
+ * draft_answer calls, at most 200 a day, on “Answers politely.”".
+ */
 function evaluatorCheck(d: Readonly<Record<string, string>>): string | null {
+  if (d.kind === "judge" && d.criterion) {
+    const by = d.judgeModel ? `${d.judgeModel} (${providerName(d.judgeProvider)})` : providerName(d.judgeProvider);
+    const sample = lower(sampleText(d.spanName || null, d.model || null, whole(d.samplePercent), whole(d.dailyLimit)));
+    return `a judge, ${by}, grading ${sample}, on ${criterionText(d.criterion)}`;
+  }
+
   if (!isEvalRule(d.rule)) {
     return null;
   }
@@ -194,6 +215,26 @@ function evaluatorChanges(d: Readonly<Record<string, string>>): string[] {
     changes.push(`the rule to ${lower(ruleText(d.rule, d.value || null))}`);
   } else if (d.value !== undefined) {
     changes.push(d.value === "" ? "cleared the rule's value" : `the rule's value to “${d.value}”`);
+  }
+
+  if (d.criterion) {
+    changes.push(`the criterion to ${criterionText(d.criterion)}`);
+  }
+
+  if (d.judgeModel) {
+    changes.push(`the judge to ${d.judgeModel}${d.judgeProvider ? ` (${providerName(d.judgeProvider)})` : ""}`);
+  } else if (d.judgeProvider) {
+    changes.push(`the judge's provider to ${providerName(d.judgeProvider)}`);
+  }
+
+  const percent = whole(d.samplePercent);
+  if (percent !== null) {
+    changes.push(`grading ${percent}% of calls`);
+  }
+
+  const limit = whole(d.dailyLimit);
+  if (limit !== null) {
+    changes.push(`at most ${plural(limit, "call")} a day`);
   }
 
   if (d.spanName !== undefined) {
