@@ -936,7 +936,7 @@ function EvaluatorForm({
 
       {judge ? (
         <div className={styles.tryIt}>
-          <p className={styles.tryItText}>{judgeSummary(read.input)}</p>
+          <p className={styles.tryItText}>{judgeSummary(readEvalForm(form, false).input)}</p>
           <p className={styles.hint}>
             A judge is not tried on recent calls: each try would be a call the project pays for. It grades new matching calls from when it is
             saved.

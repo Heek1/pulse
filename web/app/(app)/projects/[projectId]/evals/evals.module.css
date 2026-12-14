@@ -400,6 +400,11 @@
   border: 0;
 }
 
+.kind .segments {
+  justify-self: start;
+  grid-template-columns: repeat(2, minmax(120px, auto));
+}
+
 .kindLegend {
   margin-bottom: 6px;
   padding: 0;
@@ -411,6 +416,7 @@
 .pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
   gap: var(--space-4);
 }
 
