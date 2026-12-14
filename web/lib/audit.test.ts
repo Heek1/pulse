@@ -221,6 +221,33 @@ describe("describeAuditEntry", () => {
     expect(evaluator("evaluator.checked_recent", { name: "Refunds", calls: "1" })).toBe("Checked 1 recent call with the evaluator “Refunds” in Support bot");
   });
 
+  it("reads judges with their model, sample and criterion", () => {
+    const evaluator = (action: string, details: Record<string, string>) => say(entry(action, details, { projectId: "p1" }));
+    const judge = {
+      criterion: "Answers politely, without blaming the customer.",
+      dailyLimit: "200",
+      enabled: "true",
+      judgeModel: "claude-haiku-5-5",
+      judgeProvider: "anthropic",
+      kind: "judge",
+      name: "Polite",
+      samplePercent: "10",
+      spanName: "draft_answer",
+    };
+
+    expect(evaluator("evaluator.created", judge)).toBe(
+      "Added the evaluator “Polite” in Support bot: a judge, claude-haiku-5-5 (Anthropic), grading 10% of draft_answer calls, at most 200 a day, on “Answers politely, without blaming the customer.”",
+    );
+    expect(evaluator("evaluator.created", { ...judge, spanName: "", samplePercent: "100", enabled: "false", criterion: `Is ${"very ".repeat(40)}kind.` })).toMatch(
+      /^Added the evaluator “Polite” in Support bot: a judge, claude-haiku-5-5 \(Anthropic\), grading every one of the model calls, at most 200 a day, on “Is (very ){23}v…”, turned off$/,
+    );
+    expect(evaluator("evaluator.updated", { name: "Polite", judgeProvider: "openai", judgeModel: "gpt-5-mini", samplePercent: "25", dailyLimit: "1" })).toBe(
+      "Changed the evaluator “Polite” in Support bot: the judge to gpt-5-mini (OpenAI), grading 25% of calls and at most 1 call a day",
+    );
+    expect(evaluator("evaluator.updated", { name: "Polite", criterion: "Is kind." })).toBe("Changed the evaluator “Polite” in Support bot: the criterion to “Is kind.”");
+    expect(evaluator("evaluator.updated", { name: "Polite", enabled: "true" })).toBe("Turned on the evaluator “Polite” in Support bot");
+  });
+
   it("names only what changed in a project", () => {
     const update = (details: Record<string, string>) => say(entry("project.updated", details, { projectId: "p1" }));
 
