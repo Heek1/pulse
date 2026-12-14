@@ -46,8 +46,8 @@ describe("the demo workspace", () => {
 
   it("keeps an audit log whose chain verifies", async () => {
     const first = await api.audit(DEMO_ORGANIZATION_ID, { limit: 4 });
-    expect(first.items.map((e) => e.seq)).toEqual([22, 21, 20, 19]);
-    expect(first.nextBefore).toBe(19);
+    expect(first.items.map((e) => e.seq)).toEqual([23, 22, 21, 20]);
+    expect(first.nextBefore).toBe(20);
     const rest = await api.audit(DEMO_ORGANIZATION_ID, { before: 8 });
     expect(rest.items.map((e) => e.seq)).toEqual([7, 6, 5, 4, 3, 2, 1]);
     expect(rest.nextBefore).toBeNull();
@@ -59,8 +59,8 @@ describe("the demo workspace", () => {
     const check = await api.verifyAudit(DEMO_ORGANIZATION_ID);
     expect(check).toEqual({
       intact: true,
-      entries: 22,
-      head: { seq: 22, hash: first.items[0]!.hash },
+      entries: 23,
+      head: { seq: 23, hash: first.items[0]!.hash },
       broken: null,
       checkedAt: iso(NOW),
     });

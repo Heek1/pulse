@@ -24,6 +24,7 @@ import type {
   EvalResult,
   EvalResults,
   EvalTally,
+  JudgeUsage,
   RuleInput,
   EvaluatorsResponse,
   LatencyEstimate,
@@ -914,6 +915,12 @@ function previewCheck(input: RuleInput): (reply: string) => Outcome {
   }
 }
 
+/** One UTC day of the evaluators' tallies and the judges' usage. */
+interface EvalDay {
+  tallies: EvalTally[];
+  usage: JudgeUsage[];
+}
+
 /** Newest first, as the API orders calls and results. */
 function newestCall(a: { startMs: number; spanId: string }, b: { startMs: number; spanId: string }): number {
   return b.startMs - a.startMs || (a.spanId < b.spanId ? 1 : a.spanId > b.spanId ? -1 : 0);
@@ -955,8 +962,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const privacyHours = new Map<number, PrivacyHour>();
   // The alert firings of days whose incidents are over, evaluated once.
   const alertDays = new Map<number, AlertEvent[]>();
-  // The evaluators' tallies of days that are over.
-  const evalDays = new Map<number, EvalTally[]>();
+  // The evaluators' tallies and the judges' usage of days that are over.
+  const evalDays = new Map<number, EvalDay>();
   // The audit chain, hashed once.
   let auditChain: Promise<ChainEntry[]> | null = null;
   const chain = () => (auditChain ??= buildDemoChain(DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID));
@@ -1006,8 +1013,11 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     return calls;
   }
 
-  /** The demo evaluators' passes and checks on the calls that started on one UTC day, by evaluator and model. */
-  async function evalDay(start: number, now: number, tick: () => Promise<void>): Promise<EvalTally[]> {
+  /**
+   * The demo evaluators' passes and checks on the calls that started on one UTC
+   * day, by evaluator and model, and what each judge spent grading them.
+   */
+  async function evalDay(start: number, now: number, tick: () => Promise<void>): Promise<EvalDay> {
     const cached = evalDays.get(start);
     if (cached !== undefined) {
       return cached;
@@ -1015,6 +1025,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
 
     const day = iso(start).slice(0, 10);
     const counts = new Map<string, EvalTally>();
+    const spent = new Map<string, JudgeUsage>();
     // A call can start a little after its trace, so traces from just before the day count too.
     for (let minute = Math.floor(start / MINUTE_MS) - 3; minute < Math.ceil(Math.min(start + DAY_MS, now) / MINUTE_MS); minute++) {
       await minuteTick(minute, tick);
@@ -1034,26 +1045,44 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
           tally.checked += 1;
           tally.passed += result.passed ? 1 : 0;
           counts.set(key, tally);
+          if (result.judged !== null) {
+            const usage = spent.get(result.evaluator.id) ?? {
+              evaluatorId: result.evaluator.id,
+              day,
+              calls: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              costUsd: 0,
+              unpriced: 0,
+            };
+            usage.calls += 1;
+            usage.inputTokens += result.judged.inputTokens;
+            usage.outputTokens += result.judged.outputTokens;
+            usage.costUsd = Math.round((usage.costUsd + result.judged.costUsd) * 1e8) / 1e8;
+            spent.set(result.evaluator.id, usage);
+          }
         }
       }
     }
 
-    const tallies = [...counts.values()];
+    const evaluated: EvalDay = { tallies: [...counts.values()], usage: [...spent.values()] };
     // Every trace that started on the day has ended a few minutes after it.
     if (start + DAY_MS + 5 * MINUTE_MS <= now) {
-      evalDays.set(start, tallies);
+      evalDays.set(start, evaluated);
     }
 
-    return tallies;
+    return evaluated;
   }
 
-  async function evalTallies(window: { days: number; today: number }, now: number, tick: () => Promise<void>): Promise<EvalTally[]> {
-    const tallies: EvalTally[] = [];
+  async function evalTallies(window: { days: number; today: number }, now: number, tick: () => Promise<void>): Promise<EvalDay> {
+    const all: EvalDay = { tallies: [], usage: [] };
     for (let i = window.days - 1; i >= 0; i--) {
-      tallies.push(...(await evalDay(window.today - i * DAY_MS, now, tick)));
+      const { tallies, usage } = await evalDay(window.today - i * DAY_MS, now, tick);
+      all.tallies.push(...tallies);
+      all.usage.push(...usage);
     }
 
-    return tallies;
+    return all;
   }
 
   const begin = (signal?: AbortSignal) => {
@@ -1672,8 +1701,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       const now = begin(signal);
       checkProject(projectId);
       const window = evalWindow(days, now);
-      const tallies = await evalTallies(window, now, slicer(signal));
-      return { evaluators: [...DEMO_EVALUATORS], tallies, usage: [], days: window.days, maxEvaluators: 20 };
+      const { tallies, usage } = await evalTallies(window, now, slicer(signal));
+      return { evaluators: [...DEMO_EVALUATORS], tallies, usage, days: window.days, maxEvaluators: 20 };
     },
     createEvaluator: async () => readOnly(),
     updateEvaluator: async () => readOnly(),
@@ -1730,7 +1759,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       const window = evalWindow(days, now);
       const tick = slicer(signal);
       // The tallies say how many there are to find, so a window without any is not scanned.
-      const expected = (await evalTallies(window, now, tick))
+      const expected = (await evalTallies(window, now, tick)).tallies
         .filter((tally) => tally.evaluatorId === evaluatorId)
         .reduce((sum, tally) => sum + (failedOnly ? tally.checked - tally.passed : tally.checked), 0);
       const wanted = Math.min(100, expected);
