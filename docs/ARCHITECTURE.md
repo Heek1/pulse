@@ -293,7 +293,7 @@ pulse/
 - Demo deployment, SDKs published to PyPI and npm, docs site.
 
 ### Later
-- Evals: setting up judges in the dashboard (the API and the worker are in place), and comparing pass rates across prompt versions once spans carry one; rule checks are in place ([decision 0044](decisions/0044-evals.md)).
+- Evals: comparing pass rates across prompt versions once spans carry one; rules and judges are in place ([decision 0044](decisions/0044-evals.md)).
 - .NET SDK; object storage for payloads; ClickHouse path.
 
 ---
