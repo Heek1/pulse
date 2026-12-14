@@ -7,18 +7,33 @@ import { useCurrentProject } from "@/components/providers/MeProvider";
 import { ModelName } from "@/components/traces/Labels";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogActions } from "@/components/ui/Dialog";
-import { SelectField, TextField } from "@/components/ui/Field";
+import { SelectField, TextAreaField, TextField } from "@/components/ui/Field";
 import { PageHeader, Section, Table } from "@/components/ui/Page";
 import { Badge, ErrorState, NotFoundState, Notice, Skeleton } from "@/components/ui/States";
 import { ApiError, errorMessage } from "@/lib/api/client";
-import { EVAL_RULES, type EvalPreviewCall, type EvalRule, type Evaluator, type EvaluatorsResponse } from "@/lib/api/types";
 import {
+  EVAL_RULES,
+  type EvalKind,
+  type EvalPreviewCall,
+  type EvalRule,
+  type Evaluator,
+  type EvaluatorInput,
+  type EvaluatorsResponse,
+  type ModelPrice,
+  type ProviderKeys,
+} from "@/lib/api/types";
+import {
+  checkText,
   DAY_CHOICES,
   dayText,
   evalDays,
   evalFormOf,
   evalsHeadline,
   evalTotals,
+  judgeSpend,
+  judgeText,
+  lastErrorText,
+  MAX_CRITERION_LENGTH,
   PREVIEW_CALLS,
   rateText,
   readEvalForm,
@@ -27,13 +42,15 @@ import {
   RULE_TEXT,
   ruleText,
   sameEvaluator,
+  sampleText,
   scopeText,
   toggledEvaluator,
   type EvalDay,
   type EvalForm,
   type EvalFormErrors,
 } from "@/lib/evals";
-import { formatDateTime, formatWhole, plural } from "@/lib/format";
+import { formatAgo, formatCost, formatDateTime, formatWhole, plural } from "@/lib/format";
+import { providerLabel, REPLAY_PROVIDERS, startingModel } from "@/lib/replay";
 import { traceIdHref } from "@/lib/traceFilters";
 import { useQuery } from "@/lib/useQuery";
 import styles from "./evals.module.css";
@@ -57,7 +74,7 @@ export default function EvalsPage() {
     <>
       <PageHeader
         title="Evals"
-        description={`Checks that read the reply of each model call in ${project.name} as Pulse stores it, and mark it passed or failed.`}
+        description={`Checks that read the replies of model calls in ${project.name} as Pulse stores them, and mark each passed or failed.`}
       />
       <EvalsBody
         key={project.id}
@@ -71,6 +88,12 @@ export default function EvalsPage() {
 
 /** What the owner is doing with an evaluator, in a dialog. */
 type Task = { kind: "add" } | { kind: "edit"; evaluator: Evaluator } | { kind: "check"; evaluator: Evaluator } | { kind: "remove"; evaluator: Evaluator };
+
+/** Where an owner adds the project's provider keys, which judges call with. */
+const keysHref = (projectId: string) => `/projects/${projectId}/settings#provider-keys`;
+
+/** "with the project's Anthropic key", for a judge's messages. */
+const withKey = (evaluator: Pick<Evaluator, "judgeProvider">) => `with the project's ${providerLabel(evaluator.judgeProvider ?? "")} key`;
 
 /** A link to the span a result is on, opened in its trace. */
 function spanHref(projectId: string, traceId: string, spanId: string, startedAt: string): string {
@@ -173,9 +196,11 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
       await api.updateEvaluator(projectId, evaluator.id, toggledEvaluator(evaluator, enabled));
       setMessage({
         tone: "success",
-        text: enabled
-          ? `${evaluator.name} is on. The workers check new matching calls with it within 30 seconds.`
-          : `${evaluator.name} is off. Its results so far are kept.`,
+        text: !enabled
+          ? `${evaluator.name} is off. Its results so far are kept.`
+          : evaluator.kind === "judge"
+            ? `${evaluator.name} is on. Within 30 seconds it grades a sample of new matching calls, ${withKey(evaluator)}.`
+            : `${evaluator.name} is on. The workers check new matching calls with it within 30 seconds.`,
       });
       reload();
     } catch (failure) {
@@ -219,7 +244,7 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
         {data.evaluators.length === 0 ? (
           <p className={styles.empty}>
             {owner
-              ? "No evaluators yet. Add one to check that replies mention what they must, avoid what they must not, come back as JSON or stay short."
+              ? "No evaluators yet. Add a rule to check that replies mention what they must, avoid what they must not, come back as JSON or stay short, or a judge to grade them against a criterion in plain words."
               : "No evaluators yet. An owner of the organisation can add them here."}
           </p>
         ) : (
@@ -227,6 +252,7 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
             {data.evaluators.map((evaluator) => (
               <li key={evaluator.id}>
                 <EvaluatorCard
+                  projectId={projectId}
                   evaluator={evaluator}
                   data={data}
                   now={now}
@@ -255,6 +281,7 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
 
       <p className={styles.note}>
         A call stored without its reply, because the app turned content capture off or the reply was cut short, is not checked.
+        A judge&apos;s calls are paid with the project&apos;s provider key; they are not traced and count towards no budget or alert.
         Results are kept as long as the calls they are on. Changes to evaluators are recorded in the{" "}
         <Link href={`/organizations/${organization.id}#audit`}>audit log of {organization.name}</Link>. <a href={DOCS}>How evaluators work</a>
       </p>
@@ -263,7 +290,7 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
         open={task?.kind === "add" || task?.kind === "edit"}
         onClose={close("add", "edit")}
         title={task?.kind === "edit" ? `Change ${task.evaluator.name}` : "Add an evaluator"}
-        description="It checks the reply of each new matching model call as Pulse stores it."
+        description="It checks the replies of new matching model calls as Pulse stores them."
         size="wide"
       >
         {(task?.kind === "add" || task?.kind === "edit") && (
@@ -274,11 +301,7 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
             onCancel={() => setTask(null)}
             onSaved={(saved, created) => {
               setChosen(saved.id);
-              changed(
-                created
-                  ? `${saved.name} is added. It checks new matching calls from now on; check recent calls to see how it does on the last ${RECENT_DAYS} days.`
-                  : `${saved.name} is saved. New calls are checked with its new settings within 30 seconds; earlier results stay as they were.`,
-              );
+              changed(savedText(saved, created));
             }}
           />
         )}
@@ -349,7 +372,63 @@ function daysSummary(days: readonly EvalDay[]): string {
   return `Failed ${plural(failed, "check")}, on ${failing} of the last ${days.length} days.`;
 }
 
+/** What saving an evaluator did, for the notice above the cards. */
+function savedText(saved: Evaluator, created: boolean): string {
+  if (!created) {
+    return `${saved.name} is saved. New calls are ${saved.kind === "judge" ? "graded" : "checked"} with its new settings within 30 seconds; earlier results stay as they were.`;
+  }
+
+  if (saved.kind === "judge") {
+    return saved.enabled
+      ? `${saved.name} is added. From now on it grades ${sampleText(saved.spanName, saved.model, saved.samplePercent, saved.dailyLimit).replace(/^[A-Z]/, (c) => c.toLowerCase())}, ${withKey(saved)}.`
+      : `${saved.name} is added, turned off. Turn it on to grade new matching calls.`;
+  }
+
+  return `${saved.name} is added. It checks new matching calls from now on; check recent calls to see how it does on the last ${RECENT_DAYS} days.`;
+}
+
+/** A criterion can be long: the first lines, and the rest on request. */
+const CRITERION_PREVIEW = 180;
+
+function Criterion({ text }: { text: string }) {
+  const [whole, setWhole] = useState(false);
+  if (text.length <= CRITERION_PREVIEW || whole) {
+    return <p className={styles.ruleText}>{text}</p>;
+  }
+
+  return (
+    <p className={styles.ruleText}>
+      {text.slice(0, CRITERION_PREVIEW).trimEnd()}…{" "}
+      <button type="button" className={styles.more} onClick={() => setWhole(true)}>
+        Show all of it
+      </button>
+    </p>
+  );
+}
+
+/** What a judge spent in the window, and today's calls against its daily limit. */
+function JudgeSpendText({ evaluator, data, now }: { evaluator: Evaluator; data: EvaluatorsResponse; now: number }) {
+  const spend = judgeSpend(data.usage, evaluator.id, now);
+  const limit = evaluator.dailyLimit ?? 0;
+  const reached = limit > 0 && spend.today >= limit;
+  const unpriced = spend.unpriced === 0 ? "" : `, besides ${plural(spend.unpriced, "call")} to a model Pulse has no price for`;
+  return (
+    <div className={styles.spend}>
+      <p className={styles.spendText}>
+        {spend.calls === 0
+          ? `No grading calls in the last ${data.days} days.`
+          : `${plural(spend.calls, "grading call")} in the last ${data.days} days, for ${formatCost(spend.costUsd)}${unpriced}.`}
+      </p>
+      <p className={reached ? styles.spendReached : styles.spendText}>
+        {formatWhole(spend.today)} of {formatWhole(limit)} today
+        {reached ? ": the daily limit is reached, so it grades again from 00:00 UTC." : "."}
+      </p>
+    </div>
+  );
+}
+
 function EvaluatorCard({
+  projectId,
   evaluator,
   data,
   now,
@@ -362,6 +441,7 @@ function EvaluatorCard({
   onTurn,
   onRemove,
 }: {
+  projectId: string;
   evaluator: Evaluator;
   data: EvaluatorsResponse;
   now: number;
@@ -377,7 +457,9 @@ function EvaluatorCard({
   const titleId = useId();
   const totals = evalTotals(data.tallies, evaluator.id);
   const days = evalDays(data.tallies, evaluator.id, data.days, now);
-  const state = !evaluator.enabled ? "off" : totals.failed > 0 ? "failing" : "ok";
+  const judge = evaluator.kind === "judge";
+  const problem = judge && evaluator.lastError !== null ? lastErrorText(evaluator.lastError, evaluator.judgeProvider) : null;
+  const state = !evaluator.enabled ? "off" : totals.failed > 0 || problem !== null ? "failing" : "ok";
   return (
     <article className={`${styles.evaluator} ${styles[`evaluator-${state}`]}`} aria-labelledby={titleId}>
       <header className={styles.evaluatorHead}>
@@ -387,9 +469,24 @@ function EvaluatorCard({
         <Badge tone={evaluator.enabled ? "live" : "neutral"}>{evaluator.enabled ? "On" : "Off"}</Badge>
       </header>
       <div className={styles.rule}>
-        <p className={styles.ruleText}>{ruleText(evaluator.rule, evaluator.value)}</p>
-        <p className={styles.scope}>{scopeText(evaluator.spanName, evaluator.model)}</p>
+        {judge ? <Criterion text={checkText(evaluator)} /> : <p className={styles.ruleText}>{checkText(evaluator)}</p>}
+        <p className={styles.scope}>
+          {judge ? sampleText(evaluator.spanName, evaluator.model, evaluator.samplePercent, evaluator.dailyLimit) : scopeText(evaluator.spanName, evaluator.model)}
+        </p>
+        {judge && <p className={styles.scope}>Graded by {judgeText(evaluator.judgeProvider, evaluator.judgeModel)}</p>}
       </div>
+
+      {problem !== null && evaluator.lastErrorAt !== null && (
+        <Notice tone="warn">
+          Left a call ungraded {formatAgo(evaluator.lastErrorAt, now)}: {problem.text}
+          {problem.key && owner && (
+            <>
+              {" "}
+              Fix it in <Link href={keysHref(projectId)}>project settings</Link>.
+            </>
+          )}
+        </Notice>
+      )}
 
       <div className={styles.score}>
         <p className={styles.rate}>
@@ -422,6 +519,8 @@ function EvaluatorCard({
         <p className={styles.daysText}>{daysSummary(days)}</p>
       </div>
 
+      {judge && <JudgeSpendText evaluator={evaluator} data={data} now={now} />}
+
       <div className={styles.actions} role="group" aria-label={`${evaluator.name}: results and changes`}>
         <Button size="sm" onClick={onList} disabled={totals.checked === 0} aria-pressed={listed}>
           {totals.failed > 0 ? "Show failures" : "Show results"}
@@ -431,9 +530,11 @@ function EvaluatorCard({
             <Button size="sm" onClick={onEdit} disabled={busy}>
               Change
             </Button>
-            <Button size="sm" onClick={onCheck} disabled={busy}>
-              Check recent calls
-            </Button>
+            {!judge && (
+              <Button size="sm" onClick={onCheck} disabled={busy}>
+                Check recent calls
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={() => onTurn(!evaluator.enabled)} busy={busy}>
               {evaluator.enabled ? "Turn off" : "Turn on"}
             </Button>
@@ -543,7 +644,32 @@ function fieldErrors(error: unknown): EvalFormErrors {
     value: error.field("value") ?? error.field("rule"),
     spanName: error.field("spanName"),
     model: error.field("model"),
+    criterion: error.field("criterion"),
+    judgeProvider: error.field("judgeProvider"),
+    judgeModel: error.field("judgeModel"),
+    samplePercent: error.field("samplePercent"),
+    dailyLimit: error.field("dailyLimit"),
   };
+}
+
+const KIND_HINT: Readonly<Record<EvalKind, string>> = {
+  rule: "Pulse checks the reply of every matching call itself, at no cost.",
+  judge: "A model you pick grades a share of matching calls against a criterion. Each grading call is paid with the project's own provider key.",
+};
+
+/** What a judge's form needs: the project's keys, and the price list for the model field. */
+interface JudgeSetup {
+  keys: ProviderKeys;
+  prices: ModelPrice[];
+}
+
+/** A judge's settings in a sentence, as the form reads them. */
+function judgeSummary(input: EvaluatorInput | null): string {
+  if (input?.kind !== "judge") {
+    return "The judge reads here once its fields are filled in.";
+  }
+
+  return `${sampleText(input.spanName, input.model, input.samplePercent, input.dailyLimit)}, graded by ${judgeText(input.judgeProvider, input.judgeModel)}.`;
 }
 
 function EvaluatorForm({
@@ -568,6 +694,15 @@ function EvaluatorForm({
   const read = readEvalForm(form);
   const unchanged = read.input !== null && sameEvaluator(read.input, evaluator);
   const rule = RULE_TEXT[form.rule];
+  const judge = form.kind === "judge";
+  const listId = useId();
+  const loadSetup = useCallback(async (signal: AbortSignal): Promise<JudgeSetup> => {
+    const [keys, prices] = await Promise.all([api.providerKeys(projectId, signal), api.prices(signal)]);
+    return { keys, prices: prices.models };
+  }, [api, projectId]);
+  const setup = useQuery(judge ? `judge-setup:${projectId}` : null, loadSetup).data;
+  const key = setup?.keys.keys.find((stored) => stored.provider === form.judgeProvider);
+  const price = setup?.prices.find((candidate) => candidate.provider === form.judgeProvider && candidate.model === form.judgeModel.trim());
 
   const update = (change: Partial<EvalForm>) => {
     setForm((current) => ({ ...current, ...change }));
@@ -634,36 +769,143 @@ function EvaluatorForm({
         autoFocus
       />
 
-      <div className={styles.pair}>
-        <SelectField
-          label="The reply"
-          name="rule"
-          value={form.rule}
-          onChange={(event) => update({ rule: event.target.value as EvalRule })}
-          hint={rule.hint}
-        >
-          {EVAL_RULES.map((choice) => (
-            <option key={choice} value={choice}>
-              {RULE_TEXT[choice].label}
-            </option>
-          ))}
-        </SelectField>
-        {rule.value !== null && (
-          <TextField
-            label={rule.value}
-            name="value"
-            value={form.value}
-            onChange={(event) => update({ value: event.target.value })}
-            placeholder={rule.placeholder}
-            error={errors.value}
-            inputMode={form.rule === "max_length" ? "numeric" : undefined}
-            autoComplete="off"
-            spellCheck={false}
-            mono
+      {evaluator === null && (
+        <fieldset className={styles.kind}>
+          <legend className={styles.kindLegend}>How it checks</legend>
+          <div className={styles.segments}>
+            {(["rule", "judge"] as const).map((kind) => (
+              <label key={kind} className={styles.segment}>
+                <input type="radio" name="kind" value={kind} checked={form.kind === kind} onChange={() => update({ kind })} />
+                <span>{kind === "rule" ? "A rule" : "A judge"}</span>
+              </label>
+            ))}
+          </div>
+          <p className={styles.hint}>{KIND_HINT[form.kind]}</p>
+        </fieldset>
+      )}
+
+      {judge ? (
+        <>
+          <TextAreaField
+            label="Criterion"
+            name="criterion"
+            value={form.criterion}
+            onChange={(event) => update({ criterion: event.target.value })}
+            placeholder="Answers politely and does not blame the customer."
+            hint="What a good reply does, in plain words. The judge reads the call's prompt and reply, and answers pass or fail with a reason."
+            error={errors.criterion}
+            maxLength={MAX_CRITERION_LENGTH}
+            rows={3}
           />
-        )}
-      </div>
-      {rule.value === null && errors.value && <Notice tone="error">{errors.value}</Notice>}
+          <div className={styles.pair}>
+            <SelectField
+              label="Judge's provider"
+              name="judgeProvider"
+              value={form.judgeProvider}
+              onChange={(event) => {
+                const next = event.target.value;
+                const suggested = form.judgeModel.trim() === "" || form.judgeModel === startingModel(form.judgeProvider);
+                update({ judgeProvider: next, judgeModel: suggested ? startingModel(next) : form.judgeModel });
+              }}
+              error={errors.judgeProvider}
+            >
+              {REPLAY_PROVIDERS.map((name) => {
+                const stored = setup?.keys.keys.find((candidate) => candidate.provider === name);
+                return (
+                  <option key={name} value={name}>
+                    {providerLabel(name)}
+                    {setup === undefined ? "" : stored ? ` (key …${stored.hint})` : " (no key yet)"}
+                  </option>
+                );
+              })}
+            </SelectField>
+            <TextField
+              label="Judge's model"
+              name="judgeModel"
+              value={form.judgeModel}
+              onChange={(event) => update({ judgeModel: event.target.value })}
+              hint={
+                price === undefined
+                  ? "A model id of the provider. A small model is usually enough."
+                  : `${formatCost(price.inputPerMTok)} per million input tokens, ${formatCost(price.outputPerMTok)} per million output tokens.`
+              }
+              error={errors.judgeModel}
+              list={listId}
+              autoComplete="off"
+              spellCheck={false}
+              mono
+            />
+            <datalist id={listId}>
+              {setup?.prices
+                .filter((candidate) => candidate.provider === form.judgeProvider)
+                .map((candidate) => (
+                  <option key={candidate.model} value={candidate.model} />
+                ))}
+            </datalist>
+          </div>
+          {setup !== undefined && key === undefined && (
+            <Notice tone="warn">
+              This project has no {providerLabel(form.judgeProvider)} key yet, and a judge pays for its calls with it: it cannot be on without one. Add the
+              key in <Link href={keysHref(projectId)}>project settings</Link>.
+            </Notice>
+          )}
+          <div className={styles.pair}>
+            <TextField
+              label="Calls graded (%)"
+              name="samplePercent"
+              value={form.samplePercent}
+              onChange={(event) => update({ samplePercent: event.target.value })}
+              hint="The share of matching calls the judge grades, picked by each call's id."
+              error={errors.samplePercent}
+              inputMode="numeric"
+              autoComplete="off"
+            />
+            <TextField
+              label="Most calls a day"
+              name="dailyLimit"
+              value={form.dailyLimit}
+              onChange={(event) => update({ dailyLimit: event.target.value })}
+              hint="Counted per UTC day. Past it, the judge grades nothing until midnight UTC."
+              error={errors.dailyLimit}
+              inputMode="numeric"
+              autoComplete="off"
+            />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className={styles.pair}>
+            <SelectField
+              label="The reply"
+              name="rule"
+              value={form.rule}
+              onChange={(event) => update({ rule: event.target.value as EvalRule })}
+              hint={rule.hint}
+            >
+              {EVAL_RULES.map((choice) => (
+                <option key={choice} value={choice}>
+                  {RULE_TEXT[choice].label}
+                </option>
+              ))}
+            </SelectField>
+            {rule.value !== null && (
+              <TextField
+                label={rule.value}
+                name="value"
+                value={form.value}
+                onChange={(event) => update({ value: event.target.value })}
+                placeholder={rule.placeholder}
+                error={errors.value}
+                inputMode={form.rule === "max_length" ? "numeric" : undefined}
+                autoComplete="off"
+                spellCheck={false}
+                mono
+              />
+            )}
+          </div>
+          {rule.value === null && errors.value && <Notice tone="error">{errors.value}</Notice>}
+        </>
+      )}
 
       <div className={styles.pair}>
         <TextField
@@ -692,17 +934,29 @@ function EvaluatorForm({
         />
       </div>
 
-      <div className={styles.tryIt}>
-        <div className={styles.tryItHead}>
-          <p className={styles.tryItText}>
-            {read.input?.kind !== "rule" ? "The rule reads here once its fields are filled in." : `${ruleText(read.input.rule, read.input.value)}, on ${scopeText(read.input.spanName, read.input.model).replace(/^[A-Z]/, (c) => c.toLowerCase())}.`}
+      {judge ? (
+        <div className={styles.tryIt}>
+          <p className={styles.tryItText}>{judgeSummary(read.input)}</p>
+          <p className={styles.hint}>
+            A judge is not tried on recent calls: each try would be a call the project pays for. It grades new matching calls from when it is
+            saved.
           </p>
-          <Button size="sm" onClick={tryIt} busy={previewing}>
-            Try on recent calls
-          </Button>
         </div>
-        <PreviewResults projectId={projectId} preview={preview} />
-      </div>
+      ) : (
+        <div className={styles.tryIt}>
+          <div className={styles.tryItHead}>
+            <p className={styles.tryItText}>
+              {read.input?.kind !== "rule"
+                ? "The rule reads here once its fields are filled in."
+                : `${ruleText(read.input.rule, read.input.value)}, on ${scopeText(read.input.spanName, read.input.model).replace(/^[A-Z]/, (c) => c.toLowerCase())}.`}
+            </p>
+            <Button size="sm" onClick={tryIt} busy={previewing}>
+              Try on recent calls
+            </Button>
+          </div>
+          <PreviewResults projectId={projectId} preview={preview} />
+        </div>
+      )}
 
       {failure !== null && !hasFieldError && <Notice tone="error">{errorMessage(failure)}</Notice>}
       <DialogActions>

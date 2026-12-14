@@ -139,6 +139,44 @@
   color: var(--text-muted);
 }
 
+/* A long criterion opens in place. */
+.more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mint);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+/* What a judge spent, under its days. */
+.spend {
+  display: grid;
+  gap: 2px;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.spendText,
+.spendReached {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.spendReached {
+  color: var(--warn);
+}
+
 /* The pass rate large, the models beside it. */
 .score {
   display: flex;
@@ -351,6 +389,23 @@
 .form {
   display: grid;
   gap: var(--space-4);
+}
+
+/* A rule or a judge, chosen once: a saved evaluator keeps its kind. */
+.kind {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.kindLegend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 
 .pair {
