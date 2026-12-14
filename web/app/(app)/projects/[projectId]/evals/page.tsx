@@ -580,7 +580,7 @@ function EvaluatorForm({
     const checked = readEvalForm(form, false);
     setErrors(checked.errors);
     setFailure(null);
-    if (checked.input === null) {
+    if (checked.input?.kind !== "rule") {
       return;
     }
 
@@ -695,7 +695,7 @@ function EvaluatorForm({
       <div className={styles.tryIt}>
         <div className={styles.tryItHead}>
           <p className={styles.tryItText}>
-            {read.input === null ? "The rule reads here once its fields are filled in." : `${ruleText(read.input.rule, read.input.value)}, on ${scopeText(read.input.spanName, read.input.model).replace(/^[A-Z]/, (c) => c.toLowerCase())}.`}
+            {read.input?.kind !== "rule" ? "The rule reads here once its fields are filled in." : `${ruleText(read.input.rule, read.input.value)}, on ${scopeText(read.input.spanName, read.input.model).replace(/^[A-Z]/, (c) => c.toLowerCase())}.`}
           </p>
           <Button size="sm" onClick={tryIt} busy={previewing}>
             Try on recent calls

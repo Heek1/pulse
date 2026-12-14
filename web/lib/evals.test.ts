@@ -1,18 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { EvalTally, Evaluator, EvaluatorsResponse, SpanEval } from "./api/types";
+import type { EvalTally, Evaluator, EvaluatorsResponse, JudgeUsage, SpanEval } from "./api/types";
 import {
   checksText,
+  checkText,
   dayText,
   evalDays,
   evalFormOf,
   evalsBySpan,
   evalsHeadline,
   evalTotals,
+  judgeSpend,
+  judgeText,
+  lastErrorText,
   levelOf,
   rateText,
   readEvalForm,
   ruleText,
   sameEvaluator,
+  sampleText,
   scopeText,
   toggledEvaluator,
   valueProblem,
@@ -32,6 +37,27 @@ const EVALUATOR: Evaluator = {
   enabled: true,
   createdAt: "2026-11-03T09:40:00.000Z",
   updatedAt: "2026-11-03T09:40:00.000Z",
+  criterion: null,
+  judgeProvider: null,
+  judgeModel: null,
+  samplePercent: null,
+  dailyLimit: null,
+  lastError: null,
+  lastErrorAt: null,
+};
+
+const JUDGE: Evaluator = {
+  ...EVALUATOR,
+  id: "j1",
+  name: "Polite",
+  kind: "judge",
+  rule: null,
+  value: null,
+  criterion: "Answers politely, without blaming the customer.",
+  judgeProvider: "anthropic",
+  judgeModel: "claude-haiku-5-5",
+  samplePercent: 20,
+  dailyLimit: 150,
 };
 
 const tally = (day: string, passed: number, checked: number, model: string | null = "gpt-5", evaluatorId = "e1"): EvalTally => ({
@@ -42,7 +68,7 @@ const tally = (day: string, passed: number, checked: number, model: string | nul
   checked,
 });
 
-const response = (evaluators: Evaluator[], tallies: EvalTally[]): EvaluatorsResponse => ({ evaluators, tallies, days: 7, maxEvaluators: 20 });
+const response = (evaluators: Evaluator[], tallies: EvalTally[]): EvaluatorsResponse => ({ evaluators, tallies, usage: [], days: 7, maxEvaluators: 20 });
 
 describe("rules in words", () => {
   it("says what each rule checks", () => {
@@ -59,6 +85,23 @@ describe("rules in words", () => {
     expect(scopeText("draft_answer", null)).toBe("draft_answer calls");
     expect(scopeText(null, "gpt-5")).toBe("Calls to gpt-5");
     expect(scopeText("draft_answer", "gpt-5")).toBe("draft_answer calls to gpt-5");
+  });
+
+  it("says what a judge grades, how much of it and with what", () => {
+    expect(checkText(JUDGE)).toBe("Answers politely, without blaming the customer.");
+    expect(checkText(EVALUATOR)).toBe("Reply does not contain “refund”");
+    expect(sampleText("draft_answer", null, 20, 150)).toBe("20% of draft_answer calls, at most 150 a day");
+    expect(sampleText(null, "gpt-5", 100, 10_000)).toBe("Every one of the calls to gpt-5, at most 10,000 a day");
+    expect(sampleText(null, null, 5, 200)).toBe("5% of model calls, at most 200 a day");
+    expect(judgeText("anthropic", "claude-haiku-5-5")).toBe("claude-haiku-5-5, with the project's Anthropic key");
+  });
+
+  it("says why a judge left a call ungraded, and when the key is the fix", () => {
+    expect(lastErrorText("key_rejected", "openai")).toEqual({ text: "OpenAI refused the project's key.", key: true });
+    expect(lastErrorText("key_missing", "anthropic")).toEqual({ text: "The project has no Anthropic key.", key: true });
+    expect(lastErrorText("rate_limited", "anthropic")).toEqual({ text: "Anthropic limited the rate on every try.", key: false });
+    expect(lastErrorText("no_verdict", "anthropic").text).toBe("The model answered without a pass or a fail.");
+    expect(lastErrorText("brand_new", "anthropic").text).toBe("The call failed (brand_new).");
   });
 
   it("never rounds a failure away from a pass rate", () => {
@@ -107,6 +150,25 @@ describe("tallies", () => {
   });
 });
 
+describe("what a judge spent", () => {
+  const usage = (evaluatorId: string, day: string, calls: number, costUsd: number, unpriced = 0): JudgeUsage => ({
+    evaluatorId,
+    day,
+    calls,
+    inputTokens: calls * 900,
+    outputTokens: calls * 60,
+    costUsd,
+    unpriced,
+  });
+
+  it("adds up the window, and counts today's calls against the daily limit", () => {
+    const spend = judgeSpend([usage("j1", "2026-12-11", 140, 0.0168), usage("j1", "2026-12-12", 61, 0.00732, 2), usage("j2", "2026-12-12", 9, 0.001)], "j1", NOW);
+
+    expect(spend).toEqual({ calls: 201, inputTokens: 180_900, outputTokens: 12_060, costUsd: 0.02412, unpriced: 2, today: 61 });
+    expect(judgeSpend([], "j1", NOW)).toEqual({ calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, unpriced: 0, today: 0 });
+  });
+});
+
 describe("the headline", () => {
   it("invites the first evaluator", () => {
     expect(evalsHeadline(response([], [])).title).toBe("No evaluators yet");
@@ -117,7 +179,7 @@ describe("the headline", () => {
     expect(evalsHeadline(response([EVALUATOR], []))).toEqual({
       tone: "quiet",
       title: "Nothing checked in the last 7 days",
-      detail: "1 evaluator is on and checks each matching model call as it arrives.",
+      detail: "1 evaluator is on and checks new matching model calls as they arrive.",
     });
   });
 
@@ -149,17 +211,17 @@ describe("the form", () => {
   });
 
   it("trims names and filters, and sends empty filters as none", () => {
-    const read = readEvalForm({ name: "  Short  ", rule: "max_length", value: " 600 ", spanName: "  ", model: " gpt-5 ", enabled: true });
+    const read = readEvalForm({ ...evalFormOf(null), name: "  Short  ", rule: "max_length", value: " 600 ", spanName: "  ", model: " gpt-5 " });
 
-    expect(read.input).toEqual({ name: "Short", rule: "max_length", value: "600", spanName: null, model: "gpt-5", enabled: true });
+    expect(read.input).toEqual({ kind: "rule", name: "Short", rule: "max_length", value: "600", spanName: null, model: "gpt-5", enabled: true });
   });
 
   it("sends no value for the json rule", () => {
-    expect(readEvalForm({ ...evalFormOf(null), name: "JSON", rule: "json", value: "left over" }).input?.value).toBeNull();
+    expect(readEvalForm({ ...evalFormOf(null), name: "JSON", rule: "json", value: "left over" }).input).toMatchObject({ kind: "rule", value: null });
   });
 
   it("refuses what the API refuses, in its words", () => {
-    const read = readEvalForm({ name: " ", rule: "contains", value: "  ", spanName: "x".repeat(201), model: "gpt 5", enabled: true });
+    const read = readEvalForm({ ...evalFormOf(null), name: " ", rule: "contains", value: "  ", spanName: "x".repeat(201), model: "gpt 5" });
 
     expect(read.input).toBeNull();
     expect(read.errors).toEqual({
@@ -188,12 +250,77 @@ describe("the form", () => {
 
   it("turns an evaluator on or off with its other settings as they are", () => {
     expect(toggledEvaluator(EVALUATOR, false)).toEqual({
+      kind: "rule",
       name: "No refund promises",
       rule: "not_contains",
       value: "refund",
       spanName: "draft_answer",
       model: null,
       enabled: false,
+    });
+  });
+});
+
+describe("the judge form", () => {
+  it("starts a new judge on a small model with the defaults, and reads one back without a change", () => {
+    const form = evalFormOf(null);
+    expect([form.kind, form.judgeProvider, form.judgeModel, form.samplePercent, form.dailyLimit]).toEqual(["rule", "anthropic", "claude-haiku-5-5", "10", "200"]);
+
+    const read = readEvalForm(evalFormOf(JUDGE));
+    expect(read.errors).toEqual({});
+    expect(read.input).toEqual({
+      kind: "judge",
+      name: "Polite",
+      spanName: "draft_answer",
+      model: null,
+      enabled: true,
+      criterion: "Answers politely, without blaming the customer.",
+      judgeProvider: "anthropic",
+      judgeModel: "claude-haiku-5-5",
+      samplePercent: 20,
+      dailyLimit: 150,
+    });
+    expect(sameEvaluator(read.input!, JUDGE)).toBe(true);
+    expect(sameEvaluator({ ...(read.input as Extract<typeof read.input, { kind: "judge" }>), dailyLimit: 151 }, JUDGE)).toBe(false);
+    expect(sameEvaluator(readEvalForm(evalFormOf(EVALUATOR)).input!, JUDGE)).toBe(false);
+  });
+
+  it("refuses a judge's settings the API refuses, in its words, and ignores the rule's", () => {
+    const read = readEvalForm({
+      ...evalFormOf(null),
+      kind: "judge",
+      name: "Polite",
+      value: "",
+      criterion: "   ",
+      judgeProvider: "google",
+      judgeModel: "",
+      samplePercent: "0",
+      dailyLimit: "10001",
+    });
+
+    expect(read.input).toBeNull();
+    expect(read.errors).toEqual({
+      criterion: "The criterion is 1 to 1,000 characters.",
+      judgeProvider: "One of openai, anthropic.",
+      judgeModel: "A model id of 1 to 128 visible ASCII characters, such as gpt-4.1-mini.",
+      samplePercent: "From 1 to 100 %.",
+      dailyLimit: "From 1 to 10,000 calls a day.",
+    });
+    expect(readEvalForm({ ...evalFormOf(JUDGE), samplePercent: "12.5" }).errors).toEqual({ samplePercent: "From 1 to 100 %." });
+  });
+
+  it("turns a judge on or off with its settings as they are", () => {
+    expect(toggledEvaluator(JUDGE, false)).toEqual({
+      kind: "judge",
+      name: "Polite",
+      spanName: "draft_answer",
+      model: null,
+      enabled: false,
+      criterion: "Answers politely, without blaming the customer.",
+      judgeProvider: "anthropic",
+      judgeModel: "claude-haiku-5-5",
+      samplePercent: 20,
+      dailyLimit: 150,
     });
   });
 });

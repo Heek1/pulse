@@ -322,6 +322,11 @@ export function finishReasonText(reason: string | null): string | null {
 /** The model a replay on another provider starts from. */
 const STARTING_MODELS: Readonly<Record<string, string>> = { openai: "gpt-5-mini", anthropic: "claude-haiku-5-5" };
 
+/** A small, cheap model of the provider, to start a form with; empty for a provider without one. */
+export function startingModel(provider: string): string {
+  return STARTING_MODELS[provider] ?? "";
+}
+
 /**
  * The model the form suggests: a cheaper sibling of the recorded model when the
  * price list has one (gpt-4.1 → gpt-4.1-mini, gpt-5-mini → gpt-5-nano, a

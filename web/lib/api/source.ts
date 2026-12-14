@@ -19,6 +19,7 @@ import type {
   EvalResults,
   Evaluator,
   EvaluatorInput,
+  RuleInput,
   EvaluatorsResponse,
   ExportQuery,
   Me,
@@ -112,7 +113,8 @@ export interface PulseApi {
   /** Removes the evaluator and every result it wrote. */
   removeEvaluator(projectId: string, evaluatorId: string): Promise<void>;
   /** Checks a rule on the 20 most recent matching calls of the last 7 days; stores nothing. */
-  previewEvaluator(projectId: string, input: EvaluatorInput, signal?: AbortSignal): Promise<EvalPreview>;
+  /** Only a rule is previewed: a judge would spend the project's credits on every call. */
+  previewEvaluator(projectId: string, input: RuleInput, signal?: AbortSignal): Promise<EvalPreview>;
   /** Checks up to 500 matching calls of the last 7 days and stores the results. */
   checkRecentEvaluator(projectId: string, evaluatorId: string): Promise<EvalChecked>;
   /** The evaluator's 100 most recent results, newest first. */

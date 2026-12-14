@@ -1,10 +1,12 @@
 /**
- * Evals in the dashboard (docs/decisions/0044): a rule and its scope in words,
- * the form read with the API's own checks, an evaluator's passes per day and per
- * model, the line that sums up a project's evaluators, and a span's results.
+ * Evals in the dashboard (docs/decisions/0044): a rule or a judge and its scope
+ * in words, the form read with the API's own checks, an evaluator's passes per
+ * day and per model, what a judge spent, the line that sums up a project's
+ * evaluators, and a span's results.
  */
-import type { EvalRule, EvalTally, Evaluator, EvaluatorInput, EvaluatorsResponse, SpanEval } from "./api/types";
+import type { EvalKind, EvalRule, EvalTally, Evaluator, EvaluatorInput, EvaluatorsResponse, JudgeUsage, SpanEval } from "./api/types";
 import { formatWhole, plural } from "./format";
+import { modelProblem, providerLabel, REPLAY_PROVIDERS, startingModel } from "./replay";
 
 export const MAX_NAME_LENGTH = 80;
 export const MAX_SPAN_NAME_LENGTH = 200;
@@ -21,6 +23,12 @@ export const RECENT_DAYS = 7;
 export const DAY_CHOICES: readonly number[] = [7, 14, 30];
 /** The reason the API gives a call it could not check. */
 export const NO_REPLY = "Stored without its reply, so it is not checked.";
+export const MAX_CRITERION_LENGTH = 1_000;
+export const DEFAULT_SAMPLE_PERCENT = 10;
+export const DEFAULT_DAILY_LIMIT = 200;
+export const MAX_DAILY_LIMIT = 10_000;
+/** The provider a new judge starts with. */
+export const DEFAULT_JUDGE_PROVIDER = "anthropic";
 
 const DAY_MS = 86_400_000;
 
@@ -95,6 +103,64 @@ export function scopeText(spanName: string | null, model: string | null): string
   }
 
   return model !== null ? `Calls to ${model}` : "Every model call";
+}
+
+/** Which calls a judge grades, and how many: "10% of draft_answer calls, at most 200 a day". */
+export function sampleText(
+  spanName: string | null,
+  model: string | null,
+  samplePercent: number | null,
+  dailyLimit: number | null,
+): string {
+  const calls = spanName === null && model === null ? "model calls" : scopeText(spanName, model).replace(/^Calls/, "calls");
+  const share = samplePercent === 100 ? `Every one of the ${calls}` : `${samplePercent ?? DEFAULT_SAMPLE_PERCENT}% of ${calls}`;
+  return `${share}, at most ${formatWhole(dailyLimit ?? DEFAULT_DAILY_LIMIT)} a day`;
+}
+
+/** Who grades: "claude-haiku-5-5, with the project's Anthropic key". */
+export function judgeText(judgeProvider: string | null, judgeModel: string | null): string {
+  return `${judgeModel ?? "A model"}, with the project's ${providerLabel(judgeProvider ?? "")} key`;
+}
+
+/** What an evaluator checks in a line: a rule in words, or a judge's criterion as written. */
+export function checkText(evaluator: Pick<Evaluator, "kind" | "rule" | "value" | "criterion">): string {
+  return evaluator.kind === "judge" ? (evaluator.criterion ?? "") : ruleText(evaluator.rule, evaluator.value);
+}
+
+export interface LastError {
+  /** What happened, in a sentence. */
+  text: string;
+  /** Whether the fix is the project's provider key, in its settings. */
+  key: boolean;
+}
+
+/** Why a judge last left a call ungraded, from the code the workers stored. Retried failures show once every try failed. */
+export function lastErrorText(code: string, judgeProvider: string | null): LastError {
+  const provider = providerLabel(judgeProvider ?? "");
+  switch (code) {
+    case "key_missing":
+      return { text: `The project has no ${provider} key.`, key: true };
+    case "key_unreadable":
+      return { text: `The project's ${provider} key could not be read. Save it again.`, key: true };
+    case "key_rejected":
+      return { text: `${provider} refused the project's key.`, key: true };
+    case "refused":
+      return { text: `${provider} refused the request: often a model id it does not know.`, key: false };
+    case "no_verdict":
+      return { text: "The model answered without a pass or a fail.", key: false };
+    case "rate_limited":
+      return { text: `${provider} limited the rate on every try.`, key: false };
+    case "provider_error":
+      return { text: `${provider} failed on every try.`, key: false };
+    case "timeout":
+      return { text: `${provider} did not answer in time on any try.`, key: false };
+    case "network":
+      return { text: `${provider} could not be reached on any try.`, key: false };
+    case "unreadable":
+      return { text: `${provider}'s answer could not be read on any try.`, key: false };
+    default:
+      return { text: `The call failed (${code}).`, key: false };
+  }
 }
 
 /**
@@ -198,6 +264,39 @@ export function evalDays(tallies: readonly EvalTally[], evaluatorId: string, day
   });
 }
 
+// --- What a judge spent -----------------------------------------------------------------------
+
+export interface JudgeSpend {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  unpriced: number;
+  /** Calls graded today, UTC, against the daily limit. */
+  today: number;
+}
+
+/** A judge's calls, tokens and cost over the window, and its calls today. */
+export function judgeSpend(usage: readonly JudgeUsage[], evaluatorId: string, now: number): JudgeSpend {
+  const today = new Date(Math.floor(now / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
+  const spend: JudgeSpend = { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, unpriced: 0, today: 0 };
+  for (const day of usage) {
+    if (day.evaluatorId !== evaluatorId) {
+      continue;
+    }
+
+    spend.calls += day.calls;
+    spend.inputTokens += day.inputTokens;
+    spend.outputTokens += day.outputTokens;
+    spend.costUsd += day.costUsd;
+    spend.unpriced += day.unpriced;
+    spend.today += day.day === today ? day.calls : 0;
+  }
+
+  spend.costUsd = Math.round(spend.costUsd * 1e8) / 1e8;
+  return spend;
+}
+
 /** A day of the strip, for its tooltip: "12 Dec: 41 of 44 passed". */
 export function dayText(day: EvalDay): string {
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(day.day));
@@ -217,7 +316,8 @@ export function evalsHeadline(data: EvaluatorsResponse): EvalsHeadline {
     return {
       tone: "quiet",
       title: "No evaluators yet",
-      detail: "An evaluator checks the reply of every model call it applies to as Pulse stores it, and marks it passed or failed.",
+      detail:
+        "A rule checks the reply of every model call it applies to as Pulse stores it; a judge, a model you pick, grades a sample of them. Each marks a call passed or failed.",
     };
   }
 
@@ -232,7 +332,7 @@ export function evalsHeadline(data: EvaluatorsResponse): EvalsHeadline {
       : {
           tone: "quiet",
           title: `Nothing checked in ${window}`,
-          detail: `${plural(on.length, "evaluator")} ${on.length === 1 ? "is" : "are"} on and ${on.length === 1 ? "checks" : "check"} each matching model call as it arrives.`,
+          detail: `${plural(on.length, "evaluator")} ${on.length === 1 ? "is" : "are"} on and ${on.length === 1 ? "checks" : "check"} new matching model calls as they arrive.`,
         };
   }
 
@@ -259,12 +359,19 @@ export function evalsHeadline(data: EvaluatorsResponse): EvalsHeadline {
 // --- The form ---------------------------------------------------------------------------------
 
 export interface EvalForm {
+  kind: EvalKind;
   name: string;
   rule: EvalRule;
   value: string;
   spanName: string;
   model: string;
   enabled: boolean;
+  criterion: string;
+  judgeProvider: string;
+  judgeModel: string;
+  /** As typed: whole numbers once read. */
+  samplePercent: string;
+  dailyLimit: string;
 }
 
 export interface EvalFormErrors {
@@ -272,16 +379,50 @@ export interface EvalFormErrors {
   value?: string;
   spanName?: string;
   model?: string;
+  criterion?: string;
+  judgeProvider?: string;
+  judgeModel?: string;
+  samplePercent?: string;
+  dailyLimit?: string;
 }
 
+/** The form for an evaluator, or for a new one; a rule's and a judge's fields both start filled, so switching keeps what was typed. */
 export function evalFormOf(evaluator: Evaluator | null): EvalForm {
+  const judgeProvider = evaluator?.judgeProvider ?? DEFAULT_JUDGE_PROVIDER;
   return {
+    kind: evaluator?.kind ?? "rule",
     name: evaluator?.name ?? "",
     rule: evaluator?.rule ?? "contains",
     value: evaluator?.value ?? "",
     spanName: evaluator?.spanName ?? "",
     model: evaluator?.model ?? "",
     enabled: evaluator?.enabled ?? true,
+    criterion: evaluator?.criterion ?? "",
+    judgeProvider,
+    judgeModel: evaluator?.judgeModel ?? startingModel(judgeProvider),
+    samplePercent: String(evaluator?.samplePercent ?? DEFAULT_SAMPLE_PERCENT),
+    dailyLimit: String(evaluator?.dailyLimit ?? DEFAULT_DAILY_LIMIT),
+  };
+}
+
+/** A whole number typed into the form, within its bounds, or NaN. */
+function wholeIn(text: string, max: number): number {
+  const value = /^\d{1,6}$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
+  return value >= 1 && value <= max ? value : Number.NaN;
+}
+
+/** What is wrong with a judge's settings, in the API's words. */
+function judgeProblems(form: EvalForm): EvalFormErrors {
+  const criterion = form.criterion.trim();
+  return {
+    criterion:
+      criterion.length > 0 && criterion.length <= MAX_CRITERION_LENGTH
+        ? undefined
+        : `The criterion is 1 to ${formatWhole(MAX_CRITERION_LENGTH)} characters.`,
+    judgeProvider: (REPLAY_PROVIDERS as readonly string[]).includes(form.judgeProvider) ? undefined : `One of ${REPLAY_PROVIDERS.join(", ")}.`,
+    judgeModel: modelProblem(form.judgeModel.trim()) ?? undefined,
+    samplePercent: Number.isNaN(wholeIn(form.samplePercent, 100)) ? "From 1 to 100 %." : undefined,
+    dailyLimit: Number.isNaN(wholeIn(form.dailyLimit, MAX_DAILY_LIMIT)) ? `From 1 to ${formatWhole(MAX_DAILY_LIMIT)} calls a day.` : undefined,
   };
 }
 
@@ -320,14 +461,19 @@ export function isModelName(model: string): boolean {
  * name, so `requireName` is false for one.
  */
 export function readEvalForm(form: EvalForm, requireName = true): { input: EvaluatorInput | null; errors: EvalFormErrors } {
-  const errors: EvalFormErrors = {};
+  let errors: EvalFormErrors = {};
   const name = form.name.trim();
   if (requireName && (name.length === 0 || name.length > MAX_NAME_LENGTH)) {
     errors.name = `The name is 1 to ${MAX_NAME_LENGTH} characters.`;
   }
 
   const value = form.rule === "max_length" ? form.value.trim() : form.value;
-  errors.value = valueProblem(form.rule, value);
+  if (form.kind === "judge") {
+    errors = { ...errors, ...judgeProblems(form) };
+  } else {
+    errors.value = valueProblem(form.rule, value);
+  }
+
   const spanName = form.spanName.trim();
   if (spanName.length > MAX_SPAN_NAME_LENGTH) {
     errors.spanName = `The span name is 1 to ${MAX_SPAN_NAME_LENGTH} characters.`;
@@ -343,42 +489,63 @@ export function readEvalForm(form: EvalForm, requireName = true): { input: Evalu
     return { input: null, errors: clean };
   }
 
-  return {
-    input: {
-      name,
-      rule: form.rule,
-      value: form.rule === "json" ? null : value,
-      spanName: spanName === "" ? null : spanName,
-      model: model === "" ? null : model,
-      enabled: form.enabled,
-    },
-    errors: {},
-  };
+  const scope = { name, spanName: spanName === "" ? null : spanName, model: model === "" ? null : model, enabled: form.enabled };
+  if (form.kind === "judge") {
+    return {
+      input: {
+        kind: "judge",
+        ...scope,
+        criterion: form.criterion.trim(),
+        judgeProvider: form.judgeProvider,
+        judgeModel: form.judgeModel.trim(),
+        samplePercent: wholeIn(form.samplePercent, 100),
+        dailyLimit: wholeIn(form.dailyLimit, MAX_DAILY_LIMIT),
+      },
+      errors: {},
+    };
+  }
+
+  return { input: { kind: "rule", ...scope, rule: form.rule, value: form.rule === "json" ? null : value }, errors: {} };
 }
 
 /** True when saving the input would change nothing. */
 export function sameEvaluator(input: EvaluatorInput, evaluator: Evaluator | null): boolean {
-  return (
-    evaluator !== null &&
-    input.name === evaluator.name &&
-    input.rule === evaluator.rule &&
-    input.value === evaluator.value &&
-    input.spanName === evaluator.spanName &&
-    input.model === evaluator.model &&
-    input.enabled === evaluator.enabled
-  );
+  if (
+    evaluator === null ||
+    input.kind !== evaluator.kind ||
+    input.name !== evaluator.name ||
+    input.spanName !== evaluator.spanName ||
+    input.model !== evaluator.model ||
+    input.enabled !== evaluator.enabled
+  ) {
+    return false;
+  }
+
+  return input.kind === "judge"
+    ? input.criterion === evaluator.criterion &&
+        input.judgeProvider === evaluator.judgeProvider &&
+        input.judgeModel === evaluator.judgeModel &&
+        input.samplePercent === evaluator.samplePercent &&
+        input.dailyLimit === evaluator.dailyLimit
+    : input.rule === evaluator.rule && input.value === evaluator.value;
 }
 
 /** The evaluator's settings with `enabled` set: what turning it on or off sends. */
 export function toggledEvaluator(evaluator: Evaluator, enabled: boolean): EvaluatorInput {
-  return {
-    name: evaluator.name,
-    rule: evaluator.rule ?? "contains",
-    value: evaluator.value,
-    spanName: evaluator.spanName,
-    model: evaluator.model,
-    enabled,
-  };
+  const scope = { name: evaluator.name, spanName: evaluator.spanName, model: evaluator.model, enabled };
+  if (evaluator.kind === "judge") {
+    return {
+      kind: "judge",
+      ...scope,
+      criterion: evaluator.criterion ?? "",
+      judgeProvider: evaluator.judgeProvider ?? DEFAULT_JUDGE_PROVIDER,
+      judgeModel: evaluator.judgeModel ?? "",
+      samplePercent: evaluator.samplePercent ?? DEFAULT_SAMPLE_PERCENT,
+      dailyLimit: evaluator.dailyLimit ?? DEFAULT_DAILY_LIMIT,
+    };
+  }
+
+  return { kind: "rule", ...scope, rule: evaluator.rule ?? "contains", value: evaluator.value };
 }
 
 // --- A trace's results ------------------------------------------------------------------------
