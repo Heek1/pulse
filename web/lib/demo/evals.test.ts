@@ -3,7 +3,7 @@ import { ApiError } from "../api/client";
 import type { RuleInput } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID } from "./demoApi";
 import { DEMO_EVALUATORS, planResults, replyOf, ruleCheck } from "./evals";
-import { DAY_MS, MINUTE_MS, spanIdOf, traceIdOf, tracesInMinute } from "./simulator";
+import { costUsd, DAY_MS, MINUTE_MS, spanIdOf, traceIdOf, tracesInMinute } from "./simulator";
 
 /** Saturday 12 December 2026, 15:30:12 UTC. */
 const NOW = Date.UTC(2026, 11, 12, 15, 30, 12);
@@ -59,7 +59,7 @@ describe("the demo evaluators", () => {
     expect([...names].sort()).toEqual(["classify", "draft_answer"]);
     // The summary evaluator was turned off in November and has not checked these calls.
     expect(results.some(({ result }) => result.evaluator.id === "eval-summary-points")).toBe(false);
-    const draft = results.filter(({ plan, result }) => plan.steps[result.index]!.name === "draft_answer");
+    const draft = results.filter(({ plan, result }) => plan.steps[result.index]!.name === "draft_answer" && result.evaluator.kind === "rule");
     expect(draft.length % 2).toBe(0);
     for (let i = 0; i < draft.length; i += 2) {
       expect([draft[i]!.result.evaluator.id, draft[i + 1]!.result.evaluator.id]).toEqual(["eval-no-refund-promises", "eval-short-replies"]);
@@ -68,12 +68,32 @@ describe("the demo evaluators", () => {
 
   it("give each call the outcome its reply has, even when worked out once per ticket", () => {
     for (const plan of recentPlans()) {
-      for (const result of planResults(plan)) {
+      for (const result of planResults(plan).filter((candidate) => candidate.evaluator.kind === "rule")) {
         const reply = replyOf(plan, result.index);
         expect(reply).not.toBeNull();
         expect(ruleCheck(result.evaluator.rule!, result.evaluator.value)(reply!)).toEqual({ passed: result.passed, reason: result.reason });
       }
     }
+  });
+
+  it("have a judge grade a sample of the drafted answers, a few seconds after they are stored, with its own priced call", () => {
+    const plans = Array.from({ length: 180 }, (_, i) => tracesInMinute(Math.floor((NOW - 4 * 60 * MINUTE_MS) / MINUTE_MS) + i)).flat();
+    const drafts = plans.flatMap((plan) => plan.steps.filter((step) => step.name === "draft_answer" && step.status === "ok"));
+    const judged = plans.flatMap((plan) => planResults(plan).filter((result) => result.evaluator.kind === "judge").map((result) => ({ plan, result })));
+
+    expect(judged.length).toBeGreaterThan(0);
+    // 1% of the drafts, give or take what chance does to a few thousand calls.
+    expect(judged.length / drafts.length).toBeGreaterThan(0.004);
+    expect(judged.length / drafts.length).toBeLessThan(0.02);
+    for (const { plan, result } of judged) {
+      expect(plan.steps[result.index]!.name).toBe("draft_answer");
+      expect(result.evaluatedAt).toBeGreaterThan(plan.startMs + plan.durationMs);
+      const call = result.judged!;
+      expect(call.costUsd).toBe(costUsd("claude-haiku-5-5", call.inputTokens, call.outputTokens));
+      expect(call.costUsd).toBeGreaterThan(0);
+    }
+
+    expect(planResults(judged[0]!.plan)).toEqual(planResults(judged[0]!.plan));
   });
 
   it("both pass and fail calls, so the page has something to show", () => {
@@ -95,6 +115,14 @@ describe("the demo API", () => {
     const refunds = list.tallies.filter((tally) => tally.evaluatorId === "eval-no-refund-promises");
     const failed = refunds.reduce((sum, tally) => sum + tally.checked - tally.passed, 0);
     expect(failed).toBeGreaterThan(0);
+
+    // The judge's usage is what it spent grading the calls it has results on, and stays within its daily limit.
+    const judge = DEMO_EVALUATORS.find((evaluator) => evaluator.kind === "judge")!;
+    const graded = list.tallies.filter((tally) => tally.evaluatorId === judge.id).reduce((sum, tally) => sum + tally.checked, 0);
+    expect(list.usage).toEqual([expect.objectContaining({ evaluatorId: judge.id, day: "2026-12-12", calls: graded, unpriced: 0 })]);
+    expect(graded).toBeGreaterThan(0);
+    expect(graded).toBeLessThan(judge.dailyLimit!);
+    expect(list.usage[0]!.costUsd).toBeGreaterThan(0);
 
     const failures = await api.evalResults(P, "eval-no-refund-promises", true, 1);
     expect(failures.results.length).toBe(Math.min(100, failed));
@@ -122,7 +150,7 @@ describe("the demo API", () => {
 
     const shown = detail.evals.map(({ spanId, evaluatorId, name, passed, reason }) => ({ spanId, evaluatorId, name, passed, reason }));
     expect(shown).toEqual(expected);
-    expect(detail.evals.every((result) => result.evaluatedAt === detail.trace.endedAt)).toBe(true);
+    expect(detail.evals.filter((result) => result.evaluatorId !== "eval-owns-the-problem").every((result) => result.evaluatedAt === detail.trace.endedAt)).toBe(true);
   });
 
   it("previews a rule on the 20 most recent matching calls", async () => {
@@ -158,8 +186,13 @@ describe("the demo API", () => {
     for (const evaluator of DEMO_EVALUATORS) {
       const added = log.find((entry) => entry.action === "evaluator.created" && entry.subject === evaluator.id);
       expect(added?.at).toBe(evaluator.createdAt);
-      expect(added?.details).toMatchObject({ name: evaluator.name, rule: evaluator.rule, spanName: evaluator.spanName! });
+      expect(added?.details).toMatchObject({ name: evaluator.name, kind: evaluator.kind, spanName: evaluator.spanName! });
+      expect(added?.details?.rule).toBe(evaluator.rule ?? undefined);
       expect(added?.details?.value).toBe(evaluator.value ?? undefined);
+      expect(added?.details?.criterion).toBe(evaluator.criterion ?? undefined);
+      expect(added?.details?.judgeModel).toBe(evaluator.judgeModel ?? undefined);
+      expect(added?.details?.samplePercent).toBe(evaluator.samplePercent?.toString());
+      expect(added?.details?.dailyLimit).toBe(evaluator.dailyLimit?.toString());
     }
   });
 

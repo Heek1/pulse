@@ -1,9 +1,13 @@
 /**
  * The demo's evaluators (docs/decisions/0044): rule evaluators on the support
  * assistant's simulated model calls, checked with the API's rules and in its
- * words, so a span's results, an evaluator's list and the daily tallies agree.
+ * words, and a judge that grades a sample of the drafted answers, so a span's
+ * results, an evaluator's list, the daily tallies and a judge's usage agree.
  */
 import type { EvalRule, Evaluator } from "../api/types";
+import { formatWhole } from "../format";
+import { demoOutputText } from "./replay";
+import { costUsd, hash, stepContent, TICKETS, type TracePlan } from "./simulator";
 
 /** A rule's empty judge settings. */
 const RULE = {
@@ -16,9 +20,6 @@ const RULE = {
   lastError: null,
   lastErrorAt: null,
 } as const;
-import { formatWhole } from "../format";
-import { demoOutputText } from "./replay";
-import { stepContent, type TracePlan } from "./simulator";
 
 /** In the order they were added, which is the order the API lists them and a span's results come in. */
 export const DEMO_EVALUATORS: readonly Evaluator[] = [
@@ -70,7 +71,71 @@ export const DEMO_EVALUATORS: readonly Evaluator[] = [
     createdAt: "2026-11-03T09:52:00.000Z",
     updatedAt: "2026-11-03T09:52:00.000Z",
   },
+  {
+    id: "eval-owns-the-problem",
+    name: "Owns the problem",
+    kind: "judge",
+    rule: null,
+    value: null,
+    spanName: "draft_answer",
+    model: null,
+    enabled: true,
+    createdAt: "2026-11-24T15:10:00.000Z",
+    updatedAt: "2026-11-24T15:10:00.000Z",
+    criterion: "Answers politely and owns the problem: it never puts the fault on the customer, their setup or their mailbox.",
+    judgeProvider: "anthropic",
+    judgeModel: "claude-haiku-5-5",
+    samplePercent: 1,
+    dailyLimit: 150,
+    lastError: null,
+    lastErrorAt: null,
+  },
 ];
+
+/**
+ * What the judge answers for each ticket's drafted reply, as the model would put
+ * it: the reply depends on the ticket alone, so its verdict does too.
+ */
+const VERDICTS: Readonly<Record<string, Outcome>> = {
+  billing: { passed: true, reason: "Apologises for the double charge, says what was done and when the money arrives." },
+  account: {
+    passed: false,
+    reason: "Says the customer's mailbox rejected the emails, which puts the fault on them, and never apologises.",
+  },
+  shipping: { passed: true, reason: "Polite and specific: where the parcel is and when it arrives." },
+  bug: { passed: true, reason: "Thanks the customer, owns the bug and offers a way round it until the fix." },
+  plan: { passed: true, reason: "Answers the question directly and politely." },
+  privacy: { passed: true, reason: "Confirms the request politely and says what happens next." },
+  api: { passed: true, reason: "Explains why deliveries failed and how to restore them, without blame." },
+  refund: { passed: true, reason: "Apologises and resolves it with a full refund and a return label." },
+};
+
+const VERDICT_BY_REPLY = new Map(TICKETS.map((ticket) => [ticket.answer, VERDICTS[ticket.intent]!]));
+
+/** The judge's verdict on a reply; a reply it was not written for, such as a translation, passes. */
+function judgeCheck(reply: string): Outcome {
+  return VERDICT_BY_REPLY.get(reply) ?? { passed: true, reason: "Polite, and does not blame the customer." };
+}
+
+/** Whether the judge's sample takes step `index` of a trace: picked by the call, so the same calls whatever happens later. */
+function sampled(evaluator: Evaluator, plan: TracePlan, index: number): boolean {
+  return evaluator.kind !== "judge" || hash(plan.minute, plan.index, 700 + index) % 100 < (evaluator.samplePercent ?? 0);
+}
+
+/** The judge's own call, billed to the project's key: the call's prompt and reply in, a verdict out. */
+export interface JudgeCall {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+function judgeCall(evaluator: Evaluator, plan: TracePlan, index: number): JudgeCall {
+  const step = plan.steps[index]!;
+  const h = hash(plan.minute, plan.index, 800 + index);
+  const inputTokens = 420 + (step.inputTokens ?? 0) + (step.outputTokens ?? 0);
+  const outputTokens = 38 + (h % 40);
+  return { inputTokens, outputTokens, costUsd: costUsd(evaluator.judgeModel ?? "", inputTokens, outputTokens) };
+}
 
 /** The calls each evaluator checked: those stored from its creation until it was turned off. */
 function activeSpan(evaluator: Evaluator): { from: number; until: number | null } {
@@ -164,7 +229,9 @@ export function replyOf(plan: TracePlan, index: number): string | null {
   return step.kind === "llm" && step.status === "ok" ? demoOutputText(stepContent(plan, index).output) : null;
 }
 
-const CHECKS = new Map(DEMO_EVALUATORS.map((evaluator) => [evaluator.id, ruleCheck(evaluator.rule!, evaluator.value)]));
+const CHECKS = new Map(
+  DEMO_EVALUATORS.map((evaluator) => [evaluator.id, evaluator.kind === "judge" ? judgeCheck : ruleCheck(evaluator.rule!, evaluator.value)]),
+);
 
 /**
  * Steps whose outcomes depend on nothing but the ticket and the language, worked
@@ -201,8 +268,10 @@ export interface DemoResult {
   evaluator: Evaluator;
   passed: boolean;
   reason: string;
-  /** When the trace was stored: the workers check its calls as they write them. */
+  /** When the trace was stored, as the workers check its calls as they write them; a judge's verdict comes a few seconds later. */
   evaluatedAt: number;
+  /** A judge's own call; null for a rule. */
+  judged: JudgeCall | null;
 }
 
 /** Whether an evaluator checks a step, by its filters only. */
@@ -227,13 +296,20 @@ export function planResults(plan: TracePlan): DemoResult[] {
     const endMs = startMs + step.durationMs;
     for (const evaluator of DEMO_EVALUATORS) {
       const active = ACTIVE.get(evaluator.id)!;
-      if (!applies(evaluator, step) || endMs < active.from || (active.until !== null && endMs >= active.until)) {
+      if (!applies(evaluator, step) || endMs < active.from || (active.until !== null && endMs >= active.until) || !sampled(evaluator, plan, index)) {
         continue;
       }
 
       const outcome = outcomeOf(evaluator, plan, index);
-      if (outcome !== null) {
-        results.push({ index, startMs, evaluator, ...outcome, evaluatedAt: storedAt });
+      if (outcome === null) {
+        continue;
+      }
+
+      if (evaluator.kind === "judge") {
+        const judged = judgeCall(evaluator, plan, index);
+        results.push({ index, startMs, evaluator, ...outcome, evaluatedAt: storedAt + 2_000 + (judged.outputTokens % 7) * 1_000, judged });
+      } else {
+        results.push({ index, startMs, evaluator, ...outcome, evaluatedAt: storedAt, judged: null });
       }
     }
   }
