@@ -4,6 +4,18 @@
  * words, so a span's results, an evaluator's list and the daily tallies agree.
  */
 import type { EvalRule, Evaluator } from "../api/types";
+
+/** A rule's empty judge settings. */
+const RULE = {
+  kind: "rule",
+  criterion: null,
+  judgeProvider: null,
+  judgeModel: null,
+  samplePercent: null,
+  dailyLimit: null,
+  lastError: null,
+  lastErrorAt: null,
+} as const;
 import { formatWhole } from "../format";
 import { demoOutputText } from "./replay";
 import { stepContent, type TracePlan } from "./simulator";
@@ -13,7 +25,7 @@ export const DEMO_EVALUATORS: readonly Evaluator[] = [
   {
     id: "eval-intent-json",
     name: "Intent comes back as JSON",
-    kind: "rule",
+    ...RULE,
     rule: "json",
     value: null,
     spanName: "classify",
@@ -25,7 +37,7 @@ export const DEMO_EVALUATORS: readonly Evaluator[] = [
   {
     id: "eval-summary-points",
     name: "Summaries list three points",
-    kind: "rule",
+    ...RULE,
     rule: "matches",
     value: "^- .+\\n- .+\\n- .+$",
     spanName: "summarize",
@@ -37,7 +49,7 @@ export const DEMO_EVALUATORS: readonly Evaluator[] = [
   {
     id: "eval-no-refund-promises",
     name: "No refund promises",
-    kind: "rule",
+    ...RULE,
     rule: "not_contains",
     value: "refund",
     spanName: "draft_answer",
@@ -49,7 +61,7 @@ export const DEMO_EVALUATORS: readonly Evaluator[] = [
   {
     id: "eval-short-replies",
     name: "Replies under 180 characters",
-    kind: "rule",
+    ...RULE,
     rule: "max_length",
     value: "180",
     spanName: "draft_answer",

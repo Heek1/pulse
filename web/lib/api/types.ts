@@ -681,14 +681,17 @@ export interface DeadLettersRetried {
 export type EvalRule = "contains" | "not_contains" | "matches" | "json" | "max_length";
 export const EVAL_RULES: readonly EvalRule[] = ["contains", "not_contains", "matches", "json", "max_length"];
 
+/** A rule Pulse checks itself, or a judge: a model that grades a sample of calls against a criterion. */
+export type EvalKind = "rule" | "judge";
+
 /** A check a project runs on the replies of its model calls. */
 export interface Evaluator {
   id: string;
   name: string;
-  /** Only "rule" for now; model-graded checks come later. */
-  kind: "rule";
+  kind: EvalKind;
+  /** A rule's check; null for a judge. */
   rule: EvalRule | null;
-  /** The text, pattern or length the rule checks against; null for json. */
+  /** The text, pattern or length the rule checks against; null for json and for a judge. */
   value: string | null;
   /** Only calls with this span name, or every model call when null. */
   spanName: string | null;
@@ -697,6 +700,18 @@ export interface Evaluator {
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
+  /** What a good reply does, in plain words; a judge's settings are null for a rule. */
+  criterion: string | null;
+  /** The provider and model that grade, with the project's own key. */
+  judgeProvider: string | null;
+  judgeModel: string | null;
+  /** The share of matching new calls the judge grades, 1 to 100. */
+  samplePercent: number | null;
+  /** The most calls the judge grades in a UTC day. */
+  dailyLimit: number | null;
+  /** Why the judge last left a call ungraded, such as "key_rejected"; its next verdict clears it. */
+  lastError: string | null;
+  lastErrorAt: string | null;
 }
 
 /** Passes and checks of one evaluator on one UTC day for one model. */
@@ -709,22 +724,52 @@ export interface EvalTally {
   checked: number;
 }
 
+/** What one judge spent on one UTC day: its grading calls are billed to the project's key. */
+export interface JudgeUsage {
+  evaluatorId: string;
+  /** yyyy-mm-dd, UTC. */
+  day: string;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  /** Calls to a model Pulse has no price for, so not in the cost. */
+  unpriced: number;
+}
+
 export interface EvaluatorsResponse {
   evaluators: Evaluator[];
   tallies: EvalTally[];
-  /** The days the tallies cover, today included. */
+  usage: JudgeUsage[];
+  /** The days the tallies and the usage cover, today included. */
   days: number;
   maxEvaluators: number;
 }
 
-export interface EvaluatorInput {
+interface EvaluatorScope {
   name: string;
-  rule: EvalRule;
-  value: string | null;
   spanName: string | null;
   model: string | null;
   enabled: boolean;
 }
+
+export interface RuleInput extends EvaluatorScope {
+  kind: "rule";
+  rule: EvalRule;
+  value: string | null;
+}
+
+export interface JudgeInput extends EvaluatorScope {
+  kind: "judge";
+  criterion: string;
+  judgeProvider: string;
+  judgeModel: string;
+  samplePercent: number;
+  dailyLimit: number;
+}
+
+/** An evaluator's settings as the API takes them; a saved evaluator keeps its kind. */
+export type EvaluatorInput = RuleInput | JudgeInput;
 
 /** A recent call as a preview checked it; `passed` is null when it was stored without its reply. */
 export interface EvalPreviewCall {

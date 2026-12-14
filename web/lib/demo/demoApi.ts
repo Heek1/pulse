@@ -24,7 +24,7 @@ import type {
   EvalResult,
   EvalResults,
   EvalTally,
-  EvaluatorInput,
+  RuleInput,
   EvaluatorsResponse,
   LatencyEstimate,
   Me,
@@ -888,7 +888,7 @@ function evalWindow(days: number | undefined, now: number): { days: number; from
 }
 
 /** A rule to preview, checked as the API checks an evaluator's settings. */
-function previewCheck(input: EvaluatorInput): (reply: string) => Outcome {
+function previewCheck(input: RuleInput): (reply: string) => Outcome {
   if (!EVAL_RULES.includes(input.rule)) {
     invalid("rule", "Use contains, not_contains, matches, json or max_length.");
   }
@@ -1673,7 +1673,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       checkProject(projectId);
       const window = evalWindow(days, now);
       const tallies = await evalTallies(window, now, slicer(signal));
-      return { evaluators: [...DEMO_EVALUATORS], tallies, days: window.days, maxEvaluators: 20 };
+      return { evaluators: [...DEMO_EVALUATORS], tallies, usage: [], days: window.days, maxEvaluators: 20 };
     },
     createEvaluator: async () => readOnly(),
     updateEvaluator: async () => readOnly(),

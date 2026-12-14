@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import type { EvaluatorInput } from "../api/types";
+import type { RuleInput } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID } from "./demoApi";
 import { DEMO_EVALUATORS, planResults, replyOf, ruleCheck } from "./evals";
 import { DAY_MS, MINUTE_MS, spanIdOf, traceIdOf, tracesInMinute } from "./simulator";
@@ -10,7 +10,7 @@ const NOW = Date.UTC(2026, 11, 12, 15, 30, 12);
 const api = createDemoApi({ now: () => NOW });
 const P = DEMO_PROJECT_ID;
 
-const INPUT: EvaluatorInput = { name: "", rule: "contains", value: "refund", spanName: "draft_answer", model: null, enabled: true };
+const INPUT: RuleInput = { kind: "rule", name: "", rule: "contains", value: "refund", spanName: "draft_answer", model: null, enabled: true };
 
 async function failure(promise: Promise<unknown>): Promise<ApiError> {
   const error = await promise.then(
