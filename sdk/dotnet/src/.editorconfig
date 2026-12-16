@@ -1,0 +1,4 @@
+# The SDK is a library that runs in other people's applications.
+[*.cs]
+# A desktop app's synchronization context must not be captured by the SDK's awaits.
+dotnet_diagnostic.CA2007.severity = warning
