@@ -357,7 +357,7 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
     }
 
     /// <summary>Stops the application's context from flowing into background work; nothing to do if it already does not.</summary>
-    private static AsyncFlowControl? Detach() => ExecutionContext.IsFlowSuppressed() ? null : ExecutionContext.SuppressFlow();
+    internal static AsyncFlowControl? Detach() => ExecutionContext.IsFlowSuppressed() ? null : ExecutionContext.SuppressFlow();
 
     private TimeSpan Backoff(int attempt) =>
         TimeSpan.FromMilliseconds(Math.Min(30_000, 500 * Math.Pow(2, attempt)) * (0.5 + (_random() / 2)));
