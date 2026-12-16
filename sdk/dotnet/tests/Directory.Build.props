@@ -1,0 +1,4 @@
+<Project>
+  <!-- The same test setup as the server's tests (xUnit v3 on Microsoft Testing Platform). -->
+  <Import Project="$(MSBuildThisFileDirectory)../../../tests/Directory.Build.props" />
+</Project>
