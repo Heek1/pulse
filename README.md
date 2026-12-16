@@ -224,7 +224,7 @@ reasoning behind each choice is in [`docs/decisions/`](docs/decisions/).
 ```
 src/        .NET services: Pulse.Api, Pulse.Worker, Pulse.Core, Pulse.Data
 tests/      unit tests, Testcontainers integration tests and the k6 load test
-sdk/        the Python and TypeScript SDKs
+sdk/        the Python and TypeScript SDKs, and the .NET SDK in progress
 web/        the Next.js dashboard, the landing page and the static demo
 deploy/     Docker Compose files
 examples/   the traffic simulator
