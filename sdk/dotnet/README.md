@@ -23,10 +23,9 @@ var answer = await PulseSdk.TraceAsync(
     });
 ```
 
-> **Work in progress.** This is the SDK's core: traces, spans and the
-> background sender. Recording model calls through `HttpClient`, Privacy Shield
-> and Budget Guard come next, and the package is published to NuGet once they
-> are in ([decision 0045](../../docs/decisions/0045-dotnet-sdk.md)). Until
+> **Work in progress.** Traces, spans, the background sender and Privacy
+> Shield are in. Recording model calls through `HttpClient` and Budget Guard
+> come next, and the package is published to NuGet once they are in ([decision 0045](../../docs/decisions/0045-dotnet-sdk.md)). Until
 > then, reference the project: `dotnet add reference sdk/dotnet/src/Pulse.Llm`.
 
 ## Traces and spans
@@ -94,6 +93,57 @@ using var span = PulseSdk.StartSpan("rerank", PulseSpanKind.Tool);
   leak in. Content over 32 KiB is replaced by a preview marker, and requests
   are split to stay under 1 MiB.
 
+## Privacy Shield
+
+On by default, and the same as in the Python and TypeScript SDKs: the same
+detectors, and the same placeholder for the same value under the same key.
+Before anything leaves your process, these are masked:
+
+- captured content (prompts and outputs);
+- error messages and text attributes;
+- user and session references, tags and trace metadata.
+
+```text
+"Refund jane@example.com, card 4111 1111 1111 1111"
+→ "Refund <email:hcnhbkijpj>, card <card:aakodmboic>"
+```
+
+| `PrivacyDetector` | Finds |
+|---|---|
+| `Secret` | API keys (OpenAI, Anthropic, Stripe, AWS, GitHub, GitLab, Slack, Google, Pulse) and PEM private keys |
+| `Jwt` | JSON Web Tokens |
+| `Email` | E-mail addresses |
+| `Iban` | IBANs with a valid ISO 13616 checksum |
+| `Card` | Card numbers that pass the Luhn check |
+| `Phone` | International numbers (`+…` or `00…`) and North American formats |
+
+- **Same value, same placeholder.** Placeholders are an HMAC of the value, so
+  you can still see that two calls concern the same customer, but nobody who
+  only sees the traces can recover the value. The key is derived from your API
+  key. To keep placeholders stable when you rotate keys, set
+  `PULSE_PRIVACY_KEY` (or `PrivacyKey`).
+- **Only the recorded copy is masked.** Your provider still receives the real
+  request.
+- Each span counts what was masked (`pulse.privacy.email: 2`, …), so the
+  dashboard can show what was blocked, by type, without seeing the values.
+- Patterns cannot find everything (names and street addresses, for example). Add
+  your own patterns, a `Redact` function, or turn content capture off:
+
+```csharp
+PulseSdk.Init(new PulseOptions
+{
+    PrivacyShield = new PrivacyShieldOptions
+    {
+        Detect = [PrivacyDetector.Secret, PrivacyDetector.Jwt, PrivacyDetector.Email, PrivacyDetector.Card], // default: all
+        Patterns = new Dictionary<string, Regex> { ["order"] = new(@"ORD-\d{6}") }, // → <order:…>
+        Redact = text => text.Replace("Acme Corp", "<client>"), // runs last; if it throws, the text is dropped
+    },
+});
+```
+
+A string a pattern cannot finish checking (a custom `Regex` that times out, say)
+is dropped too, never sent unmasked.
+
 ## Keep the key on the server
 
 A Pulse API key can only send spans to its project, but anyone who holds it can
@@ -110,8 +160,10 @@ Pulse refuses it at once.
 | `Enabled` | `PULSE_ENABLED` | `true` |
 | `SampleRate` (whole traces) | `PULSE_SAMPLE_RATE` | `1` |
 | `CaptureContent` | `PULSE_CAPTURE_CONTENT` | `true` |
+| `Privacy` | `PULSE_PRIVACY` | `true` |
+| `PrivacyKey` | `PULSE_PRIVACY_KEY` | derived from the API key |
 
-Also `FlushInterval`, `MaxBatchSpans`, `MaxQueueSpans`, `MaxRetries`,
+Also `PrivacyShield` (above), `FlushInterval`, `MaxBatchSpans`, `MaxQueueSpans`, `MaxRetries`,
 `RequestTimeout`, `ShutdownTimeout`, `HttpHandler` (for proxies and tests) and
 `Logger`. Options win over environment variables; `PULSE_DEBUG=1` adds debug
 messages to the default logger.
