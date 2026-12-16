@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/sdk/dotnet/">
     <Project Path="sdk/dotnet/src/Pulse.Llm/Pulse.Llm.csproj" />
+    <Project Path="sdk/dotnet/tests/Pulse.Llm.Tests/Pulse.Llm.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Pulse.IntegrationTests/Pulse.IntegrationTests.csproj" />

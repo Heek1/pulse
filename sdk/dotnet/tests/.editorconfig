@@ -1,0 +1,12 @@
+# The same test rules as tests/ at the repository root.
+[*.cs]
+# Test method names use underscores for readability: Method_State_Expectation.
+dotnet_diagnostic.CA1707.severity = none
+# Test classes are instantiated by the framework.
+dotnet_diagnostic.CA1515.severity = none
+# Tests own short-lived disposables created per test.
+dotnet_diagnostic.CA2000.severity = suggestion
+# Tests use literal URIs for readability.
+dotnet_diagnostic.CA2234.severity = none
+dotnet_diagnostic.CA1054.severity = none
+dotnet_diagnostic.CA1056.severity = none
