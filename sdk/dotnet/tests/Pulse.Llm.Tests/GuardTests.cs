@@ -192,6 +192,18 @@ public sealed class GuardTests : IDisposable
         _logger.Warnings.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void The_exception_also_has_the_standard_constructors()
+    {
+        new BudgetExceededException().Message.ShouldBe("Pulse Budget Guard: the budget is used up.");
+        var cause = new InvalidOperationException("cause");
+        var error = new BudgetExceededException("over budget", cause);
+        error.InnerException.ShouldBeSameAs(cause);
+        error.Provider.ShouldBe("");
+        error.Model.ShouldBeNull();
+        error.Unreachable.ShouldBeFalse();
+    }
+
     [Theory]
     [InlineData("openai", "gpt-4.1", "gpt-4.1-mini")]
     [InlineData("openai", "gpt-4.1-2025-04-14", "gpt-4.1-mini")]
