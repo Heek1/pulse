@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -32,6 +33,26 @@ internal abstract class Operation
 
     /// <summary>An accumulator for a streamed response; <see langword="null"/> if the endpoint never streams.</summary>
     public virtual IStreamAccumulator? Stream() => null;
+
+    /// <summary>The model the request asks for: the body's <c>model</c>, unless the endpoint names it elsewhere.</summary>
+    public virtual string? RequestedModel(JsonObject? body, Uri uri) => Fields.Str(body?["model"]);
+
+    /// <summary>
+    /// Points <paramref name="request"/> at <paramref name="model"/> instead, for a Budget Guard
+    /// downgrade: the body's <c>model</c> by default. <paramref name="body"/> is the request's
+    /// parsed body; <see langword="false"/> when the request cannot be changed.
+    /// </summary>
+    public virtual bool Retarget(HttpRequestMessage request, JsonObject? body, string model)
+    {
+        if (body is null || request.Content is null)
+        {
+            return false;
+        }
+
+        body["model"] = model;
+        request.Content = ModelCall.Replacement(request.Content, Encoding.UTF8.GetBytes(body.ToJsonString(Wire.Compact)));
+        return true;
+    }
 }
 
 /// <summary>

@@ -13,6 +13,8 @@ internal sealed class GeminiGenerate(bool streams) : Operation
     public static readonly GeminiGenerate Generate = new(streams: false);
     public static readonly GeminiGenerate StreamGenerate = new(streams: true);
 
+    private const string ModelsSegment = "/models/";
+
     private static readonly KeyValuePair<string, string>[] Parameters =
     [
         new("temperature", "gen_ai.request.temperature"),
@@ -66,18 +68,37 @@ internal sealed class GeminiGenerate(bool streams) : Operation
 
     public override IStreamAccumulator? Stream() => new Accumulator();
 
+    public override string? RequestedModel(JsonObject? body, Uri uri) => ModelOf(uri);
+
+    /// <summary>The model is in the path, so a downgrade changes the address and leaves the body alone.</summary>
+    public override bool Retarget(HttpRequestMessage request, JsonObject? body, string model)
+    {
+        var uri = request.RequestUri!;
+        var path = uri.AbsolutePath;
+        var start = path.LastIndexOf(ModelsSegment, StringComparison.Ordinal);
+        var colon = path.LastIndexOf(':');
+        if (start < 0 || colon < start)
+        {
+            return false;
+        }
+
+        var moved = path[..(start + ModelsSegment.Length)] + Uri.EscapeDataString(model) + path[colon..];
+        request.RequestUri = new Uri(uri.GetLeftPart(UriPartial.Authority) + moved + uri.Query);
+        return true;
+    }
+
     /// <summary><c>gemini-2.5-flash</c> from <c>/v1beta/models/gemini-2.5-flash:generateContent</c>.</summary>
     internal static string? ModelOf(Uri uri)
     {
         var path = Uri.UnescapeDataString(uri.AbsolutePath);
-        var start = path.LastIndexOf("/models/", StringComparison.Ordinal);
+        var start = path.LastIndexOf(ModelsSegment, StringComparison.Ordinal);
         var colon = path.LastIndexOf(':');
         if (start < 0 || colon < start)
         {
             return null;
         }
 
-        var model = path[(start + "/models/".Length)..colon];
+        var model = path[(start + ModelsSegment.Length)..colon];
         return model.Length == 0 ? null : model;
     }
 
