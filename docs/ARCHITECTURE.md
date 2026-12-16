@@ -294,7 +294,8 @@ pulse/
 
 ### Later
 - Evals: comparing pass rates across prompt versions once spans carry one; rules and judges are in place ([decision 0044](decisions/0044-evals.md)).
-- .NET SDK; object storage for payloads; ClickHouse path.
+- .NET SDK, in progress: traces, spans and the sender are in; recording model calls through `HttpClient`, Privacy Shield and Budget Guard come next ([decision 0045](decisions/0045-dotnet-sdk.md)).
+- Object storage for payloads; ClickHouse path.
 
 ---
 
