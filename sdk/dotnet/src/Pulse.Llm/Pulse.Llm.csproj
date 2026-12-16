@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The .NET SDK (docs/decisions/0045): no dependencies, versioned apart from the server. -->
+  <PropertyGroup>
+    <RootNamespace>Pulse.Llm</RootNamespace>
+    <Version>0.1.0</Version>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- A library for unknown callers: every public member is documented. -->
+    <NoWarn>$([System.String]::Copy('$(NoWarn)').Replace('CS1591', ''))</NoWarn>
+
+    <IsPackable>true</IsPackable>
+    <PackageId>Pulse.Llm</PackageId>
+    <Description>Observability for LLM applications: traces, cost, latency and privacy for OpenAI, Anthropic and Gemini calls, with no dependencies.</Description>
+    <PackageTags>llm;observability;tracing;openai;anthropic;gemini;privacy</PackageTags>
+    <PackageProjectUrl>https://github.com/Heek1/pulse/tree/main/sdk/dotnet</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="Pulse.Llm.Tests" />
+  </ItemGroup>
+</Project>
