@@ -59,6 +59,27 @@ public sealed class ConfigTests
     }
 
     [Fact]
+    public void Budget_guard_comes_from_options_or_PULSE_GUARD_and_PULSE_GUARD_ON_ERROR()
+    {
+        var defaults = Config.Resolve(null, Env());
+        defaults.Guard.ShouldBeTrue();
+        defaults.GuardOnError.ShouldBe(GuardFailureMode.Open);
+
+        var environment = Config.Resolve(null, Env(("PULSE_GUARD", "false"), ("PULSE_GUARD_ON_ERROR", " Closed ")));
+        environment.Guard.ShouldBeFalse();
+        environment.GuardOnError.ShouldBe(GuardFailureMode.Closed);
+
+        var options = Config.Resolve(
+            new PulseOptions { Guard = true, GuardOnError = GuardFailureMode.Open },
+            Env(("PULSE_GUARD", "0"), ("PULSE_GUARD_ON_ERROR", "closed")));
+        options.Guard.ShouldBeTrue();
+        options.GuardOnError.ShouldBe(GuardFailureMode.Open);
+
+        Should.Throw<ArgumentException>(() => Config.Resolve(null, Env(("PULSE_GUARD_ON_ERROR", "shut"))));
+        Should.Throw<ArgumentOutOfRangeException>(() => Config.Resolve(new PulseOptions { GuardOnError = (GuardFailureMode)7 }, Env()));
+    }
+
+    [Fact]
     public void Values_that_cannot_work_are_refused_at_start_up()
     {
         Should.Throw<ArgumentException>(() => Config.Resolve(new PulseOptions { Endpoint = "pulse.example.com" }, Env()));
