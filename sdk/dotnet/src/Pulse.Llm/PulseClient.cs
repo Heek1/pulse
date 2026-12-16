@@ -23,7 +23,9 @@ internal sealed class PulseClient
                     config.ShutdownTimeout),
                 config.HttpHandler,
                 clock);
-        Tracer = new Tracer(Exporter, new TracerOptions(config.SampleRate, config.CaptureContent, Privacy: null, clock));
+        // Masking only matters for what is sent, so there is no masker when nothing is.
+        var privacy = config.Privacy && Exporter is not null ? new PrivacyShield(config.PrivacyShield, config.PrivacyKey, apiKey) : null;
+        Tracer = new Tracer(Exporter, new TracerOptions(config.SampleRate, config.CaptureContent, privacy, clock));
     }
 
     public Config Config { get; }

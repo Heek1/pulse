@@ -63,7 +63,8 @@ internal sealed class Tracer(ISpanSink? sink, TracerOptions options)
             // Content is only captured (copied and masked) when the span will be sent.
             options.CaptureContent && sampled && sink is not null,
             info,
-            options.Privacy,
+            // Unsampled spans are never sent, so their text is never masked.
+            sampled ? options.Privacy : null,
             restoresContext);
         if (span.Sampled && sink is not null)
         {

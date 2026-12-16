@@ -17,6 +17,9 @@ internal sealed record Config
     public bool Enabled { get; init; } = true;
     public double SampleRate { get; init; } = 1;
     public bool CaptureContent { get; init; } = true;
+    public bool Privacy { get; init; } = true;
+    public PrivacyShieldOptions? PrivacyShield { get; init; }
+    public string? PrivacyKey { get; init; }
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromSeconds(2);
     public int MaxBatchSpans { get; init; } = 100;
     public int MaxQueueSpans { get; init; } = 10_000;
@@ -53,6 +56,10 @@ internal sealed record Config
             Enabled = options.Enabled ?? Bool(env("PULSE_ENABLED")) ?? true,
             SampleRate = options.SampleRate ?? Number(env("PULSE_SAMPLE_RATE")) ?? 1,
             CaptureContent = options.CaptureContent ?? Bool(env("PULSE_CAPTURE_CONTENT")) ?? true,
+            Privacy = options.Privacy ?? Bool(env("PULSE_PRIVACY")) ?? true,
+            PrivacyShield = options.PrivacyShield,
+            // Not trimmed, as in the other SDKs: the same key must give the same placeholders.
+            PrivacyKey = options.PrivacyKey ?? NullIfEmpty(env("PULSE_PRIVACY_KEY")),
             FlushInterval = options.FlushInterval,
             MaxBatchSpans = options.MaxBatchSpans,
             MaxQueueSpans = options.MaxQueueSpans,
@@ -121,7 +128,14 @@ internal sealed record Config
         {
             throw new ArgumentOutOfRangeException("options", MaxRetries, "MaxRetries must be 0 or more.");
         }
+
+        if (PrivacyShield is not null)
+        {
+            Pulse.Llm.PrivacyShield.Check(PrivacyShield);
+        }
     }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
