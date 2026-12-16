@@ -39,7 +39,7 @@ public sealed class PulseOptions
     /// <summary>How long one request to Pulse may take; 10 seconds by default.</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>How long <c>PulseSdk.ShutdownAsync</c> and the exit hook wait for queued spans; 5 seconds by default.</summary>
+    /// <summary>How long <see cref="PulseSdk.ShutdownAsync"/> and the exit hook wait for queued spans; 5 seconds by default.</summary>
     public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>Receives the SDK's warnings; standard error by default.</summary>
