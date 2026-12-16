@@ -24,6 +24,22 @@ public sealed class PulseOptions
     /// </summary>
     public bool? CaptureContent { get; set; }
 
+    /// <summary>
+    /// Privacy Shield masks personal data and secrets in everything recorded before it
+    /// is sent (<c>PULSE_PRIVACY</c>); on unless set to <see langword="false"/>.
+    /// </summary>
+    public bool? Privacy { get; set; }
+
+    /// <summary>What Privacy Shield masks: every built-in detector by default.</summary>
+    public PrivacyShieldOptions? PrivacyShield { get; set; }
+
+    /// <summary>
+    /// The key for Privacy Shield's placeholders (<c>PULSE_PRIVACY_KEY</c>). Set it to keep
+    /// placeholders stable when the API key is rotated; by default it is derived from the
+    /// API key, which Pulse itself never stores.
+    /// </summary>
+    public string? PrivacyKey { get; set; }
+
     /// <summary>How often queued spans are sent; 2 seconds by default.</summary>
     public TimeSpan FlushInterval { get; set; } = TimeSpan.FromSeconds(2);
 
