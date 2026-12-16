@@ -9,9 +9,17 @@ namespace Pulse.Llm;
 /// streamed responses are recorded as they are read.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Budget Guard applies the project's budget policy to the same calls: <c>downgrade</c>
+/// sends the request to the paired cheaper model (the body's <c>model</c>, or the model in
+/// Gemini's path), and <c>block</c> throws <see cref="BudgetExceededException"/> before
+/// anything is sent. <see cref="PulseOptions.Guard"/> turns it off.
+/// </para>
+/// <para>
 /// With <c>IHttpClientFactory</c>, add it with <c>AddHttpMessageHandler(() =&gt; new PulseHandler())</c>.
 /// On its own, <c>new HttpClient(new PulseHandler())</c> sends through a new
 /// <see cref="HttpClientHandler"/>, or give the handler to send through.
+/// </para>
 /// </remarks>
 public sealed class PulseHandler : DelegatingHandler
 {
