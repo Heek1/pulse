@@ -23,10 +23,55 @@ var answer = await PulseSdk.TraceAsync(
     });
 ```
 
-> **Work in progress.** Traces, spans, the background sender and Privacy
-> Shield are in. Recording model calls through `HttpClient` and Budget Guard
-> come next, and the package is published to NuGet once they are in ([decision 0045](../../docs/decisions/0045-dotnet-sdk.md)). Until
+> **Work in progress.** Traces, spans, the background sender, Privacy Shield
+> and recording model calls through `HttpClient` are in. Budget Guard comes
+> next, and the package is published to NuGet once it is in ([decision 0045](../../docs/decisions/0045-dotnet-sdk.md)). Until
 > then, reference the project: `dotnet add reference sdk/dotnet/src/Pulse.Llm`.
+
+## Model calls
+
+`PulseHandler` records every model call an `HttpClient` makes. Give the
+provider SDK a client that sends through it:
+
+```csharp
+using var http = new HttpClient(new PulseHandler());
+
+// Anthropic
+var claude = new AnthropicClient { ApiKey = anthropicKey, HttpClient = http };
+
+// OpenAI, and anything built on its client (Microsoft.Extensions.AI included)
+var chat = new ChatClient("gpt-5-mini", new ApiKeyCredential(openAiKey),
+    new OpenAIClientOptions { Transport = new HttpClientPipelineTransport(http) });
+```
+
+With `IHttpClientFactory`, add it to the named client the SDK uses:
+`services.AddHttpClient("llm").AddHttpMessageHandler(() => new PulseHandler())`.
+
+Each call becomes an `llm` span inside the current trace, with the provider,
+the model, token counts (prompt-cache reads and writes, and reasoning tokens,
+included), the prompt and the answer. Answers have the same shape as in the
+Python and TypeScript SDKs, so the dashboard and Replay compare them across
+providers:
+
+```json
+{ "role": "assistant", "content": "...", "tool_calls": [{ "id": "...", "name": "...", "arguments": {} }] }
+```
+
+| Requests to | Recorded as |
+|---|---|
+| `…/chat/completions`, `…/responses` | `chat`: OpenAI, Azure OpenAI and compatible APIs |
+| `…/embeddings` | `embeddings` |
+| `…/v1/messages` | `chat`: Anthropic |
+| `…:generateContent`, `…:streamGenerateContent` | `generate_content`: Gemini API and Vertex AI |
+
+Every other request passes through untouched. Responses reach your code
+exactly as the provider sent them. A streamed response is recorded as you read
+it, with the time to its first bytes; the span ends at the end of the stream,
+when reading fails, or when you dispose it (marked `pulse.stream.incomplete`
+if the provider had not finished). The provider comes from the host
+(`api.openai.com`, `api.anthropic.com`, the Gemini and Vertex AI hosts), or
+from its domain for others (`api.groq.com` is `groq`); set it for a host that
+does not say: `new PulseHandler { Provider = "mistral" }`.
 
 ## Traces and spans
 
