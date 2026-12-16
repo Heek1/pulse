@@ -20,6 +20,8 @@ internal sealed record Config
     public bool Privacy { get; init; } = true;
     public PrivacyShieldOptions? PrivacyShield { get; init; }
     public string? PrivacyKey { get; init; }
+    public bool Guard { get; init; } = true;
+    public GuardFailureMode GuardOnError { get; init; } = GuardFailureMode.Open;
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromSeconds(2);
     public int MaxBatchSpans { get; init; } = 100;
     public int MaxQueueSpans { get; init; } = 10_000;
@@ -60,6 +62,8 @@ internal sealed record Config
             PrivacyShield = options.PrivacyShield,
             // Not trimmed, as in the other SDKs: the same key must give the same placeholders.
             PrivacyKey = options.PrivacyKey ?? NullIfEmpty(env("PULSE_PRIVACY_KEY")),
+            Guard = options.Guard ?? Bool(env("PULSE_GUARD")) ?? true,
+            GuardOnError = options.GuardOnError ?? FailureMode(env("PULSE_GUARD_ON_ERROR")) ?? GuardFailureMode.Open,
             FlushInterval = options.FlushInterval,
             MaxBatchSpans = options.MaxBatchSpans,
             MaxQueueSpans = options.MaxQueueSpans,
@@ -129,11 +133,25 @@ internal sealed record Config
             throw new ArgumentOutOfRangeException("options", MaxRetries, "MaxRetries must be 0 or more.");
         }
 
+        if (!Enum.IsDefined(GuardOnError))
+        {
+            throw new ArgumentOutOfRangeException("options", GuardOnError, "GuardOnError must be Open or Closed.");
+        }
+
         if (PrivacyShield is not null)
         {
             Pulse.Llm.PrivacyShield.Check(PrivacyShield);
         }
     }
+
+    /// <summary><c>open</c> or <c>closed</c>, in any case; anything else cannot work.</summary>
+    private static GuardFailureMode? FailureMode(string? value) => Blank(value)?.ToLowerInvariant() switch
+    {
+        null => null,
+        "open" => GuardFailureMode.Open,
+        "closed" => GuardFailureMode.Closed,
+        _ => throw new ArgumentException("PULSE_GUARD_ON_ERROR must be \"open\" or \"closed\"."),
+    };
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 

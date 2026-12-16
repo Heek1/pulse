@@ -40,6 +40,15 @@ public sealed class PulseOptions
     /// </summary>
     public string? PrivacyKey { get; set; }
 
+    /// <summary>
+    /// Budget Guard applies the project's budget policy to model calls made through
+    /// <see cref="PulseHandler"/> (<c>PULSE_GUARD</c>); on unless set to <see langword="false"/>.
+    /// </summary>
+    public bool? Guard { get; set; }
+
+    /// <summary>What Budget Guard does while Pulse cannot be reached (<c>PULSE_GUARD_ON_ERROR</c>); <see cref="GuardFailureMode.Open"/> by default.</summary>
+    public GuardFailureMode? GuardOnError { get; set; }
+
     /// <summary>How often queued spans are sent; 2 seconds by default.</summary>
     public TimeSpan FlushInterval { get; set; } = TimeSpan.FromSeconds(2);
 
