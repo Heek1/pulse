@@ -23,9 +23,9 @@ var answer = await PulseSdk.TraceAsync(
     });
 ```
 
-> **Work in progress.** Traces, spans, the background sender, Privacy Shield
-> and recording model calls through `HttpClient` are in. Budget Guard comes
-> next, and the package is published to NuGet once it is in ([decision 0045](../../docs/decisions/0045-dotnet-sdk.md)). Until
+> **Work in progress.** Traces, spans, the background sender, Privacy Shield,
+> recording model calls through `HttpClient` and Budget Guard are in. The
+> package is published to NuGet once its release is set up ([decision 0045](../../docs/decisions/0045-dotnet-sdk.md)). Until
 > then, reference the project: `dotnet add reference sdk/dotnet/src/Pulse.Llm`.
 
 ## Model calls
@@ -189,12 +189,56 @@ PulseSdk.Init(new PulseOptions
 A string a pattern cannot finish checking (a custom `Regex` that times out, say)
 is dropped too, never sent unmasked.
 
+## Budget Guard
+
+Set a monthly or daily budget for the project in the dashboard and choose what
+happens once it is used up. The SDK applies that policy to every model call made
+through `PulseHandler`, sampled or not:
+
+| Policy | What the call does | On the span |
+|---|---|---|
+| `warn` | Runs as asked; a warning is logged (at most once a minute) | `pulse.guard.action = "warn"` |
+| `downgrade` | Goes to the cheaper model paired with it in the dashboard, such as `gpt-4.1` → `gpt-4.1-mini`: the handler changes the request's `model`, or the model in Gemini's path, before sending it. A model without a pair is only warned about | `"downgrade"`, and `pulse.guard.requested_model` |
+| `block` | Throws `BudgetExceededException` instead of calling the provider | `"block"`, recorded as a failed span |
+
+```csharp
+try
+{
+    reply = await chat.CompleteChatAsync(messages);
+}
+catch (BudgetExceededException error)
+{
+    // error.Period is "day" or "month"; error.SpentUsd and error.LimitUsd say by how much
+    reply = CachedAnswerOrApology(error);
+}
+```
+
+- **It never waits for Pulse.** The budget's state is fetched in the background
+  at start-up and every 30 seconds after, and each call reads the last answer.
+  Its timer never keeps your process alive, and a request for the state gives
+  up after 5 seconds.
+- **It fails open.** Until the first answer, and whenever Pulse cannot be
+  reached for more than three refreshes, calls run as asked. Set
+  `GuardOnError = GuardFailureMode.Closed` to treat an unreachable Pulse as a
+  used-up budget instead: the last policy seen applies, or `block` if none was.
+- **It is a brake, not a quota.** Spend is evaluated every 30 seconds and the
+  SDK refreshes every 30 seconds, so a burst can overshoot a limit by up to
+  about a minute of calls.
+- `BudgetExceededException` is not an `HttpRequestException` or an
+  `IOException`, so retry policies that retry network errors do not retry it.
+- Dated model ids (`gpt-4.1-2025-04-14`, `claude-sonnet-4-5-20250929`) match
+  their pair. Every span the guard touched carries `pulse.guard.action`,
+  `pulse.guard.reason` (`exceeded`, or `unreachable` with `GuardOnError`
+  `Closed`) and `pulse.guard.period`, and the dashboard marks it in the
+  request's waterfall.
+- The state is fetched through `HttpHandler` when you set one (for a proxy, say).
+
 ## Keep the key on the server
 
-A Pulse API key can only send spans to its project, but anyone who holds it can
-do that. Keep it in your server's configuration, never in a desktop or mobile
-app you ship to users. If a key leaks, revoke it in the project's settings:
-Pulse refuses it at once.
+A Pulse API key can only send spans to its project and read that project's
+Budget Guard state, but anyone who holds it can do both. Keep it in your
+server's configuration, never in a desktop or mobile app you ship to users. If
+a key leaks, revoke it in the project's settings: Pulse refuses it at once.
 
 ## Configuration
 
@@ -207,6 +251,8 @@ Pulse refuses it at once.
 | `CaptureContent` | `PULSE_CAPTURE_CONTENT` | `true` |
 | `Privacy` | `PULSE_PRIVACY` | `true` |
 | `PrivacyKey` | `PULSE_PRIVACY_KEY` | derived from the API key |
+| `Guard` | `PULSE_GUARD` | `true`: fetch the budget's state and apply its policy |
+| `GuardOnError` | `PULSE_GUARD_ON_ERROR` | `Open` (`open`): calls run as asked when Pulse cannot be reached; `Closed` (`closed`) applies the policy instead |
 
 Also `PrivacyShield` (above), `FlushInterval`, `MaxBatchSpans`, `MaxQueueSpans`, `MaxRetries`,
 `RequestTimeout`, `ShutdownTimeout`, `HttpHandler` (for proxies and tests) and
