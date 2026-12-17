@@ -9,7 +9,7 @@
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHeek1%2Fpulse%2Fbadges%2Fcoverage-dotnet.json)](https://github.com/Heek1/pulse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30D158.svg)](LICENSE)
 
-**[Open the live demo](https://heek1.github.io/pulse/)** · [Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#security)
+**[Open the live demo](https://heek1.github.io/pulse/)** · [Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#security) · [Docs](https://heek1.github.io/pulse/docs/)
 
 <a href="https://heek1.github.io/pulse/projects/demo/traces/"><img src="docs/media/live.gif" width="880" alt="The Pulse Traces page. The Heartbeat, a line of green dots, beats every five seconds with the requests that arrived, and new requests appear at the top of the list."></a>
 
@@ -219,7 +219,9 @@ their own traces and metrics to any OpenTelemetry backend, or to a project in
 Pulse ([how](docs/OBSERVING-PULSE.md)).
 
 The design is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and the
-reasoning behind each choice is in [`docs/decisions/`](docs/decisions/).
+reasoning behind each choice is in [`docs/decisions/`](docs/decisions/). The
+[docs site](https://heek1.github.io/pulse/docs/) has both, with the SDK and
+API references, built from these same files.
 
 ```
 src/        .NET services: Pulse.Api, Pulse.Worker, Pulse.Core, Pulse.Data
