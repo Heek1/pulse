@@ -1,6 +1,7 @@
 # 0045. A .NET SDK that records model calls at the HTTP layer
 
-- **Status:** accepted
+- **Status:** accepted; its NuGet release is described in
+  [0046](0046-publishing-the-dotnet-sdk.md)
 - **Date:** 2026-12-16
 
 ## Context

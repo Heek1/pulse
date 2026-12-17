@@ -1,7 +1,8 @@
 # 0033. Publishing the SDKs with trusted publishing
 
 - **Status:** accepted; npm releases are staged since
-  [0040](0040-staged-npm-releases.md)
+  [0040](0040-staged-npm-releases.md); the .NET SDK is published to NuGet the
+  same way since [0046](0046-publishing-the-dotnet-sdk.md)
 - **Date:** 2026-12-07
 
 ## Context
