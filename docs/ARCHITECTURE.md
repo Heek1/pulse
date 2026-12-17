@@ -290,7 +290,9 @@ pulse/
 ### v1.0
 - Live view over SignalR; alerts with email or webhook; TypeScript SDK.
 - Multi-org, roles, retention; dead-letter view; Pulse observing itself.
-- Demo deployment, SDKs published to PyPI and npm, docs site.
+- Demo deployment, SDKs published to PyPI and npm, docs site (built from
+  this repository's Markdown at heek1.github.io/pulse/docs,
+  [decision 0047](decisions/0047-docs-site.md)).
 
 ### Later
 - Evals: comparing pass rates across prompt versions once spans carry one; rules and judges are in place ([decision 0044](decisions/0044-evals.md)).
