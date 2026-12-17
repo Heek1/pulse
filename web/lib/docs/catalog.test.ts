@@ -23,6 +23,8 @@ describe("resolveLink", () => {
     ["docs/ARCHITECTURE.md", "missing.md", "broken", `${BLOB}/docs/missing.md`],
     ["docs/ARCHITECTURE.md", "../../outside.md", "broken", "../../outside.md"],
     ["sdk/python/README.md", `${BLOB}/docs/MISSING.md`, "broken", `${BLOB}/docs/MISSING.md`],
+    ["docs/ARCHITECTURE.md", "javascript:alert(1)", "broken", "javascript:alert(1)"],
+    ["SECURITY.md", "mailto:security@example.com", "external", "mailto:security@example.com"],
   ])("from %s, %s is a %s link to %s", (from, href, kind, target) => {
     expect(resolveLink(from, href)).toEqual({ kind, href: target });
   });

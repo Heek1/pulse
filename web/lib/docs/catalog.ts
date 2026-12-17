@@ -257,10 +257,14 @@ export type LinkTarget =
   | { readonly kind: "anchor"; readonly href: string }
   /** GitHub or another site. */
   | { readonly kind: "external"; readonly href: string }
-  /** A file that is not in the repository; the corpus test keeps these out. */
+  /** A file that is not in the repository, or an address that is not a web page; shown as text, and kept out by the corpus test. */
   | { readonly kind: "broken"; readonly href: string };
 
+/** The site's own address, for canonical links. */
+export const SITE_URL = "https://heek1.github.io/pulse";
+
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const SAFE_SCHEME = /^(?:https?:\/\/|mailto:)/i;
 
 /**
  * Where a link written in `from` leads on the site.
@@ -275,7 +279,8 @@ export function resolveLink(from: string, href: string): LinkTarget {
 
   const repository = [`${REPOSITORY_URL}/blob/main/`, `${REPOSITORY_URL}/tree/main/`].find((prefix) => href.startsWith(prefix));
   if ((SCHEME.test(href) || href.startsWith("//")) && !repository) {
-    return { kind: "external", href };
+    // Only web and mail addresses become links; `javascript:` and the like stay text.
+    return SAFE_SCHEME.test(href) ? { kind: "external", href } : { kind: "broken", href };
   }
 
   const hashAt = href.indexOf("#");
