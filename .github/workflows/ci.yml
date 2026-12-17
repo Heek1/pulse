@@ -49,6 +49,13 @@ jobs:
       - name: Build (warnings are errors)
         run: dotnet build Pulse.slnx --configuration Release --no-restore
 
+      # The release workflow packs the same way, so a package NuGet would
+      # refuse is caught here rather than after a tag is pushed.
+      - name: Pack the .NET SDK (NuGet package validation)
+        run: >-
+          dotnet pack sdk/dotnet/src/Pulse.Llm/Pulse.Llm.csproj --configuration Release
+          --no-build --output "$RUNNER_TEMP/package"
+
       - name: Test with coverage (Testcontainers runs real Postgres and Redis)
         run: >-
           dotnet test --solution Pulse.slnx --configuration Release --no-build
