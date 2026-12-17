@@ -260,11 +260,6 @@
   color: var(--text-muted);
 }
 
-/* Not built yet: a dashed rule instead of a solid one. */
-.planned .fact {
-  border-top-style: dashed;
-}
-
 .footer {
   display: flex;
   flex-wrap: wrap;
