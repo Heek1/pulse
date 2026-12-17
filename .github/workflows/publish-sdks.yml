@@ -2,11 +2,12 @@ name: Publish SDKs
 
 # Publishes an SDK when its release tag is pushed (docs/decisions/0033):
 #
-#   python-sdk/v0.1.0      → PyPI, pulse-llm
-#   typescript-sdk/v0.1.2  → npm,  pulse-llm (staged: a maintainer approves it
+#   python-sdk/v0.1.0      → PyPI,  pulse-llm
+#   typescript-sdk/v0.1.2  → npm,   pulse-llm (staged: a maintainer approves it
 #                            on npmjs.com with 2FA, docs/decisions/0040)
+#   dotnet-sdk/v0.1.0      → NuGet, Pulse.Llm (docs/decisions/0046)
 #
-# Both registries trust this workflow through OpenID Connect ("trusted
+# Every registry trusts this workflow through OpenID Connect ("trusted
 # publishing"), so no registry token exists in the repository or its secrets.
 # Each SDK is built and tested in a job that cannot publish; only the publish
 # job, in its own GitHub environment, may request an OIDC token, and it runs
@@ -17,6 +18,7 @@ on:
     tags:
       - "python-sdk/v*"
       - "typescript-sdk/v*"
+      - "dotnet-sdk/v*"
 
 permissions: {}
 
@@ -217,3 +219,130 @@ jobs:
           done
           echo "::error::sigstore's transparency log refused the provenance entry 6 times. Check https://status.sigstore.dev and re-run this job."
           exit 1
+
+  dotnet-build:
+    name: Build the .NET SDK
+    if: startsWith(github.ref_name, 'dotnet-sdk/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET (newest patch of the 10.0.4xx band; global.json is the floor)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.4xx
+
+      - name: Check that the tag matches the version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(dotnet msbuild sdk/dotnet/src/Pulse.Llm/Pulse.Llm.csproj -getProperty:Version)
+          if [ "$TAG" != "dotnet-sdk/v$version" ]; then
+            echo "::error::Tag $TAG does not match version $version in Pulse.Llm.csproj."
+            exit 1
+          fi
+
+      - name: Restore (locked)
+        run: dotnet restore sdk/dotnet/tests/Pulse.Llm.Tests/Pulse.Llm.Tests.csproj --locked-mode
+
+      - name: Check formatting and code style
+        run: |
+          dotnet format sdk/dotnet/src/Pulse.Llm/Pulse.Llm.csproj --verify-no-changes --no-restore
+          dotnet format sdk/dotnet/tests/Pulse.Llm.Tests/Pulse.Llm.Tests.csproj --verify-no-changes --no-restore
+
+      - name: Build (warnings are errors) and test
+        run: |
+          dotnet build sdk/dotnet/tests/Pulse.Llm.Tests/Pulse.Llm.Tests.csproj --configuration Release --no-restore
+          dotnet test --project sdk/dotnet/tests/Pulse.Llm.Tests/Pulse.Llm.Tests.csproj --configuration Release --no-build
+
+      - name: Pack (the package and its symbols)
+        run: |
+          dotnet pack sdk/dotnet/src/Pulse.Llm/Pulse.Llm.csproj --configuration Release --no-build --output "$RUNNER_TEMP/package"
+          sha256sum "$RUNNER_TEMP"/package/*
+
+      - name: Keep the package for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-sdk-package
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          retention-days: 7
+
+  dotnet-publish:
+    name: Publish the .NET SDK to NuGet
+    needs: dotnet-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: nuget
+      url: https://www.nuget.org/packages/Pulse.Llm
+    permissions:
+      id-token: write # trusted publishing; also signs the attestation
+      attestations: write # keeps the attestation with the repository
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - name: Check that the NuGet user is set
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+        run: |
+          if [ -z "$NUGET_USER" ]; then
+            echo "::error::Set the NUGET_USER secret of the nuget environment to the nuget.org username that created the trusted publishing policy (docs/RELEASING.md)."
+            exit 1
+          fi
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.4xx
+
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dotnet-sdk-package
+          path: package/
+
+      # nuget.org records no provenance, and it adds its own signature to each
+      # package, so the .nupkg users download is not byte for byte the one
+      # pushed here. The attestation therefore also covers the assembly inside,
+      # which NuGet unpacks unchanged:
+      #
+      #   gh attestation verify Pulse.Llm.dll --repo Heek1/pulse
+      #
+      # It is signed before the push: when sigstore refuses it, nothing is
+      # published and the job can be re-run.
+      - name: Take the assembly out of the package
+        run: unzip package/Pulse.Llm.*.nupkg 'lib/*/Pulse.Llm.dll' -d assembly/
+
+      - name: Attest where the package was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            package/*
+            assembly/lib/*/Pulse.Llm.dll
+
+      - name: Exchange the OIDC token for a NuGet key that lasts an hour
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      # The symbols package lying next to the .nupkg is pushed with it.
+      # --skip-duplicate lets a re-run finish when an earlier attempt has
+      # already pushed this version.
+      - name: Push to NuGet
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: >-
+          dotnet nuget push "package/*.nupkg" --api-key "$NUGET_API_KEY"
+          --source https://api.nuget.org/v3/index.json --skip-duplicate
