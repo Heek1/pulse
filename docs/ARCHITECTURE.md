@@ -294,7 +294,7 @@ pulse/
 
 ### Later
 - Evals: comparing pass rates across prompt versions once spans carry one; rules and judges are in place ([decision 0044](decisions/0044-evals.md)).
-- .NET SDK, in progress: traces, spans, the sender, Privacy Shield, recording model calls through `HttpClient` and Budget Guard are in; packaging and the NuGet release come next ([decision 0045](decisions/0045-dotnet-sdk.md)).
+- .NET SDK: traces, spans, the sender, Privacy Shield, recording model calls through `HttpClient` and Budget Guard are in ([decision 0045](decisions/0045-dotnet-sdk.md)), and so is its release workflow; version 0.1.0 goes to NuGet once the maintainer's nuget.org account is set up ([decision 0046](decisions/0046-publishing-the-dotnet-sdk.md)).
 - Object storage for payloads; ClickHouse path.
 
 ---
