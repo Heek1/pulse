@@ -23,10 +23,12 @@ var answer = await PulseSdk.TraceAsync(
     });
 ```
 
-> **Work in progress.** Traces, spans, the background sender, Privacy Shield,
-> recording model calls through `HttpClient` and Budget Guard are in. The
-> package is published to NuGet once its release is set up ([decision 0045](../../docs/decisions/0045-dotnet-sdk.md)). Until
-> then, reference the project: `dotnet add reference sdk/dotnet/src/Pulse.Llm`.
+> **Before the first release.** Version 0.1.0 is ready: traces, spans, the
+> background sender, Privacy Shield, recording model calls through
+> `HttpClient` and Budget Guard. It goes to NuGet once the maintainer's
+> nuget.org account is set up
+> ([decision 0046](https://github.com/Heek1/pulse/blob/main/docs/decisions/0046-publishing-the-dotnet-sdk.md)).
+> Until then, reference the project: `dotnet add reference sdk/dotnet/src/Pulse.Llm`.
 
 ## Model calls
 
