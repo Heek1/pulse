@@ -58,22 +58,32 @@ const SECURITY = [
   },
 ];
 
-const NEXT = [
+/** The rest of the dashboard, each opening on its page in the demo. */
+const MORE = [
   {
-    title: "Privacy Shield view",
-    text: "What the SDK masked in each project, by type and over time, without ever showing a masked value.",
-  },
-  {
-    title: "Budget guard",
-    text: "A forecast of the month's spend, and an SDK that warns, switches to a cheaper model or stops when a budget runs out.",
+    title: "Budget Guard",
+    href: "/projects/demo/budget",
+    text: "Daily and monthly budgets, with a cone of where spend is likely to end. Once one is used up, the SDK warns, switches to a cheaper model or stops the call.",
   },
   {
     title: "Alerts",
-    text: "Error rate, latency and spend checked against your limits, sent as signed webhooks that cannot reach your internal network.",
+    href: "/projects/demo/alerts",
+    text: "Rules on error rate, latency, cost or calls, sent as signed webhooks that cannot reach your internal network.",
   },
   {
-    title: "Audit chain",
-    text: "Every administrative action in a hash-chained log, so changing the history shows.",
+    title: "Evals",
+    href: "/projects/demo/evals",
+    text: "Rules and model judges grade each reply as it is stored, with pass rates by day and by model, and the latest failures.",
+  },
+  {
+    title: "Replay",
+    href: DEMO_HREF,
+    text: "Run a recorded model call again on another model or with an edited prompt, and compare both answers word by word. Open a request and press Replay on a model call.",
+  },
+  {
+    title: "Audit log",
+    href: "/organizations/demo/#audit",
+    text: "Every change to members, projects and keys in a hash chain. One button checks it from the first entry to the newest.",
   },
 ];
 
@@ -252,22 +262,24 @@ export default function LandingPage() {
           </dl>
         </section>
 
-        <section className={styles.section} aria-labelledby="next-title">
+        <section className={styles.section} aria-labelledby="more-title">
           <div className={styles.intro}>
-            <h2 id="next-title" className={styles.heading}>
-              Coming next
+            <h2 id="more-title" className={styles.heading}>
+              Also in the dashboard
             </h2>
             <div className={styles.copy}>
               <p>
-                Pulse is built in the open, one milestone at a time. These are being built now; follow them in the{" "}
-                <a href={`${REPOSITORY_URL}/pulls`}>pull requests</a>.
+                Each of these runs in the live demo, on the demo&apos;s own data. What comes after them is on the{" "}
+                <Link href={`${DOCS_HREF}architecture/#12-milestones`}>roadmap</Link>.
               </p>
             </div>
           </div>
-          <dl className={`${styles.facts} ${styles.planned}`}>
-            {NEXT.map((item) => (
+          <dl className={styles.facts}>
+            {MORE.map((item) => (
               <div key={item.title} className={styles.fact}>
-                <dt>{item.title}</dt>
+                <dt>
+                  <Link href={item.href}>{item.title}</Link>
+                </dt>
                 <dd>{item.text}</dd>
               </div>
             ))}
