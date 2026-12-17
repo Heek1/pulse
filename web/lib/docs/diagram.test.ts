@@ -54,6 +54,33 @@ describe("readDiagram: flowcharts", () => {
     });
   });
 
+  it("reads every kind of link, and labels that start with any character", () => {
+    const { diagram, unread } = readDiagram(`flowchart LR
+    A -- 2xx or 4xx --> B
+    A -- #1 (first) --> C
+    A == "bold" ==> D
+    A -. dotted .-> E
+    A -.->|later| F
+    A --- G
+    A === H
+    A -.- I`);
+
+    expect(unread).toEqual([]);
+    expect(diagram).toMatchObject({
+      kind: "flowchart",
+      edges: [
+        { to: ["B"], label: ["2xx or 4xx"] },
+        { to: ["C"], label: ["#1 (first)"] },
+        { to: ["D"], label: ["bold"] },
+        { to: ["E"], label: ["dotted"] },
+        { to: ["F"], label: ["later"] },
+        { to: ["G"], label: null },
+        { to: ["H"], label: null },
+        { to: ["I"], label: null },
+      ],
+    });
+  });
+
   it("returns the lines it does not understand", () => {
     expect(readDiagram("flowchart LR\n  A --> B\n  A ~~~ B\n  click A callback").unread).toEqual(["A ~~~ B", "click A callback"]);
   });

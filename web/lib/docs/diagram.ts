@@ -85,13 +85,55 @@ const SHAPES: readonly (readonly [string, string])[] = [
   [">", "]"],
 ];
 
-/** Arrows, in the order they are tried: with a quoted label, with `|label|`, plain, with a bare label. */
-const CONNECTORS: readonly RegExp[] = [
-  /^(?:--|==|-\.)\s*"([^"]*)"\s*(?:-->|==>|\.->)/,
-  /^(?:-->|==>|-\.->|---|===|-\.-)\s*\|([^|]*)\|/,
-  /^(?:-->|==>|-\.->|---|===|-\.-)/,
-  /^(?:--|==)\s*([^\s"->][^-]*?)\s*(?:-->|==>)/,
-];
+/**
+ * Links with nothing in the middle, `A --> B` or `A -->|label| B`. Longer ones come first,
+ * so `-.->` is not read as `-.-`. Plain strings, not patterns: a label may hold any character.
+ */
+const LINKS = ["-.->", "-->", "==>", "---", "===", "-.-"] as const;
+
+/** Links with their label in the middle, `A -- label --> B`: how each one opens and closes. */
+const LABELLED_LINKS = [
+  ["--", "-->"],
+  ["==", "==>"],
+  ["-.", ".->"],
+] as const;
+
+interface Link {
+  /** How many characters the link takes, label included. */
+  readonly length: number;
+  readonly label: string | null;
+}
+
+/** Reads the link at the start of `rest`: `-->`, `-->|label|`, `-- label -->` or `-- "label" -->`. */
+function readLink(rest: string): Link | null {
+  const plain = LINKS.find((link) => rest.startsWith(link));
+  if (plain) {
+    const piped = /^\s*\|([^|]*)\|/.exec(rest.slice(plain.length));
+    return piped ? { length: plain.length + piped[0].length, label: piped[1] ?? "" } : { length: plain.length, label: null };
+  }
+
+  const labelled = LABELLED_LINKS.find(([open]) => rest.startsWith(open));
+  if (!labelled) {
+    return null;
+  }
+  const [open, close] = labelled;
+  const text = rest.slice(open.length);
+  const start = text.length - text.trimStart().length;
+
+  if (text[start] === '"') {
+    const quote = text.indexOf('"', start + 1);
+    const after = text.slice(quote + 1);
+    const gap = after.length - after.trimStart().length;
+    if (quote < 0 || !after.startsWith(close, gap)) {
+      return null;
+    }
+    return { length: open.length + quote + 1 + gap + close.length, label: text.slice(start + 1, quote) };
+  }
+
+  const end = text.indexOf(close);
+  const words = end < 0 ? "" : text.slice(start, end).trim();
+  return words === "" ? null : { length: open.length + end + close.length, label: words };
+}
 
 interface NodeRef {
   readonly id: string;
@@ -184,12 +226,12 @@ function readFlowchart(lines: readonly string[]): ReadDiagram {
       if (rest === "") {
         break;
       }
-      const connector = CONNECTORS.map((pattern) => pattern.exec(rest)).find((match) => match !== null);
-      if (!connector) {
+      const link = readLink(rest);
+      if (!link) {
         understood = false;
         break;
       }
-      const at = line.length - rest.length + connector[0].length;
+      const at = line.length - rest.length + link.length;
       const start = at + (line.slice(at).length - line.slice(at).trimStart().length);
       const target = readNode(line, start);
       if (!target) {
@@ -197,7 +239,7 @@ function readFlowchart(lines: readonly string[]): ReadDiagram {
         break;
       }
       define(target);
-      edges.push({ from: node.id, to: target.id, label: connector[1] ? label(connector[1]) : null });
+      edges.push({ from: node.id, to: target.id, label: link.label ? label(link.label) : null });
       node = target;
       p = target.end;
     }
