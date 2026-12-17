@@ -16,6 +16,7 @@ export const metadata: Metadata = {
 };
 
 const DEMO_HREF = "/projects/demo/traces";
+const DOCS_HREF = "/docs/";
 
 /** A question for Ask Pulse, read at build time into the query the Ask page runs. */
 const QUESTION = "slowest Gemini calls from yesterday that failed";
@@ -85,9 +86,10 @@ export default function LandingPage() {
       </a>
       <header className={styles.top}>
         <Link href="/" className={styles.brand} aria-label="Pulse home">
-          <Logo />
+          <Logo compact />
         </Link>
         <nav className={styles.nav} aria-label="Pulse">
+          <Link href={DOCS_HREF}>Docs</Link>
           <Link href={DEMO_HREF}>Live demo</Link>
           <a href={REPOSITORY_URL}>GitHub</a>
         </nav>
@@ -235,8 +237,8 @@ export default function LandingPage() {
             <div className={styles.copy}>
               <p>
                 Prompts carry customers&apos; words, so Pulse is built like it holds them. The{" "}
-                <a href={`${REPOSITORY_URL}/blob/main/SECURITY.md`}>security policy</a> and the{" "}
-                <a href={`${REPOSITORY_URL}/blob/main/docs/THREAT-MODEL.md`}>threat model</a> have the details.
+                <Link href={`${DOCS_HREF}security/`}>security policy</Link> and the{" "}
+                <Link href={`${DOCS_HREF}threat-model/`}>threat model</Link> have the details.
               </p>
             </div>
           </div>
@@ -278,6 +280,7 @@ export default function LandingPage() {
           Pulse is open source under the MIT licence. Built by Vladyslav Yuzevych.
         </p>
         <p className={styles.footerLinks}>
+          <Link href={DOCS_HREF}>Docs</Link>
           <a href={REPOSITORY_URL}>Source on GitHub</a>
           <a href={`${REPOSITORY_URL}/blob/main/SECURITY.md`}>Report a vulnerability</a>
         </p>
