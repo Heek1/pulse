@@ -1,6 +1,7 @@
-# Publishes the static demo and its front page to GitHub Pages,
-# https://heek1.github.io/pulse/ (docs/decisions/0021-static-demo.md).
-# It runs when main changes the dashboard, and by hand.
+# Publishes the static demo, its front page and the docs to GitHub Pages,
+# https://heek1.github.io/pulse/ (docs/decisions/0021-static-demo.md,
+# docs/decisions/0047-docs-site.md). It runs when main changes the dashboard
+# or a page of the docs, and by hand.
 name: Pages
 
 on:
@@ -8,6 +9,10 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "docs/**"
+      - "sdk/*/README.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
