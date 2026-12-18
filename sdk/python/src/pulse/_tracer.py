@@ -16,6 +16,7 @@ from typing import Any, ParamSpec, Protocol, TypeVar, cast
 from pulse._guard import Guard
 from pulse._ids import new_span_id, new_trace_id
 from pulse._privacy import Masker
+from pulse._prompt import NAME_ATTRIBUTE, VERSION_ATTRIBUTE, current_prompt
 from pulse._span import KINDS, Span, TraceInfo
 
 logger = logging.getLogger("pulse")
@@ -81,6 +82,11 @@ class Tracer:
             trace=trace,
             privacy=self._privacy,
         )
+        # Only model calls say which prompt they ran with, so a trace shows which call used it.
+        if kind == "llm" and (prompt := current_prompt()) is not None:
+            span.attributes[NAME_ATTRIBUTE] = prompt.name
+            if prompt.version is not None:
+                span.attributes[VERSION_ATTRIBUTE] = prompt.version
         if span.sampled and self._sink is not None:
             span.mask_trace()
         return span

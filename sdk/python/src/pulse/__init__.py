@@ -10,7 +10,8 @@ Pulse: observability for LLM applications.
     def answer(ticket: str) -> str:
         with pulse.span("search", kind="retrieval"):
             ...
-        return client.chat.completions.create(...)
+        with pulse.prompt("answer_ticket", version="4"):
+            return client.chat.completions.create(...)
 
 Until ``init`` is called with an API key, every span is a no-op, so
 instrumented code runs unchanged in tests and local scripts. Nothing in this
@@ -29,6 +30,7 @@ from pulse._config import Config, from_environment, is_sendable_api_key
 from pulse._exporter import BatchExporter, Transport
 from pulse._guard import BudgetExceeded, Guard, GuardFetch
 from pulse._privacy import PrivacyShield
+from pulse._prompt import PromptScope, make
 from pulse._providers import SHAPES
 from pulse._span import Span, SpanKind, TraceInfo
 from pulse._tracer import SpanScope, Tracer, current_span
@@ -45,6 +47,7 @@ __all__ = [
     "current_span",
     "flush",
     "init",
+    "prompt",
     "shutdown",
     "span",
     "trace",
@@ -175,6 +178,24 @@ def trace(
 def span(name: str | None = None, *, kind: SpanKind = "chain") -> SpanScope:
     """Records one step inside the current trace (or starts a trace if there is none)."""
     return SpanScope(lambda: _client.tracer, name, kind, None)
+
+
+def prompt(name: str, *, version: str | int | None = None) -> PromptScope:
+    """
+    Marks the model calls made inside the block as made with prompt ``name``, at
+    ``version`` if given — as a ``with`` or ``async with`` block or a decorator. The
+    dashboard then compares the versions of a prompt: cost, latency, errors and eval
+    pass rates.
+
+    ``name`` names a template, such as ``"answer_ticket"``, and ``version`` a
+    version of it, such as ``"4"``, ``"2026-12-18"`` or ``"prod"``. Both are labels
+    from your code, stored as sent: never put users' data in them, and do not
+    make the version change on every call. Only ``llm`` spans get them; the
+    innermost block wins. A name that is not 1 to 128 characters of text, or a
+    version that is neither up to 64 characters nor a whole number, is left out
+    with a warning instead of raising.
+    """
+    return PromptScope(make(name, version))
 
 
 def wrap(client: T, *, provider: str | None = None) -> T:
