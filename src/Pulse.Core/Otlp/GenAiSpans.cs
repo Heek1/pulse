@@ -249,8 +249,16 @@ public static class GenAiSpans
 
     private static bool IsContent(string key) =>
         ContentKeys.Contains(key, StringComparer.Ordinal)
-        || key.StartsWith("gen_ai.prompt.", StringComparison.Ordinal)
-        || key.StartsWith("gen_ai.completion.", StringComparison.Ordinal);
+        || IsIndexed(key, "gen_ai.prompt.")
+        || IsIndexed(key, "gen_ai.completion.");
+
+    /// <summary>
+    /// A message attribute such as <c>gen_ai.prompt.0.content</c>: the prefix and then a
+    /// message number. <c>gen_ai.prompt.name</c> and <c>gen_ai.prompt.version</c> say which
+    /// prompt the call used (docs/decisions/0048), so they stay with the attributes.
+    /// </summary>
+    private static bool IsIndexed(string key, string prefix) =>
+        key.Length > prefix.Length && key.StartsWith(prefix, StringComparison.Ordinal) && char.IsAsciiDigit(key[prefix.Length]);
 
     // --- Attributes and the trace ---------------------------------------------------
 

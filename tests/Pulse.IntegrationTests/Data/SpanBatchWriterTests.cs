@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Pulse.Core.Ingest;
+using Pulse.Core.Metrics;
 using Pulse.Data.Ingest;
 using Pulse.IntegrationTests.Infrastructure;
 
@@ -93,6 +94,50 @@ public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) :
 
         var hour = IngestAggregator.HourOf(spans[1].StartedAt).UtcDateTime;
         rows.ShouldBe([(hour, "card", "chat.completions", 1L, 1), (hour, "email", "chat.completions", 3L, 2)]);
+    }
+
+    [Fact]
+    public async Task ThePromptOfAModelCall_IsStored_AndRolledUpPerVersionOnce()
+    {
+        var spans = AgentTrace();
+        using var v3 = JsonDocument.Parse("""{"gen_ai.prompt.name": " answer_ticket ", "gen_ai.prompt.version": "3"}""");
+        using var bad = JsonDocument.Parse("""{"gen_ai.prompt.name": "answer_ticket", "gen_ai.prompt.version": 2.5}""");
+        spans[1] = spans[1] with { Attributes = v3.RootElement.Clone() };
+        spans[2] = spans[2] with { Attributes = bad.RootElement.Clone() };
+        var envelope = Envelope(spans);
+
+        await Writer.WriteAsync([envelope], Ct);
+        await Writer.WriteAsync([envelope], Ct);
+
+        var stored = new List<(long, string?, string?)>();
+        await using (var command = DataSource.CreateCommand("SELECT span_id, prompt_name, prompt_version FROM spans ORDER BY span_id"))
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                stored.Add((reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+            }
+        }
+
+        stored.ShouldBe([(1L, null, null), (2L, "answer_ticket", "3"), (3L, "answer_ticket", null)]);
+
+        var rows = new List<(string Version, string Model, int Calls, int Priced, int Errors, long Input, int Histogram)>();
+        await using (var command = DataSource.CreateCommand(
+            """
+            SELECT prompt_version, model, calls, priced_calls, errors, input_tokens, cardinality(latency_histogram)
+            FROM prompt_rollups_hour WHERE prompt_name = 'answer_ticket' ORDER BY prompt_version
+            """))
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                rows.Add((reader.GetString(0), reader.GetString(1), reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4), reader.GetInt64(5), reader.GetInt32(6)));
+            }
+        }
+
+        rows.Count.ShouldBe(2);
+        rows[0].ShouldBe(("", spans[2].Model!, 1, 1, 1, 600L, LatencyHistogram.BucketCount));
+        rows[1].ShouldBe(("3", spans[1].Model!, 1, 1, 0, 1_000L, LatencyHistogram.BucketCount));
     }
 
     [Fact]

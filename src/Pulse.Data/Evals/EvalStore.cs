@@ -6,9 +6,21 @@ using Pulse.Core.Query;
 
 namespace Pulse.Data.Evals;
 
-/// <summary>A stored model call, with its reply, as a preview or a recent check reads it.</summary>
+/// <summary>
+/// A stored model call, with its reply, as a preview or a recent check reads it. The
+/// prompt it ran with goes with its verdicts (docs/decisions/0048).
+/// </summary>
 public sealed record RecentCall(
-    Guid TraceId, long SpanId, short RetentionDays, DateOnly Day, string Name, string? Model, DateTimeOffset StartedAt, JsonElement? Output);
+    Guid TraceId,
+    long SpanId,
+    short RetentionDays,
+    DateOnly Day,
+    string Name,
+    string? Model,
+    DateTimeOffset StartedAt,
+    JsonElement? Output,
+    string? PromptName = null,
+    string? PromptVersion = null);
 
 /// <summary>One evaluator's result on one call.</summary>
 public sealed record StoredEvalResult(
@@ -41,7 +53,7 @@ public sealed class EvalStore(NpgsqlDataSource dataSource)
         var days = StorageDays.Around(from, to);
         await using var command = dataSource.CreateCommand(
             """
-            SELECT trace_id, span_id, retention_days, day, name, model, started_at, output::text
+            SELECT trace_id, span_id, retention_days, day, name, model, started_at, output::text, prompt_name, prompt_version
             FROM spans
             WHERE project_id = @project AND kind = 0
               AND day BETWEEN @first_day AND @last_day
@@ -73,7 +85,9 @@ public sealed class EvalStore(NpgsqlDataSource dataSource)
                 reader.GetString(4),
                 reader.IsDBNull(5) ? null : reader.GetString(5),
                 reader.GetFieldValue<DateTimeOffset>(6),
-                reader.IsDBNull(7) ? null : ParseJson(reader.GetString(7))));
+                reader.IsDBNull(7) ? null : ParseJson(reader.GetString(7)),
+                reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9)));
         }
 
         return calls;
@@ -92,10 +106,11 @@ public sealed class EvalStore(NpgsqlDataSource dataSource)
         await using var command = dataSource.CreateCommand(
             """
             INSERT INTO eval_results (project_id, retention_days, day, evaluator_id, trace_id, span_id, span_name, model,
-                                      started_at, passed, reason, evaluated_at)
-            SELECT @project, r.retention, r.day, @evaluator, r.trace, r.span, r.name, r.model, r.started, r.passed, r.reason, @now
-            FROM unnest(@retention, @days, @traces, @spans, @names, @models, @started, @passed, @reasons)
-                 AS r (retention, day, trace, span, name, model, started, passed, reason)
+                                      started_at, passed, reason, evaluated_at, prompt_name, prompt_version)
+            SELECT @project, r.retention, r.day, @evaluator, r.trace, r.span, r.name, r.model, r.started, r.passed, r.reason, @now,
+                   r.prompt_name, r.prompt_version
+            FROM unnest(@retention, @days, @traces, @spans, @names, @models, @started, @passed, @reasons, @prompt_names, @prompt_versions)
+                 AS r (retention, day, trace, span, name, model, started, passed, reason, prompt_name, prompt_version)
             ON CONFLICT ON CONSTRAINT pk_eval_results
             DO UPDATE SET passed = excluded.passed, reason = excluded.reason, evaluated_at = excluded.evaluated_at
             """);
@@ -111,6 +126,8 @@ public sealed class EvalStore(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("started", results.Select(r => r.Call.StartedAt).ToArray());
         command.Parameters.AddWithValue("passed", results.Select(r => r.Outcome.Passed).ToArray());
         command.Parameters.AddWithValue("reasons", results.Select(r => r.Outcome.Reason).ToArray());
+        command.Parameters.Add(new NpgsqlParameter("prompt_names", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = results.Select(r => r.Call.PromptName).ToArray() });
+        command.Parameters.Add(new NpgsqlParameter("prompt_versions", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = results.Select(r => r.Call.PromptVersion).ToArray() });
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

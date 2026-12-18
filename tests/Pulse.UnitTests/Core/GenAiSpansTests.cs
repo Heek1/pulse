@@ -71,6 +71,22 @@ public sealed class GenAiSpansTests
     }
 
     [Fact]
+    public void PromptNameAndVersion_AreKept_NextToIndexedMessages()
+    {
+        var request = Map(Span(ChildId, RootId,
+            ("gen_ai.request.model", "gpt-4.1-mini"),
+            ("gen_ai.prompt.name", "answer_ticket"),
+            ("gen_ai.prompt.version", 4L),
+            ("gen_ai.prompt.0.role", "user"),
+            ("gen_ai.prompt.0.content", "Hi")));
+
+        request.Input!.Value.GetRawText().ShouldBe("""[{"role":"user","content":"Hi"}]""");
+        Keys(request.Attributes).ShouldContain("gen_ai.prompt.name");
+        Keys(request.Attributes).ShouldContain("gen_ai.prompt.version");
+        Keys(request.Attributes).ShouldNotContain("gen_ai.prompt.0.content");
+    }
+
+    [Fact]
     public void MessageEvents_BecomeInputAndOutput()
     {
         var span = Span(ChildId, RootId, ("gen_ai.operation.name", "chat")) with
