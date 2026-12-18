@@ -14,7 +14,7 @@ namespace Pulse.IntegrationTests.Data;
 /// </summary>
 public sealed class ProjectPurgerTests(InfrastructureFixture infrastructure) : IAsyncLifetime
 {
-    private static readonly Counts Nothing = new(0, 0, 0, 0);
+    private static readonly Counts Nothing = new(0, 0, 0, 0, 0);
 
     private DataTestHost _host = null!;
 
@@ -38,7 +38,7 @@ public sealed class ProjectPurgerTests(InfrastructureFixture infrastructure) : I
         var doomed = await _host.CreateProjectAsync(cancellationToken: Ct);
         var kept = await _host.CreateProjectAsync(cancellationToken: Ct);
         await Writer.WriteAsync([Envelope(doomed, traces: 3), Envelope(kept, traces: 2)], Ct);
-        (await CountsAsync(doomed)).ShouldBe(new Counts(Spans: 6, Traces: 3, Rollups: 1, Privacy: 1));
+        (await CountsAsync(doomed)).ShouldBe(new Counts(Spans: 6, Traces: 3, Rollups: 1, Privacy: 1, Prompts: 1));
         var keptBefore = await CountsAsync(kept);
 
         await DeleteAsync(doomed);
@@ -50,8 +50,8 @@ public sealed class ProjectPurgerTests(InfrastructureFixture infrastructure) : I
         }
         while (!passes[^1].Finished && passes.Count < 10);
 
-        // Two rows per table and pass: 2+2+1+1, then 2+1, then 2, then nothing left.
-        passes.Select(p => p.RowsRemoved).ShouldBe([6L, 3L, 2L, 0L]);
+        // Two rows per table and pass: spans, traces and the three rollups 2+2+1+1+1, then 2+1, then 2, then nothing left.
+        passes.Select(p => p.RowsRemoved).ShouldBe([7L, 3L, 2L, 0L]);
         passes.ShouldAllBe(p => p.ProjectId == doomed);
         (await CountsAsync(doomed)).ShouldBe(Nothing);
         (await CountsAsync(kept)).ShouldBe(keptBefore);
@@ -71,7 +71,7 @@ public sealed class ProjectPurgerTests(InfrastructureFixture infrastructure) : I
         (result.Received, result.Inserted).ShouldBe((4, 2));
         result.Traces.ShouldHaveSingleItem().Key.ProjectId.ShouldBe(kept);
         (await CountsAsync(doomed)).ShouldBe(Nothing);
-        (await CountsAsync(kept)).ShouldBe(new Counts(Spans: 2, Traces: 1, Rollups: 1, Privacy: 1));
+        (await CountsAsync(kept)).ShouldBe(new Counts(Spans: 2, Traces: 1, Rollups: 1, Privacy: 1, Prompts: 1));
     }
 
     [Fact]
@@ -113,10 +113,10 @@ public sealed class ProjectPurgerTests(InfrastructureFixture infrastructure) : I
         (await command.ExecuteNonQueryAsync(Ct)).ShouldBe(1);
     }
 
-    /// <summary>Traces of two spans each: an agent step and a model call that masked one email.</summary>
+    /// <summary>Traces of two spans each: an agent step and a model call that masked one email, made with a prompt.</summary>
     private IngestEnvelope Envelope(Guid projectId, int traces)
     {
-        using var masked = JsonDocument.Parse("""{"pulse.privacy.email": 1}""");
+        using var masked = JsonDocument.Parse("""{"pulse.privacy.email": 1, "gen_ai.prompt.name": "answer_ticket", "gen_ai.prompt.version": "3"}""");
         var start = Now.AddSeconds(-30);
         var spans = new List<IngestSpan>();
         for (var i = 0; i < traces; i++)
@@ -140,12 +140,13 @@ public sealed class ProjectPurgerTests(InfrastructureFixture infrastructure) : I
             SELECT (SELECT count(*) FROM spans WHERE project_id = @p),
                    (SELECT count(*) FROM traces WHERE project_id = @p),
                    (SELECT count(*) FROM rollups_minute WHERE project_id = @p),
-                   (SELECT count(*) FROM privacy_rollups_hour WHERE project_id = @p)
+                   (SELECT count(*) FROM privacy_rollups_hour WHERE project_id = @p),
+                   (SELECT count(*) FROM prompt_rollups_hour WHERE project_id = @p)
             """);
         command.Parameters.AddWithValue("p", projectId);
         await using var reader = await command.ExecuteReaderAsync(Ct);
         (await reader.ReadAsync(Ct)).ShouldBeTrue();
-        return new Counts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3));
+        return new Counts(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4));
     }
 
     private async Task<T> ScalarAsync<T>(string sql)
@@ -154,5 +155,5 @@ public sealed class ProjectPurgerTests(InfrastructureFixture infrastructure) : I
         return (T)(await command.ExecuteScalarAsync(Ct))!;
     }
 
-    private sealed record Counts(long Spans, long Traces, long Rollups, long Privacy);
+    private sealed record Counts(long Spans, long Traces, long Rollups, long Privacy, long Prompts);
 }

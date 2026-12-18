@@ -6,6 +6,7 @@ using NpgsqlTypes;
 using Pulse.Core.Evals;
 using Pulse.Core.Ingest;
 using Pulse.Core.Pricing;
+using Pulse.Core.Prompts;
 using Pulse.Core.Replay;
 using Pulse.Core.Retention;
 using Pulse.Data.Evals;
@@ -37,7 +38,7 @@ public sealed partial class SpanBatchWriter(
     private const string SpanColumns =
         "project_id, retention_days, day, trace_id, span_id, parent_span_id, kind, name, started_at, ended_at, " +
         "duration_ms, status, error_message, provider, model, input_tokens, output_tokens, cost_usd, input, output, attributes, " +
-        "cache_read_tokens, cache_write_tokens, cache_saved_usd";
+        "cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version";
 
     public async Task<SpanWriteResult> WriteAsync(IReadOnlyList<IngestEnvelope> envelopes, CancellationToken cancellationToken)
     {
@@ -75,7 +76,8 @@ public sealed partial class SpanBatchWriter(
                 // Cache counts travel as attributes (docs/decisions/0042); they change the price of part of the input.
                 var cache = CacheUsage.From(span.Attributes, span.InputTokens);
                 var price = book.Price(span.Provider, span.Model, span.InputTokens, span.OutputTokens, cache, span.StartedAt);
-                rows.Add(new SpanRow(key, span, price?.Cost, cache, cache.IsEmpty ? null : price?.CacheSaved));
+                // So does the prompt the call ran with (docs/decisions/0048); a malformed one is left out.
+                rows.Add(new SpanRow(key, span, price?.Cost, cache, cache.IsEmpty ? null : price?.CacheSaved, PromptRef.From(span.Attributes)));
                 if (span.Trace is { } trace)
                 {
                     traceInfo[key] = traceInfo.TryGetValue(key, out var known) ? known.Merge(trace, span.EndedAt) : TraceInfo.From(trace, span.EndedAt);
@@ -101,6 +103,7 @@ public sealed partial class SpanBatchWriter(
         await UpsertTracesAsync(connection, traces, traceInfo, cancellationToken);
         await UpsertRollupsAsync(connection, IngestAggregator.Rollups(inserted), cancellationToken);
         await UpsertPrivacyAsync(connection, IngestAggregator.Privacy(inserted), cancellationToken);
+        await UpsertPromptsAsync(connection, IngestAggregator.Prompts(inserted), cancellationToken);
         var (results, queued) = Evaluate(inserted, rows, checks);
         await StoreResultsAsync(connection, transaction, results, cancellationToken);
         await QueueForJudgesAsync(connection, transaction, queued, cancellationToken);
@@ -114,7 +117,7 @@ public sealed partial class SpanBatchWriter(
     {
         await using var importer = await connection.BeginBinaryImportAsync(
             $"COPY {StagingTable} ({SpanColumns}) FROM STDIN (FORMAT BINARY)", cancellationToken);
-        foreach (var (key, span, cost, cache, saved) in rows)
+        foreach (var (key, span, cost, cache, saved, prompt) in rows)
         {
             await importer.StartRowAsync(cancellationToken);
             await importer.WriteAsync(key.ProjectId, NpgsqlDbType.Uuid, cancellationToken);
@@ -141,6 +144,8 @@ public sealed partial class SpanBatchWriter(
             await WriteNullableAsync(importer, cache.IsEmpty ? (int?)null : (int)cache.Read, NpgsqlDbType.Integer, cancellationToken);
             await WriteNullableAsync(importer, cache.IsEmpty ? (int?)null : (int)cache.Written, NpgsqlDbType.Integer, cancellationToken);
             await WriteNullableAsync(importer, saved, NpgsqlDbType.Numeric, cancellationToken);
+            await WriteNullableAsync(importer, prompt?.Name, NpgsqlDbType.Text, cancellationToken);
+            await WriteNullableAsync(importer, prompt?.Version, NpgsqlDbType.Text, cancellationToken);
         }
 
         await importer.CompleteAsync(cancellationToken);
@@ -168,7 +173,7 @@ public sealed partial class SpanBatchWriter(
                           (SELECT jsonb_object_agg(a.key, a.value) FROM jsonb_each(attributes) AS a
                            WHERE starts_with(a.key, '{PrivacyCounts.Prefix}'))
                       END,
-                      cache_read_tokens, cache_write_tokens, cache_saved_usd
+                      cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version
             """,
             connection);
 
@@ -196,7 +201,9 @@ public sealed partial class SpanBatchWriter(
                 PrivacyCounts.Read(reader.IsDBNull(16) ? null : reader.GetString(16)),
                 reader.IsDBNull(17) ? null : reader.GetInt32(17),
                 reader.IsDBNull(18) ? null : reader.GetInt32(18),
-                reader.IsDBNull(19) ? null : reader.GetDecimal(19)));
+                reader.IsDBNull(19) ? null : reader.GetDecimal(19),
+                reader.IsDBNull(20) ? null : reader.GetString(20),
+                reader.IsDBNull(21) ? null : reader.GetString(21)));
         }
 
         return inserted;
@@ -328,9 +335,9 @@ public sealed partial class SpanBatchWriter(
             await using var command = new NpgsqlCommand(
                 """
                 INSERT INTO eval_results (project_id, retention_days, day, evaluator_id, trace_id, span_id, span_name, model,
-                                          started_at, passed, reason, evaluated_at)
+                                          started_at, passed, reason, evaluated_at, prompt_name, prompt_version)
                 SELECT * FROM unnest(@projects, @retention, @days, @evaluators, @traces, @spans, @names, @models,
-                                     @started, @passed, @reasons, @evaluated)
+                                     @started, @passed, @reasons, @evaluated, @prompt_names, @prompt_versions)
                 ON CONFLICT DO NOTHING
                 """,
                 connection,
@@ -347,6 +354,8 @@ public sealed partial class SpanBatchWriter(
             command.Parameters.AddWithValue("passed", results.Select(r => r.Verdict.Outcome.Passed).ToArray());
             command.Parameters.AddWithValue("reasons", results.Select(r => Shorten(r.Verdict.Outcome.Reason)).ToArray());
             command.Parameters.AddWithValue("evaluated", results.Select(r => r.EvaluatedAt).ToArray());
+            command.Parameters.Add(Array("prompt_names", results.Select(r => r.Span.PromptName), NpgsqlDbType.Text));
+            command.Parameters.Add(Array("prompt_versions", results.Select(r => r.Span.PromptVersion), NpgsqlDbType.Text));
             await command.ExecuteNonQueryAsync(cancellationToken);
             await transaction.ReleaseAsync("eval_results", cancellationToken);
         }
@@ -502,6 +511,53 @@ public sealed partial class SpanBatchWriter(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    private static async Task UpsertPromptsAsync(NpgsqlConnection connection, IReadOnlyList<PromptIncrement> rows, CancellationToken cancellationToken)
+    {
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO prompt_rollups_hour (project_id, bucket, prompt_name, prompt_version, model, calls, priced_calls, errors,
+                                             input_tokens, output_tokens, cost_usd, duration_ms_sum, latency_histogram)
+            SELECT r.project_id, r.bucket, r.prompt_name, r.prompt_version, r.model, r.calls, r.priced_calls, r.errors,
+                   r.input_tokens, r.output_tokens, r.cost_usd, r.duration_ms_sum, r.histogram::integer[]
+            FROM unnest(@project, @bucket, @name, @version, @model, @calls, @priced, @errors, @input, @output, @cost, @duration, @histogram)
+                 AS r(project_id, bucket, prompt_name, prompt_version, model, calls, priced_calls, errors,
+                      input_tokens, output_tokens, cost_usd, duration_ms_sum, histogram)
+            ON CONFLICT (project_id, bucket, prompt_name, prompt_version, model) DO UPDATE SET
+                calls             = prompt_rollups_hour.calls + EXCLUDED.calls,
+                priced_calls      = prompt_rollups_hour.priced_calls + EXCLUDED.priced_calls,
+                errors            = prompt_rollups_hour.errors + EXCLUDED.errors,
+                input_tokens      = prompt_rollups_hour.input_tokens + EXCLUDED.input_tokens,
+                output_tokens     = prompt_rollups_hour.output_tokens + EXCLUDED.output_tokens,
+                cost_usd          = prompt_rollups_hour.cost_usd + EXCLUDED.cost_usd,
+                duration_ms_sum   = prompt_rollups_hour.duration_ms_sum + EXCLUDED.duration_ms_sum,
+                latency_histogram = pulse_merge_histograms(prompt_rollups_hour.latency_histogram, EXCLUDED.latency_histogram)
+            """,
+            connection);
+
+        command.Parameters.Add(Array("project", rows.Select(r => r.Key.ProjectId), NpgsqlDbType.Uuid));
+        command.Parameters.Add(Array("bucket", rows.Select(r => r.Key.Bucket.UtcDateTime), NpgsqlDbType.TimestampTz));
+        command.Parameters.Add(Array("name", rows.Select(r => r.Key.Name), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("version", rows.Select(r => r.Key.Version), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("model", rows.Select(r => r.Key.Model), NpgsqlDbType.Text));
+        command.Parameters.Add(Array("calls", rows.Select(r => r.Calls), NpgsqlDbType.Integer));
+        command.Parameters.Add(Array("priced", rows.Select(r => r.PricedCalls), NpgsqlDbType.Integer));
+        command.Parameters.Add(Array("errors", rows.Select(r => r.Errors), NpgsqlDbType.Integer));
+        command.Parameters.Add(Array("input", rows.Select(r => r.InputTokens), NpgsqlDbType.Bigint));
+        command.Parameters.Add(Array("output", rows.Select(r => r.OutputTokens), NpgsqlDbType.Bigint));
+        command.Parameters.Add(Array("cost", rows.Select(r => r.CostUsd), NpgsqlDbType.Numeric));
+        command.Parameters.Add(Array("duration", rows.Select(r => r.DurationMsSum), NpgsqlDbType.Double));
+        command.Parameters.Add(Array(
+            "histogram",
+            rows.Select(r => "{" + string.Join(',', r.LatencyHistogram.Select(c => c.ToString(CultureInfo.InvariantCulture))) + "}"),
+            NpgsqlDbType.Text));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private static NpgsqlParameter Array<T>(string name, IEnumerable<T> values, NpgsqlDbType elementType) =>
         new(name, NpgsqlDbType.Array | elementType) { Value = values.ToArray() };
 
@@ -543,7 +599,7 @@ public sealed partial class SpanBatchWriter(
 
     private sealed record QueuedCall(StoredSpan Span, Guid EvaluatorId);
 
-    private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved);
+    private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved, PromptRef? Prompt);
 
     /// <summary>Trace-level fields gathered from a batch; the latest-ending span wins.</summary>
     private sealed record TraceInfo(string? Name, string? UserRef, string? SessionRef, IReadOnlyList<string> Tags, string? Metadata, DateTimeOffset SeenAt)
