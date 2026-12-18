@@ -213,6 +213,125 @@ internal sealed record PrivacyMetricsView(
         [.. report.SpanNames.Select(n => new PrivacySpanNameView(n.Name, n.Masked, n.Kinds))]);
 }
 
+/// <summary>
+/// Model calls made with one version of a prompt (docs/decisions/0048). <c>costPerCallUsd</c>
+/// divides the cost by the priced calls only, so an unpriced model doesn't make a version look cheap.
+/// </summary>
+internal sealed record PromptVersionView(
+    string? Version,
+    long Calls,
+    long PricedCalls,
+    long Errors,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd,
+    decimal? CostPerCallUsd,
+    double? AvgMs,
+    double? P50Ms,
+    double? P95Ms,
+    IReadOnlyList<string> Models,
+    DateTimeOffset FirstSeen,
+    DateTimeOffset LastSeen)
+{
+    public static PromptVersionView From(PromptVersionStats stats) => new(
+        stats.Version,
+        stats.Calls,
+        stats.PricedCalls,
+        stats.Errors,
+        stats.InputTokens,
+        stats.OutputTokens,
+        stats.CostUsd,
+        PerCall(stats.CostUsd, stats.PricedCalls),
+        Milliseconds(stats.AvgMs),
+        Milliseconds(stats.P50Ms),
+        Milliseconds(stats.P95Ms),
+        stats.Models,
+        stats.FirstSeen,
+        stats.LastSeen);
+
+    internal static decimal? PerCall(decimal cost, long pricedCalls) => pricedCalls > 0 ? Math.Round(cost / pricedCalls, 8) : null;
+
+    internal static double? Milliseconds(double? value) => value is { } ms ? Math.Round(ms, 2) : null;
+}
+
+internal sealed record PromptSummaryView(string Name, long Calls, long Errors, decimal CostUsd, int VersionCount, IReadOnlyList<PromptVersionView> Versions)
+{
+    public static PromptSummaryView From(PromptSummary prompt) => new(
+        prompt.Name, prompt.Calls, prompt.Errors, prompt.CostUsd, prompt.VersionCount, [.. prompt.Versions.Select(PromptVersionView.From)]);
+}
+
+/// <summary>The prompts used in a window, the most used first, each with its most recent versions.</summary>
+internal sealed record PromptListView(DateTimeOffset From, DateTimeOffset To, IReadOnlyList<PromptSummaryView> Prompts)
+{
+    public static PromptListView Create(PromptList list) =>
+        new(list.Window.From, list.Window.To, [.. list.Prompts.Select(PromptSummaryView.From)]);
+}
+
+/// <summary>One bucket of a version's series.</summary>
+internal sealed record PromptPointView(
+    DateTimeOffset At,
+    long Calls,
+    long Errors,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd,
+    decimal? CostPerCallUsd,
+    double? AvgMs,
+    double? P50Ms,
+    double? P95Ms)
+{
+    public static PromptPointView From(PromptPoint point)
+    {
+        var stats = point.Stats;
+        return new PromptPointView(
+            point.At,
+            stats.Calls,
+            stats.Errors,
+            stats.InputTokens,
+            stats.OutputTokens,
+            stats.CostUsd,
+            PromptVersionView.PerCall(stats.CostUsd, stats.PricedCalls),
+            PromptVersionView.Milliseconds(stats.AvgMs),
+            PromptVersionView.Milliseconds(stats.P50Ms),
+            PromptVersionView.Milliseconds(stats.P95Ms));
+    }
+}
+
+internal sealed record PromptSeriesView(string? Version, IReadOnlyList<PromptPointView> Points);
+
+internal sealed record PromptEvalVersionView(string? Version, long Passed, long Checked);
+
+/// <summary>One evaluator's verdicts on the calls of each version it checked.</summary>
+internal sealed record PromptEvalView(Guid EvaluatorId, string Name, string Kind, IReadOnlyList<PromptEvalVersionView> Versions);
+
+/// <summary>One prompt's versions side by side: totals, a series per version, and each evaluator's verdicts per version.</summary>
+internal sealed record PromptReportView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    string Interval,
+    PromptSummaryView Prompt,
+    IReadOnlyList<PromptSeriesView> Series,
+    IReadOnlyList<PromptEvalView> Evals)
+{
+    public static PromptReportView Create(PromptReport report) => new(
+        report.Window.From,
+        report.Window.To,
+        report.Interval.Name,
+        PromptSummaryView.From(report.Prompt),
+        [.. report.Series.Select(s => new PromptSeriesView(s.Version, [.. s.Points.Select(PromptPointView.From)]))],
+        [.. report.Evals
+            .GroupBy(e => (e.EvaluatorId, e.EvaluatorName, e.Kind))
+            .Select(g => new PromptEvalView(
+                g.Key.EvaluatorId,
+                g.Key.EvaluatorName,
+                g.Key.Kind,
+                [.. g.Select(e => new PromptEvalVersionView(e.Version, e.Passed, e.Checked))]))]);
+
+    /// <summary>A prompt that made no calls in the window: nothing to compare.</summary>
+    public static PromptReportView Empty(string name, TimeWindow window, MetricsInterval interval) =>
+        new(window.From, window.To, interval.Name, new PromptSummaryView(name, 0, 0, 0m, 0, []), [], []);
+}
+
 /// <summary>A model's list price now; a cache price is <c>null</c> when the input price applies (docs/decisions/0042).</summary>
 internal sealed record PriceView(
     string Provider,
@@ -524,10 +643,46 @@ internal static class QueryInput
     /// The window and step of Privacy Shield metrics. Counts are kept per hour, so the
     /// step is one hour or longer; without one, the finest that keeps the series short.
     /// </summary>
-    public static IResult? Privacy(IQueryCollection query, DateTimeOffset now, out TimeWindow window, out MetricsInterval interval)
+    public static IResult? Privacy(IQueryCollection query, DateTimeOffset now, out TimeWindow window, out MetricsInterval interval) =>
+        Hourly(query, now, PrivacyLength, "Privacy counts", out window, out interval);
+
+    /// <summary>The window prompt metrics cover when none is given: long enough to see a rollout.</summary>
+    public static readonly TimeSpan PromptLength = TimeSpan.FromDays(7);
+
+    /// <summary>The window of the prompt list.</summary>
+    public static IResult? Prompts(IQueryCollection query, DateTimeOffset now, out TimeWindow window) =>
+        Window(query, now, out window, PromptLength);
+
+    /// <summary>
+    /// The prompt, window and step of one prompt's versions. Prompt counts are kept per hour,
+    /// so the step is one hour or longer, as for Privacy Shield metrics.
+    /// </summary>
+    public static IResult? PromptVersions(
+        IQueryCollection query, DateTimeOffset now, out string name, out TimeWindow window, out MetricsInterval interval)
+    {
+        name = null!;
+        interval = null!;
+        window = default;
+        if (Text(query, "name", MaxPromptNameLength, out var given) is { } nameError)
+        {
+            return nameError;
+        }
+
+        if (given is null)
+        {
+            return Invalid("name", "Give the prompt's name.");
+        }
+
+        name = given;
+        return Hourly(query, now, PromptLength, "Prompt counts", out window, out interval);
+    }
+
+    /// <summary>A window and a step of one hour or longer, for metrics kept in hourly rollups.</summary>
+    private static IResult? Hourly(
+        IQueryCollection query, DateTimeOffset now, TimeSpan defaultLength, string counts, out TimeWindow window, out MetricsInterval interval)
     {
         interval = null!;
-        if (Window(query, now, out window, PrivacyLength) is { } windowError)
+        if (Window(query, now, out window, defaultLength) is { } windowError)
         {
             return windowError;
         }
@@ -548,7 +703,7 @@ internal static class QueryInput
         interval = hourly.FirstOrDefault(i => i.Name == name)!;
         if (interval is null)
         {
-            return Invalid("interval", "Privacy counts are kept per hour; use " + string.Join(", ", hourly.Select(i => i.Name)) + ".");
+            return Invalid("interval", $"{counts} are kept per hour; use " + string.Join(", ", hourly.Select(i => i.Name)) + ".");
         }
 
         return interval.Points(window) > MetricsInterval.MaxPoints

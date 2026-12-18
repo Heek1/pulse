@@ -11,7 +11,7 @@ using Pulse.Data.Query;
 namespace Pulse.Api.Query;
 
 /// <summary>
-/// Read endpoints for traces and their totals, model and Privacy Shield metrics, and the Model Swap Simulator
+/// Read endpoints for traces and their totals, model, prompt and Privacy Shield metrics, and the Model Swap Simulator
 /// (docs/api/dashboard.md). Every member of the project's organisation may
 /// read; anyone else gets <c>404 not_found</c> before any parameter is looked at.
 /// The price list is the same for every signed-in user.
@@ -26,6 +26,8 @@ internal static class QueryEndpoints
         v1.MapGet("/projects/{projectId:guid}/traces/{traceId}/spans/{spanId}", GetSpanContentAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/models", ModelMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/privacy", PrivacyMetricsAsync);
+        v1.MapGet("/projects/{projectId:guid}/prompts", ListPromptsAsync);
+        v1.MapGet("/projects/{projectId:guid}/prompts/versions", PromptVersionsAsync);
         v1.MapGet("/projects/{projectId:guid}/simulations/model-swap", ModelSwapAsync);
         v1.MapGet("/prices", PricesAsync);
     }
@@ -193,6 +195,51 @@ internal static class QueryEndpoints
 
         var report = await privacy.ReadAsync(projectId, window, interval, cancellationToken);
         return TypedResults.Ok(PrivacyMetricsView.Create(report));
+    }
+
+    private static async Task<IResult> ListPromptsAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        PromptMetricsReader prompts,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.Prompts(request.Query, time.GetUtcNow(), out var window) is { } invalid)
+        {
+            return invalid;
+        }
+
+        return TypedResults.Ok(PromptListView.Create(await prompts.ListAsync(projectId, window, cancellationToken)));
+    }
+
+    private static async Task<IResult> PromptVersionsAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        PromptMetricsReader prompts,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.PromptVersions(request.Query, time.GetUtcNow(), out var name, out var window, out var interval) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var report = await prompts.ReadAsync(projectId, name, window, interval, cancellationToken);
+        return TypedResults.Ok(report is null ? PromptReportView.Empty(name, window, interval) : PromptReportView.Create(report));
     }
 
     private static async Task<IResult> ModelSwapAsync(
