@@ -66,7 +66,7 @@ public sealed class JudgeGraderTests(InfrastructureFixture infrastructure) : IAs
         sent.Prompt.ShouldBe(JudgePrompts.Build(Criterion, conversation, "Find it yourself."), new PromptComparer());
 
         var result = (await ResultsAsync()).ShouldHaveSingleItem();
-        result.ShouldBe(new Result(judge, trace, 1, "answer", "gpt-5", false, "It is rude."));
+        result.ShouldBe(new Result(judge, trace, 1, "answer", "gpt-5", false, "It is rude.", "answer_ticket", "3"));
         (await QueuedAsync()).ShouldBe(0);
         (await UsageAsync(judge)).ShouldBe(new Usage(1, 1_000, 100, 0.00015m, 0));
     }
@@ -283,14 +283,15 @@ public sealed class JudgeGraderTests(InfrastructureFixture infrastructure) : IAs
         return id;
     }
 
-    /// <summary>Stores one model call; the writer queues it for the judge.</summary>
+    /// <summary>Stores one model call made with a prompt; the writer queues it for the judge.</summary>
     private async Task<Guid> WriteCallAsync(string output)
     {
         var trace = Guid.CreateVersion7();
         var start = Now.AddSeconds(-5);
         var span = new IngestSpan(
             trace, 1, null, SpanKind.Llm, "answer", start, start.AddSeconds(1), SpanStatus.Ok, null, "openai", "gpt-5", 10, 5,
-            JsonDocument.Parse(Input).RootElement.Clone(), JsonDocument.Parse(output).RootElement.Clone(), null, null);
+            JsonDocument.Parse(Input).RootElement.Clone(), JsonDocument.Parse(output).RootElement.Clone(),
+            JsonDocument.Parse("""{"gen_ai.prompt.name": "answer_ticket", "gen_ai.prompt.version": "3"}""").RootElement.Clone(), null);
         await Writer.WriteAsync([new IngestEnvelope(IngestEnvelope.CurrentVersion, _project, 30, Guid.CreateVersion7(), Now, [span])], Ct);
         return trace;
     }
@@ -298,14 +299,18 @@ public sealed class JudgeGraderTests(InfrastructureFixture infrastructure) : IAs
     private async Task<List<Result>> ResultsAsync()
     {
         await using var command = DataSource.CreateCommand(
-            "SELECT evaluator_id, trace_id, span_id, span_name, model, passed, reason FROM eval_results WHERE project_id = @p ORDER BY evaluated_at");
+            """
+            SELECT evaluator_id, trace_id, span_id, span_name, model, passed, reason, prompt_name, prompt_version
+            FROM eval_results WHERE project_id = @p ORDER BY evaluated_at
+            """);
         command.Parameters.AddWithValue("p", _project);
         await using var reader = await command.ExecuteReaderAsync(Ct);
         var results = new List<Result>();
         while (await reader.ReadAsync(Ct))
         {
             results.Add(new Result(
-                reader.GetGuid(0), reader.GetGuid(1), reader.GetInt64(2), reader.GetString(3), reader.GetString(4), reader.GetBoolean(5), reader.GetString(6)));
+                reader.GetGuid(0), reader.GetGuid(1), reader.GetInt64(2), reader.GetString(3), reader.GetString(4), reader.GetBoolean(5), reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8)));
         }
 
         return results;
@@ -356,7 +361,8 @@ public sealed class JudgeGraderTests(InfrastructureFixture infrastructure) : IAs
         return (T)(await command.ExecuteScalarAsync(Ct))!;
     }
 
-    private sealed record Result(Guid EvaluatorId, Guid TraceId, long SpanId, string SpanName, string Model, bool Passed, string Reason);
+    private sealed record Result(
+        Guid EvaluatorId, Guid TraceId, long SpanId, string SpanName, string Model, bool Passed, string Reason, string? PromptName, string? PromptVersion);
 
     private sealed record Queued(int Attempts, DateTimeOffset NextAttemptAt);
 
