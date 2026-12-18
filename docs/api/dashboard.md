@@ -637,6 +637,8 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `GET /v1/projects/{id}/traces/{traceId}/spans/{spanId}?at=` | One span's `input`, `output` and `attributes` |
 | `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
 | `GET /v1/projects/{id}/metrics/privacy` | What the SDK's Privacy Shield masked, by kind, over time and by span name: counts only |
+| `GET /v1/projects/{id}/prompts` | The prompts the app's model calls used, each with its latest versions |
+| `GET /v1/projects/{id}/prompts/versions?name=` | One prompt's versions side by side: calls, cost, latency, a series each, and each evaluator's verdicts |
 | `GET /v1/projects/{id}/simulations/model-swap` | The window's model calls re-priced at another model's price |
 | `GET /v1/prices` | Every model Pulse can price, with its price now |
 
@@ -647,6 +649,7 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `from`, `to` | Window on the trace start, `[from, to)`. Default: the 24 hours before `to`, which defaults to now. At most 92 days. |
 | `status` | `ok` or `error` (a trace is `error` if any span failed) |
 | `provider`, `model` | Traces with a span from this provider (any case) or of this exact model |
+| `prompt`, `promptVersion` | Traces with a model call made with this exact [prompt](#prompt-versions), and with `promptVersion` only those of this version of it; `promptVersion` needs `prompt`. With `provider` or `model`, one call has to match them all. |
 | `tag` | Repeat for traces carrying all of these tags (up to 10) |
 | `user`, `session` | The trace's `userRef` or `sessionRef`, exactly |
 | `name` | Case-insensitive part of the trace name; `%` and `_` are plain characters |
@@ -682,8 +685,9 @@ the window, longest or most expensive first (ties by `traceId`), and
 ### Trace totals
 
 `GET /v1/projects/{id}/traces/summary` takes the list's filters (`from`, `to`,
-`status`, `provider`, `model`, `tag`, `user`, `session`, `name`,
-`minDurationMs`, `minCostUsd`) and totals every trace they match. Ask Pulse
+`status`, `provider`, `model`, `prompt`, `promptVersion`, `tag`, `user`,
+`session`, `name`, `minDurationMs`, `minCostUsd`) and totals every trace they
+match. Ask Pulse
 uses it to answer questions such as "what did user 42 cost this week".
 
 ```json
@@ -712,10 +716,11 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
     { "spanId": "0000000000000001", "parentSpanId": null, "depth": 0, "kind": "agent", "name": "answer_ticket",
       "startedAt": "…", "endedAt": "…", "durationMs": 3000, "status": "ok", "errorMessage": null,
       "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null,
-      "cacheReadTokens": null, "cacheWriteTokens": null, "cacheSavedUsd": null, "guard": null },
+      "cacheReadTokens": null, "cacheWriteTokens": null, "cacheSavedUsd": null, "guard": null, "prompt": null },
     { "spanId": "0000000000000002", "parentSpanId": "0000000000000001", "depth": 1, "kind": "llm", "…": "…",
       "model": "gpt-4.1-mini",
-      "guard": { "action": "downgrade", "reason": "exceeded", "period": "day", "requestedModel": "gpt-4.1" } }
+      "guard": { "action": "downgrade", "reason": "exceeded", "period": "day", "requestedModel": "gpt-4.1" },
+      "prompt": { "name": "answer_ticket", "version": "4" } }
   ],
   "truncated": false,
   "evals": [
@@ -745,6 +750,9 @@ attributes the SDK sets, or is `null`. `action` is `warn`, `downgrade` or
 `month`; `requestedModel` is the model the app asked for, on a downgrade. A
 span with any other `pulse.guard.action` has no guard, and any other value of
 the rest reads as `null`.
+
+`prompt` is the [prompt](#prompt-versions) a model call was made with, or
+`null`; its `version` is `null` when the app gave none.
 
 Content is fetched per span:
 
@@ -829,6 +837,71 @@ the 64 most masked kinds. The series breaks out only the 8 most masked kinds,
 and its `masked` is the bucket's total. `spanNames` lists the 10 span names
 with the most masked values. Buckets are aligned to UTC, and only buckets
 with masked values are listed.
+
+### Prompt versions
+
+Which prompt template, and which version of it, made each model call
+([decision 0048](../decisions/0048-prompt-versions.md)). The SDKs set the
+OpenTelemetry attributes `gen_ai.prompt.name` and `gen_ai.prompt.version` on
+model calls made inside a prompt block; Pulse keeps them on the span, counts
+the calls per hour, version and model, and copies them onto the evaluators'
+verdicts. The name is 1–128 characters and the version up to 64, or a whole
+number (stored as its digits); other values are ignored.
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | As for traces, but the default is the 7 days before `to`; the window applies to the hour each call started |
+| `name` | `/prompts/versions` only, required: the prompt, exactly |
+| `interval` | `/prompts/versions` only: `1h`, `6h` or `1d`; default: the finest with at most 200 points; at most 500 points |
+
+```json
+GET /v1/projects/0193…/prompts
+{
+  "from": "2026-11-25T12:00:00Z", "to": "2026-12-02T12:00:00Z",
+  "prompts": [{
+    "name": "answer_ticket", "calls": 5, "errors": 1, "costUsd": 0.024, "versionCount": 2,
+    "versions": [
+      { "version": "4", "calls": 3, "pricedCalls": 2, "errors": 1, "inputTokens": 3000, "outputTokens": 1500,
+        "costUsd": 0.012, "costPerCallUsd": 0.006, "avgMs": 700, "p50Ms": 702.83, "p95Ms": 911.44,
+        "models": ["gpt-4.1", "my-own-model"], "firstSeen": "2026-12-02T11:00:00Z", "lastSeen": "2026-12-02T11:00:00Z" },
+      { "version": "3", "calls": 2, "…": "…" }
+    ]
+  }]
+}
+```
+
+Prompts are listed most used first, at most 50; each with its 20 most recently
+used versions, the latest first, and `versionCount` saying how many the window
+had. Calls made without a version are one entry with `"version": null`.
+`costUsd` covers the calls Pulse could price, and `costPerCallUsd` divides it
+by `pricedCalls`, so a model without a price doesn't make a version look
+cheaper; it is `null` when no call was priced. Percentiles come from merged
+latency histograms, within about 9 % as for model metrics. `firstSeen` and `lastSeen` are the UTC
+hours of the version's first and last call in the window.
+
+```json
+GET /v1/projects/0193…/prompts/versions?name=answer_ticket&interval=1d
+{
+  "from": "2026-11-25T12:00:00Z", "to": "2026-12-02T12:00:00Z", "interval": "1d",
+  "prompt": { "name": "answer_ticket", "calls": 4, "…": "as in the list" },
+  "series": [
+    { "version": "4", "points": [
+      { "at": "2026-12-02T00:00:00Z", "calls": 2, "errors": 0, "inputTokens": 2000, "outputTokens": 1000,
+        "costUsd": 0.012, "costPerCallUsd": 0.006, "avgMs": 500, "p50Ms": 502.6, "p95Ms": 502.6 } ] },
+    { "version": "3", "points": [ { "at": "2026-11-30T00:00:00Z", "calls": 2, "…": "…" } ] }
+  ],
+  "evals": [
+    { "evaluatorId": "0193…", "name": "Mentions a refund", "kind": "rule",
+      "versions": [ { "version": "3", "passed": 1, "checked": 2 }, { "version": "4", "passed": 2, "checked": 2 } ] }
+  ]
+}
+```
+
+`series` has one entry per listed version, in the same order, and only the
+buckets with calls. `evals` gives each [evaluator's](#evaluators) passes and
+checks per version over the calls that started in the window, under its
+current name; a version an evaluator checked no call of is left out. A prompt
+with no calls in the window comes back with zero calls and empty lists.
 
 ### Model swap simulation
 
@@ -923,7 +996,7 @@ Spans carry the same cache fields as [one trace](#one-trace).
 
 | Parameter | |
 |---|---|
-| The [trace list's filters](#listing-traces) | `from`, `to`, `status`, `provider`, `model`, `user`, `session`, `name`, `tag`, `minDurationMs`, `minCostUsd`; at most 92 days |
+| The [trace list's filters](#listing-traces) | `from`, `to`, `status`, `provider`, `model`, `prompt`, `promptVersion`, `user`, `session`, `name`, `tag`, `minDurationMs`, `minCostUsd`; at most 92 days |
 | `content` | `false` leaves out each span's `input` and `output`. Default `true` |
 | `cursor` | The `next` of an earlier export, to continue it |
 
