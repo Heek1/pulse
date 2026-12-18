@@ -94,7 +94,8 @@ internal sealed record SpanView(
     int? CacheReadTokens,
     int? CacheWriteTokens,
     decimal? CacheSavedUsd,
-    SpanGuard? Guard)
+    SpanGuard? Guard,
+    PromptView? Prompt)
 {
     public static SpanView From(Placed<SpanSummary> placed)
     {
@@ -118,9 +119,13 @@ internal sealed record SpanView(
             span.CacheReadTokens,
             span.CacheWriteTokens,
             span.CacheSavedUsd,
-            span.Guard);
+            span.Guard,
+            span.PromptName is { } prompt ? new PromptView(prompt, span.PromptVersion) : null);
     }
 }
+
+/// <summary>The prompt a model call ran with (docs/decisions/0048); <c>version</c> is null when the app gave none.</summary>
+internal sealed record PromptView(string Name, string? Version);
 
 internal sealed record TraceDetailView(
     TraceView Trace, JsonElement? Metadata, IReadOnlyList<SpanView> Spans, bool Truncated, IReadOnlyList<SpanEvalView> Evals);
@@ -336,6 +341,8 @@ internal static class QueryInput
     public const int MaxProviderLength = 64;
     public const int MaxModelLength = 128;
     public const int MaxTagLength = 64;
+    public const int MaxPromptNameLength = 128;
+    public const int MaxPromptVersionLength = 64;
 
     /// <summary>The highest <c>minCostUsd</c>, far above any one trace.</summary>
     public const decimal MaxCostUsd = 1_000_000m;
@@ -402,6 +409,21 @@ internal static class QueryInput
             return modelError;
         }
 
+        if (Text(query, "prompt", MaxPromptNameLength, out var prompt) is { } promptError)
+        {
+            return promptError;
+        }
+
+        if (Text(query, "promptVersion", MaxPromptVersionLength, out var promptVersion) is { } versionError)
+        {
+            return versionError;
+        }
+
+        if (promptVersion is not null && prompt is null)
+        {
+            return Invalid("promptVersion", "A version belongs to a prompt; give prompt too.");
+        }
+
         if (Text(query, "user", MaxTextLength, out var userRef) is { } userError)
         {
             return userError;
@@ -438,6 +460,8 @@ internal static class QueryInput
             Status = status,
             Provider = provider?.ToLowerInvariant(),
             Model = model,
+            PromptName = prompt,
+            PromptVersion = promptVersion,
             Tags = tags,
             UserRef = userRef,
             SessionRef = sessionRef,

@@ -122,6 +122,20 @@ public sealed class ExportApiTests(InfrastructureFixture infrastructure) : IAsyn
     }
 
     [Fact]
+    public async Task AnExportOfOnePromptVersion_IsAuditedWithIt()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (organizationId, projectId) = await octocat.PersonalAsync(Ct);
+
+        using var response = await ExportAsync(octocat, $"/v1/projects/{projectId}/export?prompt=answer_ticket&promptVersion=4");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var details = (await octocat.GetJsonAsync($"/v1/organizations/{organizationId}/audit", Ct))
+            .GetProperty("items")[0].GetProperty("details");
+        details.GetProperty("filters").GetString().ShouldBe("prompt=answer_ticket; promptVersion=4");
+    }
+
+    [Fact]
     public async Task ALongExport_StopsAtTheLimit_AndSaysWhereToContinue()
     {
         var octocat = await _host.SignInAsync(1, "octocat", Ct);

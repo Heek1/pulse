@@ -21,6 +21,12 @@ public sealed record TraceFilter
     /// <summary>Traces with at least one span of this model (exact).</summary>
     public string? Model { get; init; }
 
+    /// <summary>Traces with a model call made with this prompt (exact; docs/decisions/0048).</summary>
+    public string? PromptName { get; init; }
+
+    /// <summary>With <see cref="PromptName"/>: only calls made with this version of it (exact).</summary>
+    public string? PromptVersion { get; init; }
+
     /// <summary>Traces carrying all of these tags.</summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
 
