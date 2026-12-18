@@ -191,6 +191,27 @@ public static class PulseSdk
     /// <param name="kind">What the step does.</param>
     public static PulseSpan StartSpan(string name, PulseSpanKind kind = PulseSpanKind.Chain) => Start(name, kind, null);
 
+    /// <summary>
+    /// Marks the model calls made until you dispose the block, across <c>await</c>, as made
+    /// with prompt <paramref name="name"/> at <paramref name="version"/>:
+    /// <c>using (PulseSdk.Prompt("answer_ticket", "4")) { ... }</c>. The dashboard then
+    /// compares the versions of a prompt by cost, latency, errors and eval pass rates.
+    /// </summary>
+    /// <remarks>
+    /// Both are labels from your code, stored as sent: never put users' data in them, and
+    /// do not make the version change on every call. Only <see cref="PulseSpanKind.Llm"/>
+    /// spans get them; the innermost block wins. A name that is not 1 to 128 characters of
+    /// text, or a version over 64 characters, is left out with a warning instead of throwing.
+    /// </remarks>
+    /// <param name="name">The template's name, such as <c>answer_ticket</c>.</param>
+    /// <param name="version">Its version, such as <c>4</c>, <c>2026-12-18</c> or <c>prod</c>; none when <see langword="null"/>.</param>
+    public static IDisposable Prompt(string name, string? version = null) => PromptScope.Enter(PromptRef.Make(name, version));
+
+    /// <summary>As <see cref="Prompt(string, string?)"/>, with a whole-number version, sent as its digits.</summary>
+    /// <param name="name">The template's name, such as <c>answer_ticket</c>.</param>
+    /// <param name="version">Its version, such as <c>4</c>.</param>
+    public static IDisposable Prompt(string name, long version) => PromptScope.Enter(PromptRef.Make(name, version));
+
     /// <summary>Sends queued spans now. Returns <see langword="false"/> if <paramref name="timeout"/> expired first.</summary>
     /// <param name="timeout">How long to wait; <see cref="PulseOptions.ShutdownTimeout"/> by default.</param>
     public static Task<bool> FlushAsync(TimeSpan? timeout = null) => Active.FlushAsync(timeout);

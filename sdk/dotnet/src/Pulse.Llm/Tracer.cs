@@ -66,6 +66,16 @@ internal sealed class Tracer(ISpanSink? sink, TracerOptions options)
             // Unsampled spans are never sent, so their text is never masked.
             sampled ? options.Privacy : null,
             restoresContext);
+        // Only model calls say which prompt they ran with, so a trace shows which call used it.
+        if (kind == PulseSpanKind.Llm && PromptScope.Current is { } prompt)
+        {
+            span.Attributes[PromptRef.NameAttribute] = prompt.Name;
+            if (prompt.Version is not null)
+            {
+                span.Attributes[PromptRef.VersionAttribute] = prompt.Version;
+            }
+        }
+
         if (span.Sampled && sink is not null)
         {
             span.MaskTrace();
