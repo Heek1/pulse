@@ -65,6 +65,33 @@ For any other call, a `with pulse.span("...", kind="llm") as span:` block with
 `span.set_model(...)` and `span.set_usage(...)` records the same fields. Design notes:
 [decision 0013](../../docs/decisions/0013-sdk-client-wrappers.md).
 
+## Prompt versions
+
+Wrap the calls that use a prompt template in `pulse.prompt`, and the
+dashboard's Prompts page sets its versions side by side: calls, errors, cost
+and tokens per call, latency, and each evaluator's pass rate.
+
+```python
+with pulse.prompt("answer_ticket", version="4"):
+    client.chat.completions.create(model="gpt-4.1-mini", messages=messages)
+
+
+@pulse.prompt("classify_ticket", version="2026-12-18")  # or on a function
+async def classify(ticket: str) -> str: ...
+```
+
+- The model calls inside the block (`llm` spans) get the OpenTelemetry
+  attributes `gen_ai.prompt.name` and `gen_ai.prompt.version`; the spans
+  around them do not. The innermost block wins. Blocks follow `await` like
+  spans, and work as `with`, `async with` or a decorator.
+- The name is 1 to 128 characters; the version is up to 64 characters or a
+  whole number, sent as its digits, and may be left out. A label outside
+  those limits is dropped with a warning; the block never raises.
+- Both are labels from your code and are stored as sent: keep users' data out
+  of them. A version names a template, not a request, so don't use a hash of
+  the filled-in prompt. Design notes:
+  [decision 0048](../../docs/decisions/0048-prompt-versions.md).
+
 ## Guarantees
 
 - **Never breaks your app.** SDK errors are caught and logged on the `pulse`
