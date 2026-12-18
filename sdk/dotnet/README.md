@@ -118,6 +118,33 @@ using var span = PulseSdk.StartSpan("rerank", PulseSpanKind.Tool);
 // ... the span is current until the end of the scope
 ```
 
+## Prompt versions
+
+Wrap the calls that use a prompt template in `PulseSdk.Prompt`, and the
+dashboard's Prompts page sets its versions side by side: calls, errors, cost
+and tokens per call, latency, and each evaluator's pass rate.
+
+```csharp
+using (PulseSdk.Prompt("answer_ticket", "4"))
+{
+    using var response = await http.PostAsJsonAsync("https://api.openai.com/v1/chat/completions", request);
+}
+```
+
+- The model calls made until the block is disposed (`Llm` spans, including
+  those `PulseHandler` records), across `await`, get the OpenTelemetry
+  attributes `gen_ai.prompt.name` and `gen_ai.prompt.version`; the spans
+  around them do not. The innermost block wins, and concurrent requests keep
+  their own (`AsyncLocal`).
+- The name is 1 to 128 characters; the version is up to 64 characters or a
+  whole number (`PulseSdk.Prompt("answer_ticket", 4)`), sent as its digits,
+  and may be left out. A label outside those limits is dropped with a warning;
+  the call never throws because of it.
+- Both are labels from your code and are stored as sent: keep users' data out
+  of them. A version names a template, not a request, so don't use a hash of
+  the filled-in prompt. Design notes:
+  [decision 0048](../../docs/decisions/0048-prompt-versions.md).
+
 ## Guarantees
 
 - **Never breaks your app.** SDK errors are caught and reported as warnings
