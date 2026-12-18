@@ -148,6 +148,8 @@ public static class AuditEvents
         Add("status", filter.Status is { } status ? SpanWireNames.Format(status) : null);
         Add("provider", filter.Provider);
         Add("model", filter.Model);
+        Add("prompt", filter.PromptName);
+        Add("promptVersion", filter.PromptVersion);
         Add("user", filter.UserRef);
         Add("session", filter.SessionRef);
         Add("name", filter.NameContains);

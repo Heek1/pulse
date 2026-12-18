@@ -54,7 +54,9 @@ public sealed record SpanSummary(
     SpanGuard? Guard = null,
     int? CacheReadTokens = null,
     int? CacheWriteTokens = null,
-    decimal? CacheSavedUsd = null);
+    decimal? CacheSavedUsd = null,
+    string? PromptName = null,
+    string? PromptVersion = null);
 
 /// <summary>A trace with its spans in waterfall order.</summary>
 public sealed record TraceDetail(TraceSummary Trace, JsonElement? Metadata, IReadOnlyList<Placed<SpanSummary>> Spans, bool Truncated);
@@ -245,7 +247,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             SELECT span_id, parent_span_id, kind, name, started_at, ended_at, duration_ms, status, error_message,
                    provider, model, input_tokens, output_tokens, cost_usd,
                    attributes ->> @guardAction, attributes ->> @guardReason, attributes ->> @guardPeriod, attributes ->> @guardModel,
-                   cache_read_tokens, cache_write_tokens, cache_saved_usd
+                   cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version
             FROM spans
             WHERE project_id = @project AND trace_id = @trace AND day = ANY(@days) AND retention_days = ANY(@retentions)
             ORDER BY started_at, span_id
@@ -376,7 +378,8 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             command.Parameters.Add(new NpgsqlParameter<decimal>("min_cost", minCost));
         }
 
-        if (filter.Provider is not null || filter.Model is not null)
+        // One span has to match all of these: "calls of this model made with this prompt".
+        if (filter.Provider is not null || filter.Model is not null || filter.PromptName is not null)
         {
             sql.AppendLine(
                 """
@@ -395,6 +398,17 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             {
                 sql.AppendLine("            AND s.model = @model");
                 command.Parameters.Add(new NpgsqlParameter<string>("model", model));
+            }
+
+            if (filter.PromptName is { } prompt)
+            {
+                sql.AppendLine("            AND s.prompt_name = @prompt_name");
+                command.Parameters.Add(new NpgsqlParameter<string>("prompt_name", prompt));
+                if (filter.PromptVersion is { } version)
+                {
+                    sql.AppendLine("            AND s.prompt_version = @prompt_version");
+                    command.Parameters.Add(new NpgsqlParameter<string>("prompt_version", version));
+                }
             }
 
             sql.AppendLine("      )");
@@ -444,7 +458,9 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         SpanGuard.Read(Text(reader, 14), Text(reader, 15), Text(reader, 16), Text(reader, 17)),
         reader.IsDBNull(18) ? null : reader.GetInt32(18),
         reader.IsDBNull(19) ? null : reader.GetInt32(19),
-        reader.IsDBNull(20) ? null : reader.GetDecimal(20));
+        reader.IsDBNull(20) ? null : reader.GetDecimal(20),
+        Text(reader, 21),
+        Text(reader, 22));
 
     private static string? Text(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
