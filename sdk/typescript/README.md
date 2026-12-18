@@ -106,6 +106,31 @@ finish reason, and (with content capture on) the prompt and the answer.
 
 Design notes: [decision 0032](../../docs/decisions/0032-typescript-sdk.md).
 
+## Prompt versions
+
+Run the calls that use a prompt template inside `pulse.prompt`, and the
+dashboard's Prompts page sets its versions side by side: calls, errors, cost
+and tokens per call, latency, and each evaluator's pass rate.
+
+```ts
+const reply = await pulse.prompt({ name: "answer_ticket", version: "4" }, () =>
+  openai.chat.completions.create({ model: "gpt-5", messages }),
+);
+```
+
+- The model calls inside the function (`llm` spans), across `await`, get the
+  OpenTelemetry attributes `gen_ai.prompt.name` and `gen_ai.prompt.version`;
+  the spans around them do not. The innermost block wins. `pulse.prompt`
+  returns what the function returns, promise or not.
+- The name is 1 to 128 characters; the version is up to 64 characters or a
+  whole number, sent as its digits, and may be left out
+  (`pulse.prompt("answer_ticket", fn)`). A label outside those limits is
+  dropped with a warning; the call never throws because of it.
+- Both are labels from your code and are stored as sent: keep users' data out
+  of them. A version names a template, not a request, so don't use a hash of
+  the filled-in prompt. Design notes:
+  [decision 0048](../../docs/decisions/0048-prompt-versions.md).
+
 ## Guarantees
 
 - **Never breaks your app.** SDK errors are caught and reported as warnings
