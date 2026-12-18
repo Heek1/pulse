@@ -9,7 +9,9 @@
  *
  *     await pulse.trace({ name: "answer_ticket", userRef: "user-42" }, async () => {
  *       const docs = await pulse.span({ name: "search", kind: "retrieval" }, () => search(question));
- *       return openai.chat.completions.create({ model: "gpt-5", messages: [...] });
+ *       return pulse.prompt({ name: "answer_ticket", version: "4" }, () =>
+ *         openai.chat.completions.create({ model: "gpt-5", messages: [...] }),
+ *       );
  *     });
  *
  * Until `init` is called with an API key every span is a no-op, so instrumented
@@ -21,6 +23,7 @@ import { Client } from "./client.js";
 import { isSendableApiKey, type PulseOptions, resolveConfig } from "./config.js";
 import { BudgetExceeded } from "./guard.js";
 import { log, setLogger } from "./log.js";
+import { makePrompt, runInPrompt } from "./prompt.js";
 import { SHAPES } from "./providers.js";
 import { KINDS, type Span, type SpanKind, type TraceInfo } from "./span.js";
 import { currentSpan, runInSpan } from "./tracer.js";
@@ -31,6 +34,7 @@ export type { Logger } from "./log.js";
 export type { PulseOptions } from "./config.js";
 export type { Detector, PrivacyShieldOptions } from "./privacy.js";
 export type { BudgetExceededDetails } from "./guard.js";
+export type { PromptRef } from "./prompt.js";
 export type { AttributeValue, Span, SpanKind } from "./span.js";
 export { BudgetExceeded, Client, currentSpan, VERSION };
 
@@ -120,6 +124,29 @@ export function trace<T>(nameOrOptions: string | TraceOptions, fn: (span: Span) 
     metadata: { ...options.metadata },
   };
   return runInSpan(() => active.tracer, name, checkKind(options.kind ?? "chain"), info, fn);
+}
+
+export interface PromptOptions {
+  /** The template's name, such as `answer_ticket`: 1 to 128 characters. */
+  name: string;
+  /** Its version, such as `"4"`, `"2026-12-18"` or `"prod"`: up to 64 characters, or a whole number. */
+  version?: string | number;
+}
+
+/**
+ * Runs `fn` with a prompt: the model calls made inside it, across `await`, record
+ * that they ran with prompt `name` at `version`, and the dashboard compares the
+ * versions of a prompt by cost, latency, errors and eval pass rates. Returns what
+ * `fn` returns.
+ *
+ * Both are labels from your code, stored as sent: never put users' data in them,
+ * and do not make the version change on every call. Only `llm` spans get them; the
+ * innermost block wins. A label outside the limits is left out with a warning
+ * instead of throwing.
+ */
+export function prompt<T>(nameOrOptions: string | PromptOptions, fn: () => T): T {
+  const options: PromptOptions = typeof nameOrOptions === "string" ? { name: nameOrOptions } : nameOrOptions;
+  return runInPrompt(makePrompt(options.name, options.version), fn);
 }
 
 /** Runs `fn` as one step of the current trace (or starts a trace if there is none). */

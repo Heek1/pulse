@@ -5,6 +5,7 @@ import type { Guard } from "./guard.js";
 import { newSpanId, newTraceId } from "./ids.js";
 import { log } from "./log.js";
 import type { Masker } from "./privacy.js";
+import { currentPrompt, NAME_ATTRIBUTE, VERSION_ATTRIBUTE } from "./prompt.js";
 import { Span, type SpanKind, type TraceInfo, type WireSpan } from "./span.js";
 
 /** Receives finished spans. */
@@ -70,6 +71,15 @@ export class Tracer {
       info,
       this.options.privacy,
     );
+    // Only model calls say which prompt they ran with, so a trace shows which call used it.
+    const prompt = kind === "llm" ? currentPrompt() : undefined;
+    if (prompt !== undefined) {
+      span.attributes[NAME_ATTRIBUTE] = prompt.name;
+      if (prompt.version !== undefined) {
+        span.attributes[VERSION_ATTRIBUTE] = prompt.version;
+      }
+    }
+
     if (span.sampled && this.sink !== null) {
       span.maskTrace();
     }
