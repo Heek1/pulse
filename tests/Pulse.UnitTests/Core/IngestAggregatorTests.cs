@@ -107,6 +107,47 @@ public sealed class IngestAggregatorTests
     }
 
     [Fact]
+    public void Prompts_CountModelCallsPerHourPromptVersionAndModel()
+    {
+        StoredSpan[] spans =
+        [
+            Prompted(1, Noon.AddMinutes(5), "answer_ticket", "3", "claude-sonnet-5-5", 400, SpanStatus.Ok, 0.004m),
+            Prompted(2, Noon.AddMinutes(50), "answer_ticket", "3", "claude-sonnet-5-5", 600, SpanStatus.Error, 0.002m),
+            Prompted(3, Noon.AddMinutes(10), "answer_ticket", "4", "claude-sonnet-5-5", 300, SpanStatus.Ok, null),
+            Prompted(4, Noon.AddMinutes(70), "answer_ticket", "3", "claude-sonnet-5-5", 500, SpanStatus.Ok, 0.003m),
+            Prompted(5, Noon.AddMinutes(20), "classify_ticket", null, "claude-haiku-5-5", 100, SpanStatus.Ok, 0.0001m),
+            Span(6, SpanKind.Llm, Noon, 100, SpanStatus.Ok, "anthropic", "claude-sonnet-5-5", 10, 10, 0.001m),
+            Span(7, SpanKind.Chain, Noon, 900, SpanStatus.Ok, null, null, null, null, null) with { PromptName = "answer_ticket", PromptVersion = "3" },
+        ];
+
+        var rows = IngestAggregator.Prompts(spans)
+            .OrderBy(r => r.Key.Bucket).ThenBy(r => r.Key.Name).ThenBy(r => r.Key.Version)
+            .ToList();
+
+        rows.Select(r => (r.Key.Bucket, r.Key.Name, r.Key.Version, r.Key.Model, r.Calls, r.PricedCalls, r.Errors)).ShouldBe(
+        [
+            (Noon, "answer_ticket", "3", "claude-sonnet-5-5", 2, 2, 1),
+            (Noon, "answer_ticket", "4", "claude-sonnet-5-5", 1, 0, 0),
+            (Noon, "classify_ticket", "", "claude-haiku-5-5", 1, 1, 0),
+            (Noon.AddHours(1), "answer_ticket", "3", "claude-sonnet-5-5", 1, 1, 0),
+        ]);
+        var first = rows[0];
+        first.Key.ProjectId.ShouldBe(Project);
+        (first.InputTokens, first.OutputTokens).ShouldBe((200L, 100L));
+        first.CostUsd.ShouldBe(0.006m);
+        first.DurationMsSum.ShouldBe(1000);
+        first.LatencyHistogram.Sum().ShouldBe(2);
+    }
+
+    [Fact]
+    public void Prompts_KeepACallWithoutAModel_UnderAnEmptyModel()
+    {
+        var row = IngestAggregator.Prompts([Prompted(1, Noon, "answer_ticket", "3", null, 100, SpanStatus.Ok, null)]).ShouldHaveSingleItem();
+
+        row.Key.Model.ShouldBe("");
+    }
+
+    [Fact]
     public void HourOf_TruncatesToTheUtcHour() =>
         IngestAggregator.HourOf(new DateTimeOffset(2026, 12, 2, 14, 7, 59, 999, TimeSpan.FromHours(2)))
             .ShouldBe(new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero));
@@ -121,6 +162,14 @@ public sealed class IngestAggregatorTests
         string? provider, string? model, int? input, int? output, decimal? cost) =>
         new(Project, 30, Day, Trace, id, kind, started, started.AddMilliseconds(durationMs), durationMs, status,
             provider, model, input, output, cost);
+
+    private static StoredSpan Prompted(
+        long id, DateTimeOffset started, string name, string? version, string? model, double durationMs, SpanStatus status, decimal? cost) =>
+        Span(id, SpanKind.Llm, started, durationMs, status, "anthropic", model, 100, 50, cost) with
+        {
+            PromptName = name,
+            PromptVersion = version,
+        };
 
     private static StoredSpan Masked(long id, DateTimeOffset started, string name, params (string Kind, int Count)[] counts) =>
         Span(id, SpanKind.Chain, started, 10, SpanStatus.Ok, null, null, null, null, null) with
