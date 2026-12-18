@@ -81,7 +81,8 @@ spans   (project_id, retention_days, day, trace_id uuid, span_id bigint,
          parent_span_id, kind, name, started_at, ended_at, duration_ms, status,
          error_message, provider, model, input_tokens, output_tokens, cost_usd,
          input jsonb, output jsonb, attributes jsonb,
-         cache_read_tokens, cache_write_tokens, cache_saved_usd)              -- decision 0042
+         cache_read_tokens, cache_write_tokens, cache_saved_usd,              -- decision 0042
+         prompt_name, prompt_version)                                         -- decision 0048
          PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
 
 model_prices   (provider, model, valid_from, input_per_mtok, output_per_mtok,
@@ -92,6 +93,9 @@ rollups_minute (project_id, bucket, provider, model, calls, errors,
                 latency_histogram int[],
                 cache_read_tokens, cache_write_tokens, cache_saved_usd)
 privacy_rollups_hour (project_id, bucket, kind, span_name, masked, spans)   -- counts only, decision 0025
+prompt_rollups_hour (project_id, bucket, prompt_name, prompt_version, model, calls,
+                priced_calls, errors, input_tokens, output_tokens, cost_usd,
+                duration_ms_sum, latency_histogram int[])                    -- decision 0048
 budgets        (project_id, monthly_usd, daily_usd, policy: warn|downgrade|block,
                 downgrades jsonb, updated_at)                                -- decision 0026
 alert_rules    (id, project_id, name, metric, comparison, threshold, window_minutes,
@@ -106,13 +110,14 @@ eval_queue     (evaluator_id, trace_id, span_id, project_id, retention_days, day
                 enqueued_at, next_attempt_at, attempts)                      -- calls waiting for a judge
 evaluator_usage (evaluator_id, day, calls, input_tokens, output_tokens, cost_usd, unpriced)
 eval_results   (project_id, retention_days, day, evaluator_id, trace_id, span_id,
-                span_name, model, started_at, passed, reason, evaluated_at)
+                span_name, model, started_at, passed, reason, evaluated_at,
+                prompt_name, prompt_version)
                PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
 ```
 
 ### Decisions
 - **Retention classes × daily partitions** on `traces`, `spans` and `eval_results` ([decision 0008](decisions/0008-telemetry-storage-layout.md)): each allowed retention (1, 7, 30, 90 days) is a list partition, sub-partitioned by `day` — the UTC day a trace was first received, assigned once per trace so a trace and its spans share a partition. Retention is "drop old partitions", which is instant, instead of a slow `DELETE`, and it works per project. Queries are always time-bounded, so Postgres prunes partitions.
-- **Indexes:** primary keys lead with `(project_id, trace_id)` for opening a trace, `(project_id, started_at DESC)` for lists, GIN on `tags`, BRIN on rollup buckets.
+- **Indexes:** primary keys lead with `(project_id, trace_id)` for opening a trace, `(project_id, started_at DESC)` for lists, GIN on `tags`, BRIN on rollup buckets, and a partial index on the spans that name a prompt.
 - **Idempotency:** the primary key `(project_id, trace_id, span_id, day, retention_days)` plus `ON CONFLICT DO NOTHING` (via a staging table for `COPY`); trace and rollup increments are computed only from rows actually inserted, so SDK retries never create duplicates or double-count cost.
 - **Mergeable latency:** rollups keep a log-bucketed latency histogram per minute instead of p50/p95, because percentiles of separate batches cannot be combined; percentiles are computed when read.
 - **Schema changes** run as a one-shot `migrate` command (EF Core migrations for configuration tables, hand-written SQL for partitioned tables), which also creates partitions and loads model prices; the worker maintains partitions hourly.
@@ -140,7 +145,7 @@ sequenceDiagram
     W->>R: XREADGROUP (count 50, block 1 s)
     W->>W: price spans, build trace updates
     W->>DB: COPY into staging → INSERT … ON CONFLICT DO NOTHING
-    W->>DB: upsert traces, rollups_minute, privacy_rollups_hour
+    W->>DB: upsert traces, rollups_minute, privacy_rollups_hour, prompt_rollups_hour
     W->>DB: check new model calls with rule evaluators → eval_results
     W->>DB: queue each judge's sample of them → eval_queue
     W->>R: XACK
