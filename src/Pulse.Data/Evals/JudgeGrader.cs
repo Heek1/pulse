@@ -70,7 +70,8 @@ public sealed partial class JudgeGrader(
         string? Model,
         int DailyLimit);
 
-    private sealed record StoredCall(string Name, string? Model, DateTimeOffset StartedAt, ReplayPrompt? Conversation, string? Reply);
+    private sealed record StoredCall(
+        string Name, string? Model, DateTimeOffset StartedAt, ReplayPrompt? Conversation, string? Reply, string? PromptName, string? PromptVersion);
 
     /// <summary>Grades the calls that are due; returns how many were claimed.</summary>
     public async Task<int> RunAsync(CancellationToken cancellationToken)
@@ -218,7 +219,7 @@ public sealed partial class JudgeGrader(
     {
         await using var command = dataSource.CreateCommand(
             """
-            SELECT name, model, started_at, input::text, output::text
+            SELECT name, model, started_at, input::text, output::text, prompt_name, prompt_version
             FROM spans
             WHERE project_id = @project AND retention_days = @retention AND day = @day AND trace_id = @trace AND span_id = @span
             """);
@@ -249,7 +250,9 @@ public sealed partial class JudgeGrader(
             reader.IsDBNull(1) ? null : reader.GetString(1),
             reader.GetFieldValue<DateTimeOffset>(2),
             ReplayPrompts.Read(Json(3)).Prompt,
-            ReplayPrompts.OutputText(Json(4)));
+            ReplayPrompts.OutputText(Json(4)),
+            reader.IsDBNull(5) ? null : reader.GetString(5),
+            reader.IsDBNull(6) ? null : reader.GetString(6));
     }
 
     private async Task<(string? Key, string? Problem)> KeyAsync(Guid projectId, string provider, CancellationToken cancellationToken)
@@ -302,8 +305,9 @@ public sealed partial class JudgeGrader(
         var command = new NpgsqlBatchCommand(
             """
             INSERT INTO eval_results (project_id, retention_days, day, evaluator_id, trace_id, span_id, span_name, model,
-                                      started_at, passed, reason, evaluated_at)
-            VALUES (@project, @retention, @day, @evaluator, @trace, @span, @name, @model, @started, @passed, @reason, @now)
+                                      started_at, passed, reason, evaluated_at, prompt_name, prompt_version)
+            VALUES (@project, @retention, @day, @evaluator, @trace, @span, @name, @model, @started, @passed, @reason, @now,
+                    @prompt_name, @prompt_version)
             ON CONFLICT ON CONSTRAINT pk_eval_results
             DO UPDATE SET passed = excluded.passed, reason = excluded.reason, evaluated_at = excluded.evaluated_at
             """);
@@ -319,6 +323,8 @@ public sealed partial class JudgeGrader(
         command.Parameters.Add(new NpgsqlParameter<bool>("passed", outcome.Passed));
         command.Parameters.Add(new NpgsqlParameter<string>("reason", outcome.Reason));
         command.Parameters.Add(new NpgsqlParameter<DateTimeOffset>("now", now));
+        command.Parameters.Add(new NpgsqlParameter("prompt_name", NpgsqlDbType.Text) { Value = (object?)call.PromptName ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter("prompt_version", NpgsqlDbType.Text) { Value = (object?)call.PromptVersion ?? DBNull.Value });
         return command;
     }
 

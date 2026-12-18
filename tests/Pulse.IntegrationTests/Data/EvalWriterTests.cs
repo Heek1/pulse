@@ -75,6 +75,35 @@ public sealed class EvalWriterTests(InfrastructureFixture infrastructure) : IAsy
     }
 
     [Fact]
+    public async Task Verdicts_CarryThePromptTheCallRanWith()
+    {
+        var project = await _host.CreateProjectAsync(cancellationToken: Ct);
+        await AddEvaluatorAsync(project, "contains", "refund");
+        var trace = Guid.CreateVersion7();
+        using var prompt = JsonDocument.Parse("""{"gen_ai.prompt.name": "answer_ticket", "gen_ai.prompt.version": 4}""");
+
+        await Writer.WriteAsync(
+        [
+            Envelope(project, [
+                Call(trace, 1, "answer", "gpt-5", "\"refund\"") with { Attributes = prompt.RootElement.Clone() },
+                Call(trace, 2, "answer", "gpt-5", "\"refund\""),
+            ]),
+        ], Ct);
+
+        await using var command = DataSource.CreateCommand(
+            "SELECT span_id, prompt_name, prompt_version FROM eval_results WHERE project_id = @p ORDER BY span_id");
+        command.Parameters.AddWithValue("p", project);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var rows = new List<(long, string?, string?)>();
+        while (await reader.ReadAsync(Ct))
+        {
+            rows.Add((reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        }
+
+        rows.ShouldBe([(1L, "answer_ticket", "4"), (2L, null, null)]);
+    }
+
+    [Fact]
     public async Task CallsStoredWithoutTheirReply_AreNotChecked()
     {
         var project = await _host.CreateProjectAsync(cancellationToken: Ct);
