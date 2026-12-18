@@ -86,7 +86,8 @@ public sealed class ProviderKeyApiTests(InfrastructureFixture infrastructure) : 
         items.ShouldAllBe(i => i.GetProperty("projectId").GetGuid() == projectId && i.GetProperty("subject").GetString() == "openai");
         log.GetRawText().ShouldNotContain(first);
         log.GetRawText().ShouldNotContain(second);
-        log.GetRawText().ShouldNotContain("c3D4");
+        // Case-sensitive: the hint is mixed case, and the log's lowercase hex ids and hashes can hold "c3d4".
+        log.GetRawText().ShouldNotContain("c3D4", Case.Sensitive);
     }
 
     [Fact]
