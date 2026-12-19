@@ -294,6 +294,11 @@ const nonEmpty = (value: string | undefined) => (value === undefined || value ==
 
 const MAX_COST_USD = 1_000_000;
 
+/** The longest prompt name and version the API accepts. */
+const MAX_PROMPT_NAME = 128;
+const MAX_PROMPT_VERSION = 64;
+const CONTROL = /\p{Cc}/u;
+
 function matcher(query: TraceFilterQuery): (plan: TracePlan, trace: Trace) => boolean {
   const status = nonEmpty(query.status);
   if (status !== undefined && status !== "ok" && status !== "error") {
@@ -307,6 +312,27 @@ function matcher(query: TraceFilterQuery): (plan: TracePlan, trace: Trace) => bo
 
   const provider = nonEmpty(query.provider)?.toLowerCase();
   const model = nonEmpty(query.model);
+  const prompt = nonEmpty(query.prompt);
+  const promptVersion = nonEmpty(query.promptVersion);
+  if (prompt !== undefined && (prompt.length > MAX_PROMPT_NAME || CONTROL.test(prompt))) {
+    invalid("prompt", `At most ${MAX_PROMPT_NAME} characters, without control characters.`);
+  }
+
+  if (promptVersion !== undefined && (promptVersion.length > MAX_PROMPT_VERSION || CONTROL.test(promptVersion))) {
+    invalid("promptVersion", `At most ${MAX_PROMPT_VERSION} characters, without control characters.`);
+  }
+
+  if (promptVersion !== undefined && prompt === undefined) {
+    invalid("promptVersion", "A version belongs to a prompt; give prompt too.");
+  }
+
+  // Like the API: one call has to match the prompt together with the provider and the model.
+  const madeWith = (step: TracePlan["steps"][number]) =>
+    step.prompt !== null &&
+    step.prompt.name === prompt &&
+    (promptVersion === undefined || step.prompt.version === promptVersion) &&
+    (provider === undefined || step.provider === provider) &&
+    (model === undefined || step.model === model);
   const user = nonEmpty(query.user);
   const session = nonEmpty(query.session);
   const name = nonEmpty(query.name)?.toLowerCase();
@@ -324,6 +350,7 @@ function matcher(query: TraceFilterQuery): (plan: TracePlan, trace: Trace) => bo
     (status === undefined || trace.status === status) &&
     (provider === undefined || plan.steps.some((step) => step.provider === provider)) &&
     (model === undefined || trace.models.includes(model)) &&
+    (prompt === undefined || plan.steps.some(madeWith)) &&
     tags.every((tag) => trace.tags.includes(tag)) &&
     (user === undefined || trace.userRef === user) &&
     (session === undefined || trace.sessionRef === session) &&
@@ -406,6 +433,7 @@ function spansOf(plan: TracePlan): Span[] {
         step.guard === null
           ? null
           : { action: step.guard.action, reason: "exceeded", period: "day", requestedModel: step.guard.requestedModel },
+      prompt: step.prompt === null ? null : { name: step.prompt.name, version: step.prompt.version },
     });
     const order = children[index]!.sort((a, b) => plan.steps[a]!.offsetMs - plan.steps[b]!.offsetMs || a - b);
     for (const child of order) {
