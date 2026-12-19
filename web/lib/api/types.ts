@@ -165,6 +165,10 @@ export interface TraceFilterQuery {
   status?: SpanStatus;
   provider?: string;
   model?: string;
+  /** Traces with a model call made with this prompt, exactly (docs/decisions/0048). */
+  prompt?: string;
+  /** With `prompt`: only calls made with this version of it. */
+  promptVersion?: string;
   tags?: string[];
   user?: string;
   session?: string;
@@ -234,6 +238,14 @@ export interface Span {
   cacheSavedUsd?: number | null;
   /** What Budget Guard did to this call, as the SDK recorded it; null when it did nothing. */
   guard: SpanGuard | null;
+  /** The prompt the call was made with (docs/decisions/0048); absent from APIs older than it. */
+  prompt?: SpanPrompt | null;
+}
+
+/** A prompt template and its version, as the app named them; `version` is null when the app gave none. */
+export interface SpanPrompt {
+  name: string;
+  version: string | null;
 }
 
 export type GuardAction = "warn" | "downgrade" | "block";
@@ -351,6 +363,96 @@ export interface PrivacyMetrics {
   kinds: PrivacyKind[];
   series: PrivacyPoint[];
   spanNames: PrivacySpanName[];
+}
+
+/** Which prompts to list: a window, 7 days before `to` by default. */
+export interface PromptQuery {
+  from?: string;
+  to?: string;
+}
+
+/** Which prompt's versions to compare; the step is one hour or longer. */
+export interface PromptVersionsQuery extends PromptQuery {
+  name: string;
+  interval?: "1h" | "6h" | "1d";
+}
+
+/**
+ * Model calls made with one version of a prompt over a window. `costPerCallUsd`
+ * divides the cost by the priced calls only; it is null when none was priced.
+ */
+export interface PromptVersion {
+  /** Null for the calls made without a version. */
+  version: string | null;
+  calls: number;
+  pricedCalls: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  costPerCallUsd: number | null;
+  avgMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  models: string[];
+  /** The UTC hours of its first and last call in the window. */
+  firstSeen: string;
+  lastSeen: string;
+}
+
+/** One prompt over a window: totals over every version, and its 20 most recently used versions, the latest first. */
+export interface PromptSummary {
+  name: string;
+  calls: number;
+  errors: number;
+  costUsd: number;
+  versionCount: number;
+  versions: PromptVersion[];
+}
+
+/** The prompts of a window, the most used first (at most 50). */
+export interface PromptList {
+  from: string;
+  to: string;
+  prompts: PromptSummary[];
+}
+
+/** One bucket of a version's series. */
+export interface PromptPoint {
+  at: string;
+  calls: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  costPerCallUsd: number | null;
+  avgMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
+/** A version's buckets that had calls. */
+export interface PromptSeries {
+  version: string | null;
+  points: PromptPoint[];
+}
+
+/** One evaluator's passes and checks on the calls of each version it checked. */
+export interface PromptEval {
+  evaluatorId: string;
+  name: string;
+  kind: EvalKind;
+  versions: { version: string | null; passed: number; checked: number }[];
+}
+
+/** One prompt's versions side by side (docs/api/dashboard.md, "Prompt versions"). */
+export interface PromptReport {
+  from: string;
+  to: string;
+  interval: MetricsInterval;
+  prompt: PromptSummary;
+  series: PromptSeries[];
+  evals: PromptEval[];
 }
 
 /** A model's price, in USD per million tokens. */
