@@ -31,6 +31,10 @@ import type {
   Organization,
   PriceList,
   PrivacyMetrics,
+  PromptList,
+  PromptQuery,
+  PromptReport,
+  PromptVersionsQuery,
   Project,
   ProviderKey,
   ProviderKeys,
@@ -93,6 +97,10 @@ export interface PulseApi {
   spanContent(projectId: string, traceId: string, spanId: string, at?: string, signal?: AbortSignal): Promise<SpanContent>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
   privacyMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<PrivacyMetrics>;
+  /** The prompts the app's model calls used, each with its latest versions (docs/decisions/0048). */
+  prompts(projectId: string, query: PromptQuery, signal?: AbortSignal): Promise<PromptList>;
+  /** One prompt's versions side by side: a series each and each evaluator's verdicts. */
+  promptVersions(projectId: string, query: PromptVersionsQuery, signal?: AbortSignal): Promise<PromptReport>;
   modelSwap(projectId: string, query: ModelSwapQuery, signal?: AbortSignal): Promise<ModelSwap>;
 
   budget(projectId: string, signal?: AbortSignal): Promise<BudgetResponse>;
