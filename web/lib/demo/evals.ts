@@ -7,7 +7,7 @@
 import type { EvalRule, Evaluator } from "../api/types";
 import { formatWhole } from "../format";
 import { demoOutputText } from "./replay";
-import { costUsd, hash, stepContent, TICKETS, type TracePlan } from "./simulator";
+import { costUsd, hash, isBrief, stepContent, TICKETS, type TracePlan } from "./simulator";
 
 /** A rule's empty judge settings. */
 const RULE = {
@@ -110,7 +110,17 @@ const VERDICTS: Readonly<Record<string, Outcome>> = {
   refund: { passed: true, reason: "Apologises and resolves it with a full refund and a return label." },
 };
 
-const VERDICT_BY_REPLY = new Map(TICKETS.map((ticket) => [ticket.answer, VERDICTS[ticket.intent]!]));
+/** Where a brief reply reads differently to the judge than the full one. */
+const BRIEF_VERDICTS: Readonly<Record<string, Outcome>> = {
+  billing: { passed: false, reason: "Fixes the double charge but never apologises for it, which reads as curt." },
+};
+
+const VERDICT_BY_REPLY = new Map(
+  TICKETS.flatMap((ticket) => [
+    [ticket.answer, VERDICTS[ticket.intent]!],
+    [ticket.brief, BRIEF_VERDICTS[ticket.intent] ?? VERDICTS[ticket.intent]!],
+  ]),
+);
 
 /** The judge's verdict on a reply; a reply it was not written for, such as a translation, passes. */
 function judgeCheck(reply: string): Outcome {
@@ -234,7 +244,7 @@ const CHECKS = new Map(
 );
 
 /**
- * Steps whose outcomes depend on nothing but the ticket and the language, worked
+ * Steps whose outcomes depend on nothing but the ticket, the language and the prompt's brevity, worked
  * out once per ticket, which keeps a month of tallies quick. Most replies are
  * written from the ticket alone; classify's also holds a random confidence, which
  * the JSON rule, the only one on it, does not read.
@@ -250,7 +260,7 @@ function outcomeOf(evaluator: Evaluator, plan: TracePlan, index: number): Outcom
     return reply === null ? null : check(reply);
   }
 
-  const key = `${evaluator.id}|${step.name}|${step.status}|${plan.ticket}|${plan.metadata.language ?? ""}`;
+  const key = `${evaluator.id}|${step.name}|${step.status}|${plan.ticket}|${plan.metadata.language ?? ""}|${isBrief(step.prompt)}`;
   let outcome = outcomes.get(key);
   if (outcome === undefined) {
     const reply = replyOf(plan, index);
