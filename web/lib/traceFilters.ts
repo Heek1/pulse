@@ -16,6 +16,9 @@ export const DEFAULT_RANGE: TraceRange = "24h";
 /** The API accepts up to 10 tags; longer values are not names anyone typed. */
 const MAX_TAGS = 10;
 const MAX_TEXT = 200;
+/** The longest prompt name and version the API accepts. */
+const MAX_PROMPT = 128;
+const MAX_PROMPT_VERSION = 64;
 
 export interface TraceFilters {
   range: TraceRange;
@@ -24,6 +27,10 @@ export interface TraceFilters {
   name?: string;
   user?: string;
   session?: string;
+  /** Traces with a model call made with this prompt (docs/decisions/0048). */
+  prompt?: string;
+  /** Narrows `prompt` to one of its versions; ignored without it. */
+  promptVersion?: string;
   tags: string[];
 }
 
@@ -37,6 +44,7 @@ export function filtersFromParams(params: Pick<URLSearchParams, "get" | "getAll"
   const range = RANGES.find((r) => r.value === params.get("range"))?.value ?? DEFAULT_RANGE;
   const status = params.get("status");
   const tags = [...new Set(params.getAll("tag").map((tag) => text(tag)).filter((tag) => tag !== undefined))];
+  const prompt = text(params.get("prompt"))?.slice(0, MAX_PROMPT);
   return {
     range,
     status: status === "ok" || status === "error" ? status : undefined,
@@ -44,6 +52,9 @@ export function filtersFromParams(params: Pick<URLSearchParams, "get" | "getAll"
     name: text(params.get("name")),
     user: text(params.get("user")),
     session: text(params.get("session")),
+    prompt,
+    // A version belongs to a prompt: the API refuses one alone.
+    promptVersion: prompt === undefined ? undefined : text(params.get("promptVersion"))?.slice(0, MAX_PROMPT_VERSION),
     tags: tags.slice(0, MAX_TAGS),
   };
 }
@@ -55,11 +66,15 @@ export function filtersToParams(filters: TraceFilters): URLSearchParams {
     params.set("range", filters.range);
   }
 
-  for (const key of ["status", "model", "name", "user", "session"] as const) {
+  for (const key of ["status", "model", "name", "user", "session", "prompt"] as const) {
     const value = filters[key];
     if (value) {
       params.set(key, value);
     }
+  }
+
+  if (filters.prompt && filters.promptVersion) {
+    params.set("promptVersion", filters.promptVersion);
   }
 
   for (const tag of filters.tags) {
@@ -75,7 +90,9 @@ export function filtersKey(filters: TraceFilters): string {
 }
 
 export function hasNarrowingFilters(filters: TraceFilters): boolean {
-  return Boolean(filters.status || filters.model || filters.name || filters.user || filters.session || filters.tags.length);
+  return Boolean(
+    filters.status || filters.model || filters.name || filters.user || filters.session || filters.prompt || filters.tags.length,
+  );
 }
 
 /** The window `[now - range, now)`, frozen so every page of one list reads the same window. */
@@ -94,6 +111,8 @@ export function traceFilterQuery(filters: TraceFilters, window: { from: string; 
     name: filters.name,
     user: filters.user,
     session: filters.session,
+    prompt: filters.prompt,
+    promptVersion: filters.prompt ? filters.promptVersion : undefined,
     tags: filters.tags.length > 0 ? filters.tags : undefined,
   };
 }
