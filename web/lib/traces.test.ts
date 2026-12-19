@@ -109,10 +109,30 @@ describe("trace filters", () => {
       name: undefined,
       user: undefined,
       session: undefined,
+      prompt: undefined,
+      promptVersion: undefined,
       tags: undefined,
       limit: 50,
       cursor: "c1",
     });
+  });
+
+  it("reads a prompt and its version, and drops a version without its prompt", () => {
+    const filters = filtersFromParams(new URLSearchParams("prompt=support_reply&promptVersion=12"));
+    expect(filters).toMatchObject({ prompt: "support_reply", promptVersion: "12" });
+    expect(hasNarrowingFilters(filters)).toBe(true);
+    expect(filtersToParams(filters).toString()).toBe("prompt=support_reply&promptVersion=12");
+    expect(traceQuery(filters, windowFor("24h", 0))).toMatchObject({ prompt: "support_reply", promptVersion: "12" });
+
+    const alone = filtersFromParams(new URLSearchParams("promptVersion=12"));
+    expect(alone.promptVersion).toBeUndefined();
+    expect(hasNarrowingFilters(alone)).toBe(false);
+    expect(traceQuery({ range: "24h", tags: [], promptVersion: "12" }, windowFor("24h", 0)).promptVersion).toBeUndefined();
+    expect(filtersToParams({ range: "24h", tags: [], promptVersion: "12" }).toString()).toBe("");
+    expect(filtersFromParams(new URLSearchParams(`prompt=${"p".repeat(300)}`)).prompt).toHaveLength(128);
+    expect(tracesHref("p1", { prompt: "support reply", promptVersion: "3" })).toBe(
+      "/projects/p1/traces?prompt=support+reply&promptVersion=3",
+    );
   });
 
   it("encodes links to a trace and to a filtered list", () => {

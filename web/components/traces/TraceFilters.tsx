@@ -91,6 +91,15 @@ function Chips({ filters, onChange }: Pick<TraceFiltersProps, "filters" | "onCha
     ...(filters.session
       ? [{ label: "Session", value: filters.session, clear: () => onChange({ ...filters, session: undefined }) }]
       : []),
+    ...(filters.prompt
+      ? [
+          {
+            label: "Prompt",
+            value: filters.promptVersion ? `${filters.prompt}, version ${filters.promptVersion}` : filters.prompt,
+            clear: () => onChange({ ...filters, prompt: undefined, promptVersion: undefined }),
+          },
+        ]
+      : []),
     ...filters.tags.map((tag) => ({
       label: "Tag",
       value: tag,
