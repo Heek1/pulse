@@ -40,6 +40,13 @@ import type {
   PriceList,
   PrivacyMetrics,
   Project,
+  PromptList,
+  PromptPoint,
+  PromptQuery,
+  PromptReport,
+  PromptSummary,
+  PromptVersion,
+  PromptVersionsQuery,
   ProviderKeys,
   ReplayInput,
   ReplayPreview,
@@ -799,6 +806,187 @@ async function collectPrivacy(
 const byCountThenName = <T extends { masked: number }>([a, x]: [string, T], [b, y]: [string, T]) =>
   y.masked - x.masked || (a < b ? -1 : a > b ? 1 : 0);
 
+// --- Prompt versions ----------------------------------------------------------------------
+
+/** The calls made with prompts in one hour, as the API keeps them, and the evaluators' verdicts on those calls. */
+interface PromptHour {
+  /** By prompt, version ("" for none) and model. */
+  calls: Map<string, Acc>;
+  /** By prompt, version and evaluator. */
+  evals: Map<string, { passed: number; checked: number }>;
+}
+
+const PROMPT_LENGTH_MS = 7 * DAY_MS;
+const PROMPT_INTERVALS: readonly MetricsInterval[] = ["1h", "6h", "1d"];
+const MAX_PROMPTS = 50;
+const MAX_PROMPT_VERSIONS = 20;
+/** Joins the parts of a key: no prompt, version, model or evaluator id holds it. */
+const SEP = "\u0000";
+
+function promptHourAt(into: Map<number, PromptHour>, started: number): PromptHour {
+  const start = Math.floor(started / HOUR_MS) * HOUR_MS;
+  let hour = into.get(start);
+  if (hour === undefined) {
+    hour = { calls: new Map(), evals: new Map() };
+    into.set(start, hour);
+  }
+
+  return hour;
+}
+
+/**
+ * Adds the model calls made with a prompt that started in [from, to), and the
+ * evaluators' verdicts on them, to their hours, once their trace has ended.
+ */
+async function collectPrompts(
+  from: number,
+  to: number,
+  now: number,
+  into: Map<number, PromptHour>,
+  tick: () => Promise<void>,
+): Promise<void> {
+  // A call can start a little after its trace, so traces from just before the window count too.
+  for (let minute = Math.floor(from / MINUTE_MS) - 3; minute < Math.ceil(to / MINUTE_MS); minute++) {
+    await minuteTick(minute, tick);
+    for (const plan of tracesInMinute(minute)) {
+      if (!visible(plan, now) || !plan.steps.some((step) => step.prompt !== null)) {
+        continue;
+      }
+
+      for (const step of plan.steps) {
+        const started = plan.startMs + step.offsetMs;
+        if (step.prompt === null || step.model === null || step.provider === null || started < from || started >= to) {
+          continue;
+        }
+
+        const key = [step.prompt.name, step.prompt.version ?? "", step.model].join(SEP);
+        addCall(accOf(promptHourAt(into, started).calls, key, step.provider), step, stepCost(step));
+      }
+
+      for (const result of planResults(plan)) {
+        const prompt = plan.steps[result.index]!.prompt;
+        if (prompt === null || result.startMs < from || result.startMs >= to) {
+          continue;
+        }
+
+        const evals = promptHourAt(into, result.startMs).evals;
+        const key = [prompt.name, prompt.version ?? "", result.evaluator.id].join(SEP);
+        const tally = evals.get(key) ?? { passed: 0, checked: 0 };
+        tally.checked += 1;
+        tally.passed += result.passed ? 1 : 0;
+        evals.set(key, tally);
+      }
+    }
+  }
+}
+
+/** One version's calls over the hours read. */
+interface VersionAcc {
+  acc: Acc;
+  models: Set<string>;
+  first: number;
+  last: number;
+}
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Every call is priced in the demo, so the cost per call divides by all of them. */
+function perCall(acc: Acc): number | null {
+  return acc.calls === 0 ? null : round(acc.costUsd / acc.calls, 8);
+}
+
+function promptVersionOf(version: string, v: VersionAcc): PromptVersion {
+  const stats = statsOf(v.acc);
+  return {
+    version: version === "" ? null : version,
+    calls: stats.calls,
+    pricedCalls: stats.calls,
+    errors: stats.errors,
+    inputTokens: stats.inputTokens,
+    outputTokens: stats.outputTokens,
+    costUsd: stats.costUsd,
+    costPerCallUsd: perCall(v.acc),
+    avgMs: stats.avgMs,
+    p50Ms: stats.p50Ms,
+    p95Ms: stats.p95Ms,
+    models: [...v.models].sort(byText),
+    firstSeen: iso(v.first),
+    lastSeen: iso(v.last),
+  };
+}
+
+function promptPointOf(at: number, acc: Acc): PromptPoint {
+  const stats = statsOf(acc);
+  return {
+    at: iso(at),
+    calls: stats.calls,
+    errors: stats.errors,
+    inputTokens: stats.inputTokens,
+    outputTokens: stats.outputTokens,
+    costUsd: stats.costUsd,
+    costPerCallUsd: perCall(acc),
+    avgMs: stats.avgMs,
+    p50Ms: stats.p50Ms,
+    p95Ms: stats.p95Ms,
+  };
+}
+
+/**
+ * The prompts of some hours (or only the one named `only`), ranked as the API
+ * ranks them: the most used first, each with its most recently used versions.
+ */
+function promptSummaries(hours: readonly (readonly [number, PromptHour])[], only?: string): PromptSummary[] {
+  const byName = new Map<string, Map<string, VersionAcc>>();
+  for (const [start, hour] of hours) {
+    for (const [key, acc] of hour.calls) {
+      const [name, version, model] = key.split(SEP) as [string, string, string];
+      if (only !== undefined && name !== only) {
+        continue;
+      }
+
+      let versions = byName.get(name);
+      if (versions === undefined) {
+        versions = new Map();
+        byName.set(name, versions);
+      }
+
+      let v = versions.get(version);
+      if (v === undefined) {
+        v = { acc: emptyAcc(""), models: new Set(), first: start, last: start };
+        versions.set(version, v);
+      }
+
+      mergeInto(v.acc, acc);
+      v.models.add(model);
+      v.first = Math.min(v.first, start);
+      v.last = Math.max(v.last, start);
+    }
+  }
+
+  return [...byName.entries()]
+    .map(([name, versions]) => {
+      const total = emptyAcc("");
+      for (const v of versions.values()) {
+        mergeInto(total, v.acc);
+      }
+
+      return { name, versions, total };
+    })
+    .sort((a, b) => b.total.calls - a.total.calls || byText(a.name, b.name))
+    .slice(0, MAX_PROMPTS)
+    .map(({ name, versions, total }) => ({
+      name,
+      calls: total.calls,
+      errors: total.errors,
+      costUsd: round(total.costUsd, 6),
+      versionCount: versions.size,
+      versions: [...versions.entries()]
+        .sort(([a, x], [b, y]) => y.last - x.last || y.first - x.first || byText(b, a))
+        .slice(0, MAX_PROMPT_VERSIONS)
+        .map(([version, v]) => promptVersionOf(version, v)),
+    }));
+}
+
 // --- Model swap -------------------------------------------------------------------------
 
 /** A simulation covers at most this much, like the API's. */
@@ -988,6 +1176,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const swapDays = new Map<number, SwapCalls>();
   // Masked counts of hours that can no longer change, for the Privacy Shield page.
   const privacyHours = new Map<number, PrivacyHour>();
+  // Calls made with prompts, and the verdicts on them, of hours that can no longer change.
+  const promptHours = new Map<number, PromptHour>();
   // The alert firings of days whose incidents are over, evaluated once.
   const alertDays = new Map<number, AlertEvent[]>();
   // The evaluators' tallies and the judges' usage of days that are over.
@@ -1020,6 +1210,27 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     const hour = into.get(start) ?? new Map();
     privacyHours.set(start, hour);
     return hour;
+  }
+
+  /** Like the API: the hours that start inside the window, each counted whole; settled ones are summarised once. */
+  async function promptHoursIn(window: { from: number; to: number }, now: number, tick: () => Promise<void>) {
+    const read: (readonly [number, PromptHour])[] = [];
+    const oldest = Math.ceil((now - RETENTION_MS) / HOUR_MS) * HOUR_MS;
+    for (let start = Math.max(Math.ceil(window.from / HOUR_MS) * HOUR_MS, oldest); start < Math.min(window.to, now); start += HOUR_MS) {
+      let hour = promptHours.get(start);
+      if (hour === undefined) {
+        const into = new Map<number, PromptHour>();
+        await collectPrompts(start, start + HOUR_MS, now, into, tick);
+        hour = into.get(start) ?? { calls: new Map(), evals: new Map() };
+        if (start + HOUR_MS + 10 * MINUTE_MS <= now) {
+          promptHours.set(start, hour);
+        }
+      }
+
+      read.push([start, hour]);
+    }
+
+    return read;
   }
 
   /** Model calls per minute over the minutes [first, last]. */
@@ -1580,6 +1791,99 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
             name,
             masked: n.masked,
             kinds: Object.fromEntries([...n.kinds].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))),
+          })),
+      };
+    },
+
+    async prompts(projectId, query: PromptQuery, signal): Promise<PromptList> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now, PROMPT_LENGTH_MS);
+      const hours = await promptHoursIn(window, now, slicer(signal));
+      return { from: iso(window.from), to: iso(window.to), prompts: promptSummaries(hours) };
+    },
+
+    async promptVersions(projectId, query: PromptVersionsQuery, signal): Promise<PromptReport> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const name = nonEmpty(query.name);
+      if (name === undefined) {
+        invalid("name", "Give the prompt's name.");
+      }
+
+      if (name.length > MAX_PROMPT_NAME || CONTROL.test(name)) {
+        invalid("name", `At most ${MAX_PROMPT_NAME} characters, without control characters.`);
+      }
+
+      const window = windowOf(query, now, PROMPT_LENGTH_MS);
+      const length = window.to - window.from;
+      const interval = query.interval ?? PROMPT_INTERVALS.find((i) => Math.ceil(length / INTERVAL_MS[i]) <= 200) ?? "1d";
+      if (!PROMPT_INTERVALS.includes(interval)) {
+        invalid("interval", "Prompt counts are kept per hour; use 1h, 6h or 1d.");
+      }
+
+      const step = INTERVAL_MS[interval];
+      if (Math.ceil(length / step) > 500) {
+        invalid("interval", "That is more than 500 points; choose a longer interval or a shorter window.");
+      }
+
+      const hours = await promptHoursIn(window, now, slicer(signal));
+      const prompt = promptSummaries(hours, name)[0] ?? { name, calls: 0, errors: 0, costUsd: 0, versionCount: 0, versions: [] };
+      const listed = prompt.versions.map((v) => v.version ?? "");
+      // Buckets by start, as text keys, per listed version.
+      const series = new Map(listed.map((version) => [version, new Map<string, Acc>()]));
+      const tallies = new Map<string, Map<string, { passed: number; checked: number }>>();
+      for (const [start, hour] of hours) {
+        const at = Math.floor(start / step) * step;
+        for (const [key, acc] of hour.calls) {
+          const [named, version] = key.split(SEP) as [string, string];
+          const buckets = named === name ? series.get(version) : undefined;
+          if (buckets !== undefined) {
+            mergeInto(accOf(buckets, String(at), ""), acc);
+          }
+        }
+
+        for (const [key, tally] of hour.evals) {
+          const [named, version, evaluatorId] = key.split(SEP) as [string, string, string];
+          if (named !== name || !series.has(version)) {
+            continue;
+          }
+
+          let byVersion = tallies.get(evaluatorId);
+          if (byVersion === undefined) {
+            byVersion = new Map();
+            tallies.set(evaluatorId, byVersion);
+          }
+
+          const total = byVersion.get(version) ?? { passed: 0, checked: 0 };
+          total.passed += tally.passed;
+          total.checked += tally.checked;
+          byVersion.set(version, total);
+        }
+      }
+
+      return {
+        from: iso(window.from),
+        to: iso(window.to),
+        interval,
+        prompt,
+        series: listed.map((version) => ({
+          version: version === "" ? null : version,
+          points: [...series.get(version)!.entries()]
+            .map(([at, acc]) => [Number(at), acc] as const)
+            .sort(([a], [b]) => a - b)
+            .map(([at, acc]) => promptPointOf(at, acc)),
+        })),
+        // As the API orders them: by the evaluator's name, then its id, then the version.
+        evals: DEMO_EVALUATORS.filter((evaluator) => tallies.has(evaluator.id))
+          .sort((a, b) => byText(a.name, b.name) || byText(a.id, b.id))
+          .map((evaluator) => ({
+            evaluatorId: evaluator.id,
+            name: evaluator.name,
+            kind: evaluator.kind,
+            versions: [...tallies.get(evaluator.id)!.entries()]
+              .sort(([a], [b]) => byText(a, b))
+              .map(([version, tally]) => ({ version: version === "" ? null : version, ...tally })),
           })),
       };
     },

@@ -535,6 +535,118 @@ describe("privacy metrics", () => {
   });
 });
 
+describe("prompt versions", () => {
+  /** The week before NOW: version 9 of support_reply, then 10 from its rollout on Tuesday at 14:00. */
+  const week = { from: iso(NOW - 7 * DAY_MS), to: iso(NOW) };
+  const v10 = Date.UTC(2026, 11, 1, 14);
+
+  it("lists the prompts the calls used, the most used first, each with its latest versions first", async () => {
+    const list = await api.prompts(P, {});
+
+    expect(list).toMatchObject(week);
+    expect(list.prompts.map((p) => p.name).sort()).toEqual(["classify_ticket", "summarize_thread", "support_reply"]);
+    const calls = list.prompts.map((p) => p.calls);
+    expect(calls).toEqual([...calls].sort((a, b) => b - a));
+
+    const byName = new Map(list.prompts.map((p) => [p.name, p]));
+    const reply = byName.get("support_reply")!;
+    expect(reply.versions.map((v) => v.version)).toEqual(["10", "9"]);
+    expect(reply.versionCount).toBe(2);
+    expect(byName.get("classify_ticket")!.versions.map((v) => v.version)).toEqual(["3"]);
+    expect(byName.get("summarize_thread")!.versions.map((v) => v.version)).toEqual([null]);
+
+    for (const prompt of list.prompts) {
+      expect(prompt.versions.reduce((sum, v) => sum + v.calls, 0)).toBe(prompt.calls);
+      expect(prompt.versions.reduce((sum, v) => sum + v.errors, 0)).toBe(prompt.errors);
+      expect(prompt.versions.reduce((sum, v) => sum + v.costUsd, 0)).toBeCloseTo(prompt.costUsd, 4);
+      for (const v of prompt.versions) {
+        expect(v.pricedCalls).toBe(v.calls);
+        expect(v.costPerCallUsd).toBeCloseTo(v.costUsd / v.calls, 6);
+        expect(v.p50Ms!).toBeLessThanOrEqual(v.p95Ms!);
+        expect(Date.parse(v.firstSeen)).toBeLessThanOrEqual(Date.parse(v.lastSeen));
+        expect(Date.parse(v.firstSeen) % HOUR_MS).toBe(0);
+      }
+    }
+
+    const [newer, older] = reply.versions as [(typeof reply.versions)[0], (typeof reply.versions)[0]];
+    expect(newer.firstSeen).toBe(iso(v10));
+    expect(newer.models).toContain("claude-sonnet-5-5");
+    // The brief version: about the same cost per call, sooner, with fewer tokens out.
+    expect(newer.costPerCallUsd! / older.costPerCallUsd!).toBeGreaterThan(0.85);
+    expect(newer.costPerCallUsd! / older.costPerCallUsd!).toBeLessThan(1.15);
+    expect(newer.p50Ms!).toBeLessThan(older.p50Ms!);
+    expect(newer.outputTokens / newer.calls).toBeLessThan((0.75 * older.outputTokens) / older.calls);
+  });
+
+  it("compares one prompt's versions: a series each, and each evaluator's verdicts", async () => {
+    const list = await api.prompts(P, {});
+    const report = await api.promptVersions(P, { name: "support_reply" });
+
+    expect(report).toMatchObject({ ...week, interval: "1h" });
+    expect(report.prompt).toEqual(list.prompts.find((p) => p.name === "support_reply"));
+    expect(report.series.map((s) => s.version)).toEqual(["10", "9"]);
+    for (const [index, series] of report.series.entries()) {
+      const version = report.prompt.versions[index]!;
+      expect(series.points.reduce((sum, p) => sum + p.calls, 0)).toBe(version.calls);
+      expect(series.points.map((p) => p.at)).toEqual([...series.points.map((p) => p.at)].sort());
+      expect(series.points.every((p) => p.calls > 0 && Date.parse(p.at) % HOUR_MS === 0)).toBe(true);
+    }
+
+    expect(report.series[0]!.points[0]!.at).toBe(iso(v10));
+
+    const names = report.evals.map((e) => e.name);
+    expect(names).toEqual([...names].sort());
+    expect(names).toEqual(expect.arrayContaining(["No refund promises", "Replies under 180 characters"]));
+    const short = report.evals.find((e) => e.name === "Replies under 180 characters")!;
+    expect(short.kind).toBe("rule");
+    expect(short.versions.map((v) => v.version)).toEqual(["10", "9"]);
+    const [brief, full] = short.versions as [(typeof short.versions)[0], (typeof short.versions)[0]];
+    // Every brief reply is short; the long API answer of the full version fails.
+    expect(brief.passed).toBe(brief.checked);
+    expect(full.passed).toBeLessThan(full.checked);
+    for (const evaluation of report.evals) {
+      for (const v of evaluation.versions) {
+        expect(v.passed).toBeLessThanOrEqual(v.checked);
+        expect(v.checked).toBeGreaterThan(0);
+      }
+    }
+
+    const daily = await api.promptVersions(P, { name: "support_reply", interval: "1d" });
+    expect(daily.prompt).toEqual(report.prompt);
+    expect(daily.series[1]!.points.reduce((sum, p) => sum + p.costUsd, 0)).toBeCloseTo(report.prompt.versions[1]!.costUsd, 4);
+  });
+
+  it("finds the traces that made calls with a prompt version, as the traces filter does", async () => {
+    const window = { from: iso(v10 + 3 * HOUR_MS), to: iso(v10 + 3 * HOUR_MS + 5 * MINUTE_MS) };
+    const all = await allPages(window);
+    const listed = await allPages({ ...window, prompt: "support_reply", promptVersion: "10" });
+    const ids = new Set(listed.map((t) => t.traceId));
+
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length).toBeLessThan(all.length);
+    for (const trace of all) {
+      const { spans } = await api.trace(P, trace.traceId, trace.startedAt);
+      const made = spans.some((span) => span.prompt?.name === "support_reply" && span.prompt.version === "10");
+      expect(made).toBe(ids.has(trace.traceId));
+      expect(spans.filter((span) => span.kind !== "llm").every((span) => span.prompt === null)).toBe(true);
+    }
+
+    expect(await allPages({ ...window, prompt: "support_reply", promptVersion: "10", model: "gpt-5-mini" })).toEqual([]);
+  });
+
+  it("answers an unknown prompt with nothing, and refuses what the API refuses", async () => {
+    const report = await api.promptVersions(P, { name: "no_such_prompt" });
+    expect(report.prompt).toMatchObject({ name: "no_such_prompt", calls: 0, versionCount: 0, versions: [] });
+    expect(report.series).toEqual([]);
+    expect(report.evals).toEqual([]);
+
+    expect((await failure(api.promptVersions(P, { name: "" }))).field("name")).toBeDefined();
+    expect((await failure(api.promptVersions(P, { name: "support_reply", interval: "5m" as "1h" }))).field("interval")).toBeDefined();
+    expect((await failure(api.traces(P, { promptVersion: "10" }))).field("promptVersion")).toBeDefined();
+    expect((await failure(api.prompts("other", {}))).status).toBe(404);
+  });
+});
+
 describe("the demo's model swap simulator", () => {
   const day = Date.UTC(2026, 11, 1);
   const window = { from: iso(day - 6 * HOUR_MS), to: iso(day + DAY_MS + 3 * HOUR_MS) };
