@@ -36,6 +36,14 @@ export interface Step {
   cacheWriteTokens: number | null;
   /** What Budget Guard did to this call; null when it did nothing. */
   guard: StepGuard | null;
+  /** The prompt template a model call was made with; null for other steps and calls without one. */
+  prompt: StepPrompt | null;
+}
+
+/** A prompt template and its version, as the app names them (docs/decisions/0048). */
+export interface StepPrompt {
+  name: string;
+  version: string | null;
 }
 
 /** Budget Guard's mark on a call once the day's budget is used up: always the daily budget, never Pulse being unreachable. */
@@ -391,11 +399,74 @@ function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): St
     cacheReadTokens: null,
     cacheWriteTokens: null,
     guard: null,
+    prompt: null,
     ...fields,
   };
   ctx.steps.push(created);
   ctx.cursor += created.durationMs;
   return created;
+}
+
+/** The prompt template behind each kind of call; the others are sent without one. */
+const PROMPTS: Readonly<Record<string, string>> = {
+  draft_answer: "support_reply",
+  final_answer: "support_reply",
+  classify: "classify_ticket",
+  summarize: "summarize_thread",
+};
+
+/** Version 1 of support_reply went live on Tuesday 29 September 2026 at 14:00 UTC; a new version follows every Tuesday. */
+const FIRST_ROLLOUT_MS = Date.UTC(2026, 8, 29, 14);
+const WEEK_MS = 7 * DAY_MS;
+/** A new version reaches a growing share of the traces over this long, then all of them. */
+export const ROLLOUT_MS = 6 * HOUR_MS;
+
+/**
+ * The support_reply version live at `atMs` for a trace that draws `pick` in
+ * [0, 1): during a rollout the traces whose pick is below the share already
+ * moved get the new version.
+ */
+export function supportReplyVersion(atMs: number, pick: number): number {
+  const week = Math.floor((atMs - FIRST_ROLLOUT_MS) / WEEK_MS);
+  const into = atMs - FIRST_ROLLOUT_MS - week * WEEK_MS;
+  const version = into < ROLLOUT_MS && pick >= into / ROLLOUT_MS ? week : week + 1;
+  return Math.max(1, version);
+}
+
+/** The start of the rollout of support_reply `version`. */
+export function rolloutOf(version: number): number {
+  return FIRST_ROLLOUT_MS + (version - 1) * WEEK_MS;
+}
+
+/**
+ * Even versions of support_reply ask for replies under 160 characters and show
+ * the model examples of them: more tokens in and about a third fewer out, for
+ * about the same cost per call (input costs a fifth of output on these models),
+ * replies that come sooner, and some that read as curt.
+ */
+export function isBrief(prompt: StepPrompt | null): boolean {
+  return prompt?.name === "support_reply" && Number(prompt.version) % 2 === 0;
+}
+
+const BRIEF_OUTPUT_SHARE = 0.62;
+/** Example tokens in for each output token a brief reply saves. */
+const BRIEF_EXAMPLES_PER_SAVED_TOKEN = 5.3;
+
+function promptOf(ctx: Ctx, name: string): StepPrompt | null {
+  const prompt = PROMPTS[name];
+  switch (prompt) {
+    case undefined:
+      return null;
+    case "support_reply": {
+      // Drawn apart from `r`, so the prompt changes none of the trace's other draws.
+      const pick = random(hash(ctx.seed, 17))();
+      return { name: prompt, version: String(supportReplyVersion(ctx.minute * MINUTE_MS, pick)) };
+    }
+    case "classify_ticket":
+      return { name: prompt, version: "3" };
+    default:
+      return { name: prompt, version: null };
+  }
 }
 
 /**
@@ -415,16 +486,21 @@ function call(ctx: Ctx, name: string, requested: string, input: [number, number]
   const provider = PRICES[model]!.provider;
   const speed = SPEED[model]!;
   const incident = incidentAt(minute, provider);
+  const prompt = promptOf(ctx, name);
+  const brief = isBrief(prompt);
   for (let attempt = 0; ; attempt++) {
-    const inputTokens = int(r, input[0], input[1]);
-    const outputTokens = int(r, output[0], output[1]);
+    // The same draws in the same order for every version: only what they become differs.
+    const drawnInput = int(r, input[0], input[1]);
+    const drawnOutput = int(r, output[0], output[1]);
+    const outputTokens = brief ? Math.round(drawnOutput * BRIEF_OUTPUT_SHARE) : drawnOutput;
+    const inputTokens = drawnInput + (brief ? Math.round((drawnOutput - outputTokens) * BRIEF_EXAMPLES_PER_SAVED_TOKEN) : 0);
     const slow = (incident?.effect === "slow" ? between(r, 2.2, 3.6) : 1) * (r() < 0.015 ? between(r, 2.5, 5) : 1);
     const durationMs = Math.round((speed.firstTokenMs + outputTokens * speed.msPerToken) * Math.exp(0.22 * normal(r)) * slow);
     const failed = r() < (incident?.effect === "errors" ? 0.32 : 0.007);
     if (!failed) {
       const cached = CACHED_PROMPTS[name];
       if (cached === undefined) {
-        step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs, guard });
+        step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs, guard, prompt });
       } else {
         const miss = random(hash(ctx.seed, ctx.steps.length, attempt))() < cached.missRate;
         step(ctx, {
@@ -436,6 +512,7 @@ function call(ctx: Ctx, name: string, requested: string, input: [number, number]
           outputTokens,
           durationMs,
           guard,
+          prompt,
           cacheReadTokens: miss ? 0 : cached.tokens,
           cacheWriteTokens: miss ? cached.tokens : 0,
         });
@@ -452,6 +529,7 @@ function call(ctx: Ctx, name: string, requested: string, input: [number, number]
       provider,
       model,
       guard,
+      prompt,
       inputTokens: 0,
       outputTokens: 0,
       durationMs: timeout ? 30_000 : int(r, 80, 420),
@@ -602,6 +680,7 @@ function planTrace(minute: number, index: number, offsetMs: number, guarded: boo
     cacheReadTokens: null,
     cacheWriteTokens: null,
     guard: null,
+    prompt: null,
   };
   ctx.steps.push(root);
   const ticket = Math.floor(r() * TICKETS.length);
@@ -756,6 +835,8 @@ interface Ticket {
   intent: string;
   text: string;
   answer: string;
+  /** The reply a version of support_reply that asks for brevity writes: under 160 characters, and sometimes curt. */
+  brief: string;
 }
 
 export const TICKETS: readonly Ticket[] = [
@@ -764,48 +845,56 @@ export const TICKETS: readonly Ticket[] = [
     text: "Hi, I was charged twice for the Pro plan this month. Could you refund one of them? My email is {email} and I paid with the card {card}.",
     answer:
       "Sorry about the double charge. I can see two payments for the Pro plan on the same day, so I have refunded the second one. It reaches your card in 5 to 7 business days.",
+    brief: "I have refunded the second Pro plan payment. It reaches your card in 5 to 7 business days.",
   },
   {
     intent: "account",
     text: "I can't sign in since yesterday and the password reset email never arrives. The address on the account is {email}.",
     answer:
       "The reset emails were bouncing because your mailbox rejected our sender. I have allow-listed it and sent a new link; it is valid for one hour.",
+    brief: "Your mailbox rejected our sender, so the reset emails bounced. I have allow-listed it and sent a new link, valid for one hour.",
   },
   {
     intent: "shipping",
     text: "Where is my order? It was supposed to arrive on Monday. You can reach me on {phone} if that is easier.",
     answer:
       "Your parcel left our warehouse on Friday and is with the carrier now. The latest scan says it will be delivered tomorrow before noon.",
+    brief: "Your parcel is with the carrier and will be delivered tomorrow before noon.",
   },
   {
     intent: "bug",
     text: "The Export to CSV button does nothing in Firefox. Steps: open Reports, choose last month, click Export.",
     answer:
       "Thanks for the clear steps. This is a known issue with Firefox's download permissions in version 147; a fix ships on Thursday. Until then, Chrome or Safari export as expected.",
+    brief: "Thanks for the steps. It is a known Firefox issue and a fix ships on Thursday; Chrome and Safari export fine until then.",
   },
   {
     intent: "plan",
     text: "Can I switch from monthly to yearly billing without losing my discount code?",
     answer:
       "Yes. When you switch to yearly billing, the discount carries over and applies to the whole year. You will get a prorated credit for the rest of this month.",
+    brief: "Yes. Your discount carries over to yearly billing, and you get a prorated credit for the rest of this month.",
   },
   {
     intent: "privacy",
     text: "Please delete all the data you hold about me. The account email is {email} and my phone number is {phone}.",
     answer:
       "I have opened a deletion request for your account. Everything is erased within 30 days, and we will email you once it is complete.",
+    brief: "I have opened a deletion request. Everything is erased within 30 days, and we will email you when it is done.",
   },
   {
     intent: "api",
     text: "Our webhook deliveries started failing with 401 this morning. Did something change with the signing secret? Here is the one we use: {secret}. Our invoices go to IBAN {iban}, if that helps find the account.",
     answer:
       "The signing secret was rotated after the security notice on Tuesday. Copy the new secret from Settings, Webhooks, and deliveries will succeed again; failed ones are retried for 24 hours.",
+    brief: "The signing secret was rotated on Tuesday. Copy the new one from Settings, Webhooks; failed deliveries are retried for 24 hours.",
   },
   {
     intent: "refund",
     text: "I would like a refund for order {order}: the headphones stopped working after a week.",
     answer:
       "I'm sorry the headphones failed so soon. I have approved a full refund for the order and emailed you a prepaid return label.",
+    brief: "Sorry the headphones failed so soon. I have approved a full refund and emailed you a prepaid return label.",
   },
 ];
 
@@ -854,6 +943,9 @@ export function maskedTicket(plan: Pick<TracePlan, "minute" | "index" | "ticket"
 
 const SYSTEM_PROMPT =
   "You are the support assistant of an online shop. Answer in two or three short sentences, kindly and precisely. Never ask for full card numbers or passwords.";
+
+/** What the brief versions of support_reply add to the system prompt. */
+const BRIEF_RULE = "Keep every reply under 160 characters.";
 
 const ARTICLES = [
   "Refunds and returns",
@@ -956,6 +1048,7 @@ export function stepContent(plan: TracePlan, index: number): StepContent {
         temperature: step.name === "classify" ? 0 : 0.3,
         ...guardAttributes(step),
         ...cacheAttributes(step),
+        ...promptAttributes(step),
       };
       if (failed) {
         return { input: { messages: [{ role: "user", content: text }] }, output: null, attributes };
@@ -1013,9 +1106,10 @@ export function stepContent(plan: TracePlan, index: number): StepContent {
         };
       }
 
+      const brief = isBrief(step.prompt);
       return {
-        input: { messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: text }] },
-        output: { role: "assistant", content: ticket.answer },
+        input: { messages: [{ role: "system", content: brief ? `${SYSTEM_PROMPT} ${BRIEF_RULE}` : SYSTEM_PROMPT }, { role: "user", content: text }] },
+        output: { role: "assistant", content: brief ? ticket.brief : ticket.answer },
         attributes: { ...attributes, ...masked },
       };
     }
@@ -1069,6 +1163,17 @@ export interface IngestSpan {
   output?: unknown;
   attributes?: Record<string, string | number | boolean>;
   trace?: { name: string; userRef: string; sessionRef?: string; tags: string[]; metadata: Record<string, string> };
+}
+
+/** The prompt a call was made with, under the OpenTelemetry names the SDKs send (docs/decisions/0048). */
+export function promptAttributes(step: Step): Record<string, string> {
+  if (step.prompt === null) {
+    return {};
+  }
+
+  return step.prompt.version === null
+    ? { "gen_ai.prompt.name": step.prompt.name }
+    : { "gen_ai.prompt.name": step.prompt.name, "gen_ai.prompt.version": step.prompt.version };
 }
 
 /** The prompt-cache counts of a call, under the names the SDKs send (docs/decisions/0042). */

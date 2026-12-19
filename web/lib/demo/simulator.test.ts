@@ -11,8 +11,10 @@ import {
   DOWNGRADES,
   findTrace,
   guardedAt,
+  HOUR_MS,
   incidentsOn,
   ingestSpans,
+  isBrief,
   maskedCounts,
   maskedTicket,
   MINUTE_MS,
@@ -20,9 +22,12 @@ import {
   ratePerMinute,
   REDACT_FAILED,
   redactFails,
+  ROLLOUT_MS,
+  rolloutOf,
   spanIdOf,
   stepCost,
   stepContent,
+  supportReplyVersion,
   TICKETS,
   traceIdOf,
   tracesInMinute,
@@ -282,6 +287,64 @@ describe("the simulator", () => {
     });
     expect(ingestSpans(plan)[index]!.attributes).toMatchObject({ "pulse.guard.action": "downgrade" });
     expect(ingestSpans(plan)[index]!.model).toBe(step.model);
+  });
+});
+
+describe("prompt versions", () => {
+  const replies = (plans: TracePlan[]) =>
+    plans.flatMap((plan) =>
+      plan.steps.flatMap((step, index) => (step.name === "draft_answer" && step.status === "ok" && step.guard === null ? [{ plan, step, index }] : [])),
+    );
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+
+  it("rolls out a new support_reply version every Tuesday at 14:00 UTC, to a growing share of traces for six hours", () => {
+    const start = rolloutOf(10);
+    expect(new Date(start).toISOString()).toBe("2026-12-01T14:00:00.000Z");
+    expect(supportReplyVersion(start - 1, 0)).toBe(9);
+    expect(supportReplyVersion(start, 0.01)).toBe(9);
+    expect(supportReplyVersion(start + ROLLOUT_MS / 2, 0.4)).toBe(10);
+    expect(supportReplyVersion(start + ROLLOUT_MS / 2, 0.6)).toBe(9);
+    expect(supportReplyVersion(start + ROLLOUT_MS, 0.99)).toBe(10);
+    expect(supportReplyVersion(rolloutOf(11) - 1, 0.99)).toBe(10);
+
+    const versionsIn = (from: number) =>
+      new Set(replies(plansIn(from / MINUTE_MS, 60)).map(({ step }) => step.prompt!.version));
+    expect(versionsIn(start + HOUR_MS)).toEqual(new Set(["9", "10"]));
+    // The next morning, before Budget Guard marks the calls of a busy day.
+    expect(versionsIn(start + 18 * HOUR_MS)).toEqual(new Set(["10"]));
+  });
+
+  it("marks model calls with their prompt, as the SDKs do", () => {
+    const plans = plansIn(DAY + 9 * 60, 20);
+    const attributesOf = (name: string) => {
+      const plan = plans.find((p) => p.steps.some((step) => step.name === name && step.status === "ok"))!;
+      const index = plan.steps.findIndex((step) => step.name === name && step.status === "ok");
+      expect(ingestSpans(plan)[index]!.attributes).toEqual(stepContent(plan, index).attributes);
+      return stepContent(plan, index).attributes;
+    };
+
+    expect(attributesOf("draft_answer")).toMatchObject({ "gen_ai.prompt.name": "support_reply", "gen_ai.prompt.version": "10" });
+    expect(attributesOf("classify")).toMatchObject({ "gen_ai.prompt.name": "classify_ticket", "gen_ai.prompt.version": "3" });
+    expect(attributesOf("summarize")).toMatchObject({ "gen_ai.prompt.name": "summarize_thread" });
+    expect(attributesOf("summarize")).not.toHaveProperty("gen_ai.prompt.version");
+    expect(attributesOf("rank_titles")).not.toHaveProperty("gen_ai.prompt.name");
+    expect(plans.flatMap((plan) => plan.steps).filter((step) => step.kind !== "llm").every((step) => step.prompt === null)).toBe(true);
+  });
+
+  it("has brief versions reply in under 160 characters and sooner, for about the same cost", () => {
+    // Wednesday mornings a week apart, before the daily budget is near: version 9, then the brief version 10.
+    const full = replies(plansIn(DAY - 7 * 24 * 60 + 8 * 60, 120));
+    const brief = replies(plansIn(DAY + 8 * 60, 120));
+    expect(full.every(({ step }) => step.prompt!.version === "9" && !isBrief(step.prompt))).toBe(true);
+    expect(brief.every(({ step }) => step.prompt!.version === "10" && isBrief(step.prompt))).toBe(true);
+
+    const replyLength = ({ plan, index }: { plan: TracePlan; index: number }) =>
+      (stepContent(plan, index).output as { content: string }).content.length;
+    expect(Math.max(...brief.map(replyLength))).toBeLessThan(160);
+    expect(Math.max(...full.map(replyLength))).toBeGreaterThan(180);
+    expect(mean(brief.map(({ step }) => step.outputTokens!)) / mean(full.map(({ step }) => step.outputTokens!))).toBeCloseTo(0.62, 1);
+    expect(mean(brief.map(({ step }) => step.durationMs)) / mean(full.map(({ step }) => step.durationMs))).toBeLessThan(0.85);
+    expect(mean(brief.map(({ step }) => stepCost(step))) / mean(full.map(({ step }) => stepCost(step)))).toBeCloseTo(1, 1);
   });
 });
 
