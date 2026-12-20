@@ -76,6 +76,11 @@ const MORE = [
     text: "Rules and model judges grade each reply as it is stored, with pass rates by day and by model, and the latest failures.",
   },
   {
+    title: "Prompt versions",
+    href: "/projects/demo/prompts",
+    text: "The SDKs mark each model call with its prompt and version. The dashboard sets versions side by side: cost and tokens per call, latency, errors and pass rates.",
+  },
+  {
     title: "Replay",
     href: DEMO_HREF,
     text: "Run a recorded model call again on another model or with an edited prompt, and compare both answers word by word. Open a request and press Replay on a model call.",
