@@ -14,7 +14,17 @@ export type PromptRange = PrivacyRange;
 export const DEFAULT_PROMPT_RANGE: PromptRange = "7d";
 
 /** The window and step of a range, starting on a whole hour. */
-export const promptsWindow = privacyQuery;
+export function promptsWindow(range: PromptRange, now: number): { from: string; to: string; interval: "1h" | "6h" | "1d" } {
+  const { from, to } = privacyQuery(range, now);
+  return { from, to, interval: (PROMPT_RANGES.find((r) => r.value === range) ?? PROMPT_RANGES[1]).interval };
+}
+
+/** An hour a version was used in: "15 Dec, 14:00". */
+export function hourText(iso: string, locale?: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat(locale ?? "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(
+    new Date(iso),
+  );
+}
 
 /** The longest prompt name the API accepts. */
 const MAX_PROMPT = 128;

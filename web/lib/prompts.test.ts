@@ -7,6 +7,7 @@ import {
   comparisonText,
   deltaText,
   evalRows,
+  hourText,
   promptsHref,
   promptsViewFromParams,
   promptsViewToParams,
@@ -96,9 +97,10 @@ describe("the view", () => {
 });
 
 describe("comparing versions", () => {
-  it("names versions, and calls without one", () => {
+  it("names versions, and calls without one, and the hours they were used in", () => {
     expect(versionLabel("12")).toBe("Version 12");
     expect(versionLabel(null)).toBe("No version");
+    expect(hourText("2026-12-15T14:00:00Z", "en-GB", "UTC")).toBe("15 Dec, 14:00");
   });
 
   it("writes changes as signed percentages, and nothing for none", () => {
