@@ -1,0 +1,235 @@
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.end {
+  margin-left: auto;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.emptyCode {
+  max-width: 720px;
+  margin: var(--space-4) auto 0;
+  text-align: left;
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* The prompt in one sentence, then what changed with its newest version. */
+.summary {
+  margin: var(--space-5) 0 var(--space-6);
+}
+
+.headline {
+  max-width: 44ch;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.headline .count {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-3xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.name {
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+
+.lede {
+  max-width: 68ch;
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.lede:first-of-type {
+  margin-top: var(--space-3);
+  color: var(--text);
+}
+
+/*
+ * Versions as columns, the newest first. The measures stay in view while the
+ * versions scroll sideways, and the newest column sits on a lighter ground.
+ */
+.versions th,
+.versions td {
+  vertical-align: top;
+}
+
+.versions th.measure {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 180px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-align: left;
+}
+
+.versions thead th.measure {
+  color: var(--text-muted);
+}
+
+.versionHead {
+  min-width: 132px;
+  color: var(--text) !important;
+  font-size: var(--text-sm) !important;
+  text-align: right !important;
+}
+
+.swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-2);
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+.cell {
+  text-align: right !important;
+}
+
+.value {
+  display: block;
+}
+
+/* The change from the version to the right: quiet, and never coloured as good or bad. */
+.delta {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.versions thead th:nth-child(2),
+.versions tbody td:nth-child(2) {
+  background: var(--surface-raised);
+}
+
+.models {
+  display: inline-block;
+  max-width: 240px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: normal;
+}
+
+.group {
+  padding-top: var(--space-5) !important;
+  background: transparent !important;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500 !important;
+}
+
+.traces {
+  color: var(--text);
+  font-size: var(--text-xs);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.traces:hover {
+  text-decoration-color: currentColor;
+}
+
+.charts {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.chart {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.chartTitle {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* Every prompt, the one shown marked. */
+.right {
+  text-align: right !important;
+}
+
+.prompts tbody th {
+  background: transparent;
+  font-weight: 400;
+}
+
+.promptLink {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.promptLink:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.prompts .currentRow th,
+.prompts .currentRow td {
+  background: var(--surface-raised);
+}
+
+.prompts .currentRow th {
+  box-shadow: inset 2px 0 0 var(--pulse);
+}
+
+.currentRow .promptLink {
+  color: var(--pulse);
+}
+
+.stale {
+  opacity: 0.55;
+  transition: opacity 200ms ease-out;
+}
+
+@media (max-width: 480px) {
+  .end {
+    margin-left: 0;
+  }
+
+  .versions th.measure {
+    min-width: 132px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stale {
+    transition: none;
+  }
+}
