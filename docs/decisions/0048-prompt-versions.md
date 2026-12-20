@@ -105,3 +105,35 @@ already reads the GenAI names for tokens and cache usage
   backfilled.
 - Ask Pulse, alerts and budgets do not take a prompt yet. Each can be added
   later from the same columns.
+
+## Notes
+
+### 2026-12-20: the API and the dashboard, as built
+
+- **Series by the hour, six hours or day.** One prompt's versions come with a
+  series per version at a step of `1h`, `6h` or `1d`. By default it is the
+  finest step that keeps the window at 200 points or fewer, as for Privacy
+  Shield counts. A window counts the hours that start inside it, so the page
+  starts its window on a whole hour.
+- **Which versions.** The list holds the 50 most used prompts of the window,
+  each with its 20 most recently used versions. One prompt's series and pass
+  rates cover the same 20.
+- **The comparison.** The page puts the newest version against the one before
+  it in a sentence: cost per call, median latency, errors, and each evaluator
+  whose pass rate moved. It compares two versions only once each has made 20
+  calls, and a pass rate only with 20 checks on both; below that, rates show
+  mostly noise. A judge that grades a sample often has fewer, so its cells say
+  how many checks they hold.
+- **Side by side.** The versions are columns, newest first, and each value
+  shows its change from the version to its right. The change is never
+  coloured as good or bad: cheaper or shorter is not always better. The
+  charts follow the four most recently used versions.
+- **A version's traces.** The traces list and the export take `prompt` and
+  `promptVersion`, and the API refuses a version without its prompt. Calls
+  made without a version cannot be picked out on their own, so their column
+  has no link.
+- **The demo.** `support_reply` ships a new version every Tuesday at
+  14:00 UTC, to a growing share of traces over six hours. Even versions ask
+  for replies under 160 characters: about the same cost per call, answers
+  that come sooner and all pass the length rule, and a billing reply the judge
+  finds curt.
