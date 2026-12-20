@@ -38,7 +38,7 @@ There is nothing to sign up for.
 | **Audit log** | Every change to members, projects and keys, and every replay, goes into the organisation's hash chain: each entry holds the SHA-256 of the one before, and the database refuses to edit or delete entries. One button recomputes the whole chain and shows "Audit chain intact" or the first broken link; your browser also remembers the newest hash, to catch a rewrite of history later. [Try it in the demo](https://heek1.github.io/pulse/organizations/demo/#audit). | In the dashboard |
 | **Budget Guard** | Daily and monthly budgets, with a cone of where spend is likely to end. Once a budget is used up the SDK does what the dashboard says: warns, switches to the cheaper model paired with the one asked for, or stops the call with `BudgetExceeded`. Each call it changed is marked on its trace. The SDK never waits for Pulse, and runs calls as asked when Pulse is down. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/budget/). | In the SDK and the dashboard |
 | **Alerts** | Rules on a project's error rate, p95 latency, cost or calls over a window of a minute to a day. When a rule starts or stops holding, the workers call your webhook with a JSON body signed with the rule's own secret, and keep trying for two hours if your endpoint is down. Webhooks go only to public HTTPS addresses, checked after the name is resolved. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/alerts/). | In the dashboard |
-| **Evals** | Rules that read the reply of each model call as Pulse stores it: it contains or avoids a text, matches a pattern, comes back as JSON or stays under a length. Judges grade a sample of calls against a criterion in plain words, with a model you pick and the project's own key, within a daily limit. Each call passes or fails with a reason, shown on its trace, and the Evals page shows pass rates by day and by model with the latest failures, and what each judge spent. Try a rule on the 20 most recent matching calls before saving it, then check the last 7 days with it. Patterns run in linear time, so no reply can stall the write path. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/evals/). | In the dashboard |
+| **Evals** | Rules that read the reply of each model call as Pulse stores it: it contains or avoids a text, matches a pattern, comes back as JSON or stays under a length. Judges grade a sample of calls against a criterion in plain words, with a model you pick and the project's own key, within a daily limit. Each call passes or fails with a reason, shown on its trace, and the Evals page shows pass rates by day and by model with the latest failures, and what each judge spent. Try a rule on the 20 most recent matching calls before saving it, then check the last 7 days with it. Patterns run in linear time, so no reply can stall the write path. Mark model calls with their prompt and version, and the Prompts page compares each evaluator's pass rate across versions. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/evals/). | In the SDK and the dashboard |
 | **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. Rules in your browser read it with no model key. With an Anthropic key set, Claude reads it on the server; it sees the question, never trace content, and its answer passes an allow-list before it runs. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
 
 ### Privacy Shield
@@ -114,6 +114,11 @@ The body, the other headers and a Node.js version are in the
   with an edited prompt, using the project's own provider key.
 - **Models** shows what each model costs, how fast it answers (median and p95)
   and how often it fails, over the last hour, day, week or month.
+- **Prompts** sets the versions of a prompt template side by side: calls,
+  errors, cost and tokens per call, median and p95 latency, and each
+  evaluator's pass rate, with a sentence on what changed in the newest version.
+  The SDKs mark each model call made inside `pulse.prompt` (`PulseSdk.Prompt`
+  in .NET) with its prompt and version, and each version opens its traces.
 - **Privacy Shield** shows what the SDK masked over the last day, week or
   month: each kind of personal data as a row of dots over time, and the span
   names where it entered the app.
@@ -276,6 +281,9 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   export and project deletion (done), a TypeScript SDK (done), Pulse observing
   itself with OpenTelemetry (done), Replay (done), and a published
   [load test](docs/LOAD-TEST.md) (done).
+- **After 1.0:** Evals with rules and model judges, the .NET SDK (on NuGet once
+  the maintainer's account is set up), a docs site built from this repository,
+  and prompt versions compared side by side.
 
 ## Contributing
 
