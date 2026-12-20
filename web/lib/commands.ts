@@ -41,6 +41,7 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
       ["traces", "Traces", ["requests", "list", "waterfall", "live"]],
       ["models", "Models", ["cost", "spend", "latency", "charts"]],
       ["models/swap", "Model swap simulator", ["what if", "cheaper", "price", "compare", "switch model"]],
+      ["prompts", "Prompts", ["prompt versions", "templates", "compare versions", "rollout", "a/b", "regression"]],
       ["ask", "Ask Pulse", ["question", "query", "how much", "how many", "plain words"]],
       ["privacy", "Privacy Shield", ["pii", "personal data", "masked", "redacted", "gdpr", "emails"]],
       ["budget", "Budget Guard", ["spend", "limit", "forecast", "cost cap", "money", "downgrade", "block"]],
