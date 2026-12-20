@@ -153,3 +153,11 @@ These are built in a second step, but decided now so the tables fit them.
   provider; a turned-off one does not, so an owner can always stop it. A
   judge's kind never changes. Previews and checks of recent calls are for
   rules only: with a judge, both would spend the project's credits at once.
+
+### 2026-12-20: by prompt version
+
+Verdicts now keep the prompt and version of the call they graded, and the
+Prompts page shows each evaluator's pass rate per version
+([decision 0048](0048-prompt-versions.md)). The last consequence above no
+longer holds: results are compared per prompt version as well as per model and
+per day.
