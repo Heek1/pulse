@@ -299,8 +299,11 @@ pulse/
   this repository's Markdown at heek1.github.io/pulse/docs,
   [decision 0047](decisions/0047-docs-site.md)).
 
+### After 1.0
+- Evals: rules and model judges grade replies as they are stored ([decision 0044](decisions/0044-evals.md)).
+- Prompt versions: the SDKs mark each model call with its prompt and version, and the Prompts page sets versions side by side, pass rates included ([decision 0048](decisions/0048-prompt-versions.md)).
+
 ### Later
-- Evals: comparing pass rates across prompt versions once spans carry one; rules and judges are in place ([decision 0044](decisions/0044-evals.md)).
 - .NET SDK: traces, spans, the sender, Privacy Shield, recording model calls through `HttpClient` and Budget Guard are in ([decision 0045](decisions/0045-dotnet-sdk.md)), and so is its release workflow; version 0.1.0 goes to NuGet once the maintainer's nuget.org account is set up ([decision 0046](decisions/0046-publishing-the-dotnet-sdk.md)).
 - Object storage for payloads; ClickHouse path.
 
