@@ -70,6 +70,21 @@
   grid-column: 1 / -1;
 }
 
+/* A prompt's name links to its versions side by side. */
+.promptLink {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.promptLink:hover {
+  text-decoration-color: currentColor;
+}
+
 .replay {
   display: flex;
   flex-wrap: wrap;
