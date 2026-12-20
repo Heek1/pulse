@@ -13,6 +13,7 @@ import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
 import { checksText } from "@/lib/evals";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
 import { cacheSavingText, cacheTokensText, cacheUse } from "@/lib/promptCache";
+import { promptsHref } from "@/lib/prompts";
 import { useQuery } from "@/lib/useQuery";
 import { KindTag, ModelName } from "./Labels";
 import { ReplayDialog } from "./ReplayDialog";
@@ -166,6 +167,17 @@ export function SpanPanel({ projectId, traceId, at, span, checks, traceStartMs, 
             <dd>
               <ModelName model={span.model} />
               {span.provider && <span className="muted"> · {span.provider}</span>}
+            </dd>
+          </div>
+        )}
+        {span.prompt && (
+          <div className={styles.wideFact}>
+            <dt>Prompt</dt>
+            <dd>
+              <Link className={styles.promptLink} href={promptsHref(projectId, { prompt: span.prompt.name })}>
+                {span.prompt.name}
+              </Link>
+              <span className="muted">{span.prompt.version === null ? ", no version" : `, version ${span.prompt.version}`}</span>
             </dd>
           </div>
         )}
