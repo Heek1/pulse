@@ -304,6 +304,7 @@ pulse/
 - Evals: rules and model judges grade replies as they are stored ([decision 0044](decisions/0044-evals.md)).
 - Prompt versions: the SDKs mark each model call with its prompt and version, and the Prompts page sets versions side by side, pass rates included ([decision 0048](decisions/0048-prompt-versions.md)).
 - Sessions: the traces that share a `session_ref` are listed as one, with totals and filters, and read as a conversation ([decision 0049](decisions/0049-sessions.md)).
+- Docs search: the docs site finds the section that answers a question, from an index written with the pages and searched in the browser ([decision 0050](decisions/0050-docs-search.md)).
 
 ### Later
 - .NET SDK: traces, spans, the sender, Privacy Shield, recording model calls through `HttpClient` and Budget Guard are in ([decision 0045](decisions/0045-dotnet-sdk.md)), and so is its release workflow; version 0.1.0 goes to NuGet once the maintainer's nuget.org account is set up ([decision 0046](decisions/0046-publishing-the-dotnet-sdk.md)).
