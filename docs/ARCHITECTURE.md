@@ -201,6 +201,7 @@ Same visual language as heek1.github.io: dark background, green accent, dot-matr
 |---|---|
 | **Live** | The signature view: requests stream across a dot field as they happen, coloured by model, red when they fail. Click a dot to open the trace. |
 | **Traces** | Filterable table; opening a trace shows a **waterfall** of spans, with prompts, outputs, tokens and cost for each step. |
+| **Sessions** | The traces of one conversation as one row: length, failures, tokens and cost; opening a session shows what was asked and answered, trace by trace. |
 | **Models** | Cost and latency per provider and model over time, p50/p95, error rate, cost per user or session. |
 | **Alerts** | Rules such as "cost per hour > $5" or "error rate > 3 % for 10 min", and their history. |
 | **Settings** | Projects, API keys (shown once), retention, members. |
@@ -302,6 +303,7 @@ pulse/
 ### After 1.0
 - Evals: rules and model judges grade replies as they are stored ([decision 0044](decisions/0044-evals.md)).
 - Prompt versions: the SDKs mark each model call with its prompt and version, and the Prompts page sets versions side by side, pass rates included ([decision 0048](decisions/0048-prompt-versions.md)).
+- Sessions: the traces that share a `session_ref` are listed as one, with totals and filters, and read as a conversation ([decision 0049](decisions/0049-sessions.md)).
 
 ### Later
 - .NET SDK: traces, spans, the sender, Privacy Shield, recording model calls through `HttpClient` and Budget Guard are in ([decision 0045](decisions/0045-dotnet-sdk.md)), and so is its release workflow; version 0.1.0 goes to NuGet once the maintainer's nuget.org account is set up ([decision 0046](decisions/0046-publishing-the-dotnet-sdk.md)).
