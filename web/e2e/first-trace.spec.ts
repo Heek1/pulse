@@ -6,15 +6,15 @@ import { signIn } from "./sign-in";
 /**
  * The first five minutes of Pulse: sign in with GitHub, create an API key,
  * send a trace with it and find that trace in the dashboard, export it, open it,
- * open Replay on its model call and add a provider key, price it on another
- * model, ask about it in plain words, see what the SDK masked in it, set a
- * budget and add an alert rule.
+ * open Replay on its model call, read its session as a conversation, add a
+ * provider key, price it on another model, ask about it in plain words, see
+ * what the SDK masked in it, set a budget and add an alert rule.
  */
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 
-/** One trace: a chain step with a model call inside, as the SDK would send it. */
-function traceBody(name: string) {
+/** One trace of a chat: a chain step with a model call inside, as the SDK would send it. */
+function traceBody(name: string, sessionRef: string) {
   const traceId = hex(16);
   const root = hex(8);
   const end = new Date();
@@ -31,7 +31,7 @@ function traceBody(name: string) {
           startedAt: start.toISOString(),
           endedAt: end.toISOString(),
           status: "ok",
-          trace: { name, tags: ["e2e"] },
+          trace: { name, tags: ["e2e"], sessionRef, userRef: "user-42" },
         },
         {
           traceId,
@@ -80,7 +80,8 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
   await dialog.getByRole("button", { name: "Done" }).click();
 
   const name = `checkout_${hex(4)}`;
-  const { traceId, body } = traceBody(name);
+  const chat = `chat-${hex(4)}`;
+  const { traceId, body } = traceBody(name, chat);
 
   await test.step("send a trace with the key", async () => {
     // The dashboard forwards /v1 to the API, so it works as the SDK's endpoint too.
@@ -98,6 +99,7 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(page.getByRole("link", { name, exact: true })).toBeVisible({ timeout: 45_000 });
   });
 
+  const next = `refund_${hex(4)}`;
   await test.step("the live stream brings the next trace without a reload", async () => {
     const live = page.getByRole("button", { name: "Live" });
     // Paused and resumed, so the next scheduled read is a full 30 seconds away:
@@ -108,10 +110,9 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(live).toHaveAttribute("data-state", "on");
     await expect(live).toHaveAttribute("title", "New traces appear as they arrive");
 
-    const next = `refund_${hex(4)}`;
     const response = await request.post("/v1/spans", {
       headers: { Authorization: `Bearer ${key}` },
-      data: traceBody(next).body,
+      data: traceBody(next, chat).body,
     });
     expect(response.status()).toBe(202);
     await expect(page.getByRole("link", { name: next, exact: true })).toBeVisible({ timeout: 10_000 });
@@ -158,6 +159,25 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(replay.getByRole("option", { name: "OpenAI (no key yet)" })).toBeAttached();
     await page.keyboard.press("Escape");
     await expect(replay).toBeHidden();
+  });
+
+  await test.step("the two traces read as one session", async () => {
+    await page.getByRole("link", { name: chat, exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: chat })).toBeVisible();
+    const turns = page.getByRole("list", { name: "Conversation" }).getByRole("listitem");
+    await expect(turns).toHaveCount(2);
+    // Oldest first, each with the last user message and the model's answer.
+    await expect(turns.first().getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(turns.first()).toContainText("Where is my order?");
+    await expect(turns.first()).toContainText("It ships tomorrow.");
+    await expect(turns.first()).not.toContainText("Answer in one sentence.");
+    await expect(turns.last().getByRole("link", { name: next, exact: true })).toBeVisible();
+
+    await project.getByRole("link", { name: "Sessions" }).click();
+    await expect(page.getByText("1 session in the last 24 hours")).toBeVisible();
+    const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: chat, exact: true }) });
+    await expect(row.getByRole("link", { name: "user-42" })).toBeVisible();
+    await expect(row.getByRole("cell", { name: "$0.012" })).toBeVisible();
   });
 
   await test.step("an owner adds a provider key for Replay", async () => {
