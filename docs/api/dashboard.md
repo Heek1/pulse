@@ -635,6 +635,9 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `GET /v1/projects/{id}/traces/summary` | Totals over the traces a filter matches: count, failures, tokens, cost and duration percentiles |
 | `GET /v1/projects/{id}/traces/{traceId}?at=` | One trace and its spans in waterfall order, without their content |
 | `GET /v1/projects/{id}/traces/{traceId}/spans/{spanId}?at=` | One span's `input`, `output` and `attributes` |
+| `GET /v1/projects/{id}/sessions` | The sessions of a window: latest activity first a page at a time, or the busiest or costliest |
+| `GET /v1/projects/{id}/sessions/summary` | Totals over the sessions a filter matches |
+| `GET /v1/projects/{id}/sessions/turns?session=` | One session as a conversation: its traces, oldest first, with what was asked and answered |
 | `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
 | `GET /v1/projects/{id}/metrics/privacy` | What the SDK's Privacy Shield masked, by kind, over time and by span name: counts only |
 | `GET /v1/projects/{id}/prompts` | The prompts the app's model calls used, each with its latest versions |
@@ -763,6 +766,68 @@ GET /v1/projects/0193…/traces/4bf9…4736/spans/0000000000000002?at=2026-12-02
 
 Trace content is whatever the instrumented application sent (after Privacy
 Shield in the SDK): display it as text, never as HTML.
+
+### App sessions
+
+A session is the traces that share a `sessionRef`, such as a chat
+([decision 0049](../decisions/0049-sessions.md)). The app names it; traces
+without one are not here.
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | Window on the trace start, as for the traces list. A session's numbers count only its traces in the window. |
+| `status` | `error` for sessions with a failed trace, `ok` for those without one |
+| `user` | Only this `userRef`'s traces, exactly |
+| `sort` | `recent` (default: latest activity first), `busiest` (most traces) or `costliest` |
+| `limit` | 1–100, default 50 |
+| `cursor` | `nextCursor` of the previous page, with the same other parameters; `recent` only |
+
+```json
+GET /v1/projects/0193…/sessions?limit=1
+{
+  "items": [{
+    "sessionRef": "chat-1", "userRef": "user-42",
+    "startedAt": "2026-12-02T11:30:00Z", "endedAt": "2026-12-02T11:50:03Z", "durationMs": 1203000,
+    "traces": 3, "errorTraces": 1, "inputTokens": 3000, "outputTokens": 1500, "costUsd": 0.018
+  }],
+  "nextCursor": "AAZhpT5NEMBjaGF0LTE"
+}
+```
+
+`userRef` is that of the session's latest trace that names a user. `endedAt` is
+when its last trace ended, which is what `recent` sorts by.
+
+`GET /v1/projects/{id}/sessions/summary` takes `from`, `to`, `status` and
+`user`, and returns `sessions`, `errorSessions`, `traces`, `inputTokens`,
+`outputTokens` and `costUsd` over every session they match.
+
+`GET /v1/projects/{id}/sessions/turns` reads one session. Its `session` is the
+`sessionRef`, exactly. Without `from` and `to` it covers the last 92 days, so
+the conversation is whole. A session with no trace in the window is
+`404 not_found`.
+
+```json
+GET /v1/projects/0193…/sessions/turns?session=chat-1
+{
+  "session": { "sessionRef": "chat-1", "traces": 3, "…": "as in the list" },
+  "turns": [{
+    "trace": { "traceId": "4bf9…4736", "name": "answer_ticket", "…": "as in the traces list" },
+    "asked": "Where is my order?",
+    "answered": "It ships tomorrow."
+  }],
+  "nextCursor": null
+}
+```
+
+- **Turns** come oldest first, 50 at a time; pass `nextCursor` as `cursor` for
+  the next ones.
+- **`asked`** is the text of the root span's `input`: a string, the last user
+  message of a conversation, or the only text value of an object. Without one,
+  it is the last user message of the trace's first model call.
+- **`answered`** is the text of the root span's `output`, or else that of the
+  last model call that did not fail.
+- Both are at most 2,000 characters, and `null` when no content was captured,
+  it was stored cut short, or it holds no plain text.
 
 ### Model metrics
 
