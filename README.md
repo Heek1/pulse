@@ -233,7 +233,7 @@ Pulse ([how](docs/OBSERVING-PULSE.md)).
 The design is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and the
 reasoning behind each choice is in [`docs/decisions/`](docs/decisions/). The
 [docs site](https://heek1.github.io/pulse/docs/) has both, with the SDK and
-API references, built from these same files.
+API references, built from these same files; press `/` there to search them.
 
 ```
 src/        .NET services: Pulse.Api, Pulse.Worker, Pulse.Core, Pulse.Data
@@ -289,8 +289,9 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   itself with OpenTelemetry (done), Replay (done), and a published
   [load test](docs/LOAD-TEST.md) (done).
 - **After 1.0:** Evals with rules and model judges, the .NET SDK (on NuGet once
-  the maintainer's account is set up), a docs site built from this repository,
-  prompt versions compared side by side, and sessions read as conversations.
+  the maintainer's account is set up), a docs site built from this repository
+  and searched in the browser, prompt versions compared side by side, and
+  sessions read as conversations.
 
 ## Contributing
 
