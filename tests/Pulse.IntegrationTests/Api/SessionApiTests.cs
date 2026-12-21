@@ -152,9 +152,19 @@ public sealed class SessionApiTests(InfrastructureFixture infrastructure) : IAsy
         var (_, projectId) = await octocat.PersonalAsync(Ct);
         var lastWeek = Now.AddDays(-7);
         await SeedAsync(projectId, Turn("chat 1/ї", lastWeek, asked: "Where is my order?", answered: "On its way."), receivedAt: lastWeek);
+        var failed = Turn("chat 1/ї", Now.AddMinutes(-9), asked: "Still nothing.", failed: true);
+        failed.Add(failed[1] with
+        {
+            SpanId = 3,
+            Name = "classify",
+            EndedAt = failed[1].StartedAt.AddMilliseconds(200),
+            Status = SpanStatus.Ok,
+            ErrorMessage = null,
+            Output = Json("""{"content":"shipping"}"""),
+        });
         await SeedAsync(projectId,
         [
-            .. Turn("chat 1/ї", Now.AddMinutes(-9), asked: "Still nothing.", failed: true),
+            .. failed,
             .. Turn("chat 1/ї", Now.AddMinutes(-8), rootInput: """{"ticket":"Hello?"}""", asked: "Rewrite: Hello?", answered: "Sorry! It arrives today."),
             .. Turn("chat-2", Now.AddMinutes(-7), asked: "Unrelated", answered: "Yes"),
         ]);
@@ -171,7 +181,7 @@ public sealed class SessionApiTests(InfrastructureFixture infrastructure) : IAsy
             .Select(t => (t.GetProperty("asked").GetString(), t.GetProperty("answered").GetString()))
             .ShouldBe([
                 ("Where is my order?", "On its way."),
-                ("Still nothing.", null), // its only call failed
+                ("Still nothing.", null), // its last call failed, and an earlier step is not the answer
                 ("Hello?", "Sorry! It arrives today."), // the root's input, before the call's
             ]);
         var trace = session.GetProperty("turns")[1].GetProperty("trace");

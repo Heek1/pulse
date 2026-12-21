@@ -218,9 +218,9 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
                     LIMIT 1
                 ) first_call ON true
                 LEFT JOIN LATERAL (
-                    SELECT s.output
+                    SELECT CASE WHEN s.status <> @error_status THEN s.output END AS output
                     FROM spans s
-                    WHERE {{SpansOfTrace}} AND s.kind = @llm AND s.status <> @error_status
+                    WHERE {{SpansOfTrace}} AND s.kind = @llm
                     ORDER BY s.ended_at DESC, s.span_id DESC
                     LIMIT 1
                 ) last_call ON true
