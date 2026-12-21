@@ -6,6 +6,9 @@ import type {
   ModelSwapQuery,
   PromptQuery,
   PromptVersionsQuery,
+  SessionFilterQuery,
+  SessionQuery,
+  SessionTurnsQuery,
   TraceExport,
   TraceFilterQuery,
   TraceQuery,
@@ -285,6 +288,11 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
     trace: (id, traceId, at, signal) => get(path`/v1/projects/${id}/traces/${traceId}` + queryString({ at }), signal),
     spanContent: (id, traceId, spanId, at, signal) =>
       get(path`/v1/projects/${id}/traces/${traceId}/spans/${spanId}` + queryString({ at }), signal),
+    sessions: (id, query: SessionQuery, signal) => get(path`/v1/projects/${id}/sessions` + queryString({ ...query }), signal),
+    sessionTotals: (id, query: SessionFilterQuery, signal) =>
+      get(path`/v1/projects/${id}/sessions/summary` + queryString({ ...query }), signal),
+    sessionTurns: (id, query: SessionTurnsQuery, signal) =>
+      get(path`/v1/projects/${id}/sessions/turns` + queryString({ ...query }), signal),
     modelMetrics: (id, query: MetricsQuery, signal) =>
       get(path`/v1/projects/${id}/metrics/models` + queryString({ ...query }), signal),
     privacyMetrics: (id, query: MetricsQuery, signal) =>
