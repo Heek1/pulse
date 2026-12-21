@@ -214,6 +214,30 @@ export function decodeTraceId(traceId: string): { minute: number; index: number 
   return traceIdOf({ minute, index }) === traceId ? { minute, index } : null;
 }
 
+/** A user's chat traces of the same stretch of this many minutes share a session. */
+export const SESSION_MINUTES = 45;
+
+const USER_BITS = 12;
+const STRETCH_MASK = 0xfffff;
+
+/** The session of a user's traces in one stretch: both can be read back from it, like a trace id's minute. */
+function sessionRefOf(user: number, stretch: number): string {
+  return "sess_" + scramble((((stretch & STRETCH_MASK) << USER_BITS) | user) >>> 0).toString(36).padStart(7, "0");
+}
+
+/** The stretch of minutes a session's traces started in, or null when the demo never made such a ref. */
+export function decodeSessionRef(sessionRef: string): { stretch: number; userRef: string } | null {
+  const digits = /^sess_([0-9a-z]{7})$/.exec(sessionRef)?.[1];
+  const value = digits === undefined ? NaN : Number.parseInt(digits, 36);
+  if (!(value <= 0xffffffff)) {
+    return null;
+  }
+
+  const packed = unscramble(value);
+  const user = packed & ((1 << USER_BITS) - 1);
+  return user < USERS ? { stretch: packed >>> USER_BITS, userRef: userRefOf(user) } : null;
+}
+
 export function spanIdOf(plan: Pick<TracePlan, "minute" | "index">, step: number): string {
   return hex8(hash(plan.minute, plan.index, 100 + step, 1)) + hex8(hash(plan.minute, plan.index, 100 + step, 2));
 }
@@ -716,7 +740,7 @@ function planTrace(minute: number, index: number, offsetMs: number, guarded: boo
     durationMs: root.durationMs,
     name: flow,
     userRef: userRefOf(user),
-    sessionRef: chat ? "sess_" + hash(user, Math.floor(minute / 45)).toString(36).slice(-8) : null,
+    sessionRef: chat ? sessionRefOf(user, Math.floor(minute / SESSION_MINUTES)) : null,
     tags,
     metadata,
     ticket,

@@ -7,6 +7,7 @@ import {
   cacheSavedUsd,
   costUsd,
   DAY_MS,
+  decodeSessionRef,
   decodeTraceId,
   DOWNGRADES,
   findTrace,
@@ -24,6 +25,7 @@ import {
   redactFails,
   ROLLOUT_MS,
   rolloutOf,
+  SESSION_MINUTES,
   spanIdOf,
   stepCost,
   stepContent,
@@ -42,6 +44,32 @@ function plansIn(fromMinute: number, minutes: number): TracePlan[] {
 }
 
 const llmCalls = (plans: TracePlan[]) => plans.flatMap((plan) => plan.steps.filter((step) => step.kind === "llm"));
+
+describe("sessions", () => {
+  it("name a user's chat traces of one stretch, and the stretch can be read back", () => {
+    const first = Math.ceil(DAY / SESSION_MINUTES);
+    const byRef = new Map<string, Set<string>>();
+    for (const plan of plansIn(first * SESSION_MINUTES, 2 * SESSION_MINUTES)) {
+      if (plan.sessionRef === null) {
+        continue;
+      }
+
+      const stretch = Math.floor(plan.minute / SESSION_MINUTES);
+      expect(plan.sessionRef).toMatch(/^sess_[0-9a-z]{7}$/);
+      expect(decodeSessionRef(plan.sessionRef)).toEqual({ stretch, userRef: plan.userRef });
+      byRef.set(plan.sessionRef, (byRef.get(plan.sessionRef) ?? new Set()).add(`${stretch} ${plan.userRef}`));
+    }
+
+    expect(byRef.size).toBeGreaterThan(200);
+    expect([...byRef.values()].every((sources) => sources.size === 1)).toBe(true);
+  });
+
+  it("does not read refs the demo never made", () => {
+    for (const ref of ["", "chat-1", "sess_", "sess_zzzzzzz", "sess_1mfa7f", "SESS_1mfa7fk"]) {
+      expect(decodeSessionRef(ref)).toBeNull();
+    }
+  });
+});
 
 describe("the simulator", () => {
   it("makes the same traffic every time, in a fresh module too", async () => {
