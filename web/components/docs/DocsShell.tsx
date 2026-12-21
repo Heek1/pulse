@@ -15,6 +15,7 @@ import {
   SECTIONS,
 } from "@/lib/docs/catalog";
 import styles from "./Docs.module.css";
+import { DocsSearch } from "./DocsSearch";
 
 export interface TocEntry {
   readonly id: string;
@@ -50,16 +51,19 @@ export function DocsShell({ place, toc = [], children }: { place: DocsPlace; toc
       </header>
 
       <div className={styles.layout}>
-        <details className={styles.mobileNav}>
-          <summary>All docs pages</summary>
-          {/* Only one of the two lists is shown at a time, so only one is read out. */}
-          <nav aria-label="Docs">
+        <div className={styles.side}>
+          <DocsSearch />
+          <details className={styles.mobileNav}>
+            <summary>All docs pages</summary>
+            {/* Only one of the two lists is shown at a time, so only one is read out. */}
+            <nav aria-label="Docs">
+              <PageNav place={place} />
+            </nav>
+          </details>
+          <nav className={styles.sideNav} aria-label="Docs">
             <PageNav place={place} />
           </nav>
-        </details>
-        <nav className={styles.sideNav} aria-label="Docs">
-          <PageNav place={place} />
-        </nav>
+        </div>
 
         <main id="main" className={styles.main}>
           <article className={styles.article}>{children}</article>

@@ -28,19 +28,28 @@
   }
 }
 
-/* Navigation: a column beside the page, or a closed list above it on small screens. */
+/* Search and navigation: a column beside the page, or above it on small screens, where the list is closed. */
+
+.side {
+  display: grid;
+  gap: var(--space-3);
+}
 
 .sideNav {
   display: none;
 }
 
 @media (min-width: 900px) {
-  .sideNav {
-    display: block;
+  .side {
     position: sticky;
     top: var(--space-5);
+    grid-template-rows: auto minmax(0, 1fr);
     align-self: start;
     max-height: calc(100dvh - 2 * var(--space-5));
+  }
+
+  .sideNav {
+    display: block;
     overflow-y: auto;
     padding-bottom: var(--space-5);
     scrollbar-width: thin;
