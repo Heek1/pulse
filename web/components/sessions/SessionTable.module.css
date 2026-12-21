@@ -1,0 +1,23 @@
+/* Refs are the app's own ids, so they read as data. */
+.ref,
+.filter {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.user {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.filter:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
