@@ -81,6 +81,11 @@ const MORE = [
     text: "The SDKs mark each model call with its prompt and version. The dashboard sets versions side by side: cost and tokens per call, latency, errors and pass rates.",
   },
   {
+    title: "Sessions",
+    href: "/projects/demo/sessions",
+    text: "The requests of one chat, read as a conversation: what was asked, what was answered, and what the whole chat took and cost.",
+  },
+  {
     title: "Replay",
     href: DEMO_HREF,
     text: "Run a recorded model call again on another model or with an edited prompt, and compare both answers word by word. Open a request and press Replay on a model call.",
