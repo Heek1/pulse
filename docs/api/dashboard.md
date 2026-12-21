@@ -825,7 +825,7 @@ GET /v1/projects/0193…/sessions/turns?session=chat-1
   message of a conversation, or the only text value of an object. Without one,
   it is the last user message of the trace's first model call.
 - **`answered`** is the text of the root span's `output`, or else that of the
-  last model call that did not fail.
+  last model call; a last call that failed answered nothing.
 - Both are at most 2,000 characters, and `null` when no content was captured,
   it was stored cut short, or it holds no plain text.
 

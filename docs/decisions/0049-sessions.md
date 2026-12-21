@@ -52,7 +52,8 @@ That leaves two questions without an answer:
     what a function with one text argument records. Without one, it is the last
     user message of the trace's first model call.
   - `answered` is the text of the root span's output, or else that of the
-    trace's last model call that did not fail.
+    trace's last model call. When that call failed there is no answer: what an
+    earlier step returned, such as a classification, is not one.
   - Both are cut to 2,000 characters, and `null` when content was not captured,
     was stored cut short, or holds no text. The trace has the rest.
   - The text is what the worker stored, so whatever Privacy Shield masked stays
