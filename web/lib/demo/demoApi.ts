@@ -52,6 +52,14 @@ import type {
   ReplayPreview,
   ReplayPrompt,
   ReplayResult,
+  Session,
+  SessionFilterQuery,
+  SessionList,
+  SessionQuery,
+  SessionTotals,
+  SessionTurn,
+  SessionTurns,
+  SessionTurnsQuery,
   Span,
   SpanContent,
   Trace,
@@ -67,12 +75,14 @@ import {
   BUDGET_USD,
   cacheSavedUsd,
   DAY_MS,
+  decodeSessionRef,
   DOWNGRADES,
   findTrace,
   HOUR_MS,
   maskedCounts,
   MINUTE_MS,
   PRICES,
+  SESSION_MINUTES,
   spanIdOf,
   stepContent,
   stepCost,
@@ -450,6 +460,110 @@ function spansOf(plan: TracePlan): Span[] {
   visit(0, 0);
   return spans;
 }
+
+// --- Sessions -----------------------------------------------------------------------
+
+/** Every trace of a session starts in the same stretch, so sessions are grouped one stretch at a time. */
+const STRETCH_MS = SESSION_MINUTES * MINUTE_MS;
+
+/** No trace runs this long, so a stretch's sessions have ended this long after it. */
+const SETTLE_MS = 10 * MINUTE_MS;
+
+/** The most turns of a session one page holds, as in the API. */
+const TURN_PAGE = 50;
+
+/** The most characters of a turn's text, as in the API. */
+const MAX_TURN_TEXT = 2_000;
+
+const MAX_REF = 256;
+
+/** The totals of traces that share a session. In the demo they share a user too. */
+function groupSession(sessionRef: string, traces: readonly Trace[]): Session {
+  let startMs = Infinity;
+  let endMs = 0;
+  const session = { traces: traces.length, errorTraces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  for (const trace of traces) {
+    startMs = Math.min(startMs, Date.parse(trace.startedAt));
+    endMs = Math.max(endMs, Date.parse(trace.endedAt ?? trace.startedAt));
+    session.errorTraces += trace.status === "error" ? 1 : 0;
+    session.inputTokens += trace.inputTokens;
+    session.outputTokens += trace.outputTokens;
+    session.costUsd += trace.costUsd;
+  }
+
+  return {
+    sessionRef,
+    userRef: traces[0]!.userRef,
+    startedAt: iso(startMs),
+    endedAt: iso(endMs),
+    durationMs: endMs - startMs,
+    ...session,
+    costUsd: round(session.costUsd, 8),
+  };
+}
+
+const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+type SessionPlace = Pick<Session, "endedAt" | "sessionRef">;
+
+/** Latest activity first, then by ref, as the API orders them. */
+function latestFirst(a: SessionPlace, b: SessionPlace): number {
+  return Date.parse(b.endedAt) - Date.parse(a.endedAt) || compareText(b.sessionRef, a.sessionRef);
+}
+
+function sessionMatcher(query: SessionFilterQuery): (session: Session) => boolean {
+  const status = nonEmpty(query.status);
+  if (status !== undefined && status !== "ok" && status !== "error") {
+    invalid("status", "Use ok or error.");
+  }
+
+  const user = nonEmpty(query.user);
+  if (user !== undefined && (user.length > MAX_REF || CONTROL.test(user))) {
+    invalid("user", `At most ${MAX_REF} characters, without control characters.`);
+  }
+
+  // A session has one user here, so its traces match a user when it does.
+  return (session) =>
+    (user === undefined || session.userRef === user) &&
+    (status === undefined || (session.errorTraces > 0) === (status === "error"));
+}
+
+function sessionCursorOf(session: Session): string {
+  return `${Date.parse(session.endedAt).toString(36)}-${session.sessionRef}`;
+}
+
+function parseSessionCursor(cursor: string): SessionPlace {
+  const match = /^([0-9a-z]{1,9})-(sess_[0-9a-z]{7})$/.exec(cursor);
+  if (match === null) {
+    invalid("cursor", "Use the nextCursor of the previous page.");
+  }
+
+  return { endedAt: iso(Number.parseInt(match[1]!, 36)), sessionRef: match[2]! };
+}
+
+function shorten(text: string | null): string | null {
+  const trimmed = text?.trim() ?? "";
+  if (trimmed === "") {
+    return null;
+  }
+
+  return trimmed.length <= MAX_TURN_TEXT ? trimmed : `${trimmed.slice(0, MAX_TURN_TEXT - 1)}…`;
+}
+
+/** What was asked and answered in a trace, read as the API reads it: the ticket, and the last model call's text. */
+function turnOf(plan: TracePlan): SessionTurn {
+  const { ticket } = stepContent(plan, 0).input as { ticket: string };
+  let last = -1;
+  plan.steps.forEach((step, index) => {
+    if (step.kind === "llm" && (last < 0 || endOf(step) >= endOf(plan.steps[last]!))) {
+      last = index;
+    }
+  });
+  const answer = last < 0 || plan.steps[last]!.status === "error" ? null : demoOutputText(stepContent(plan, last).output);
+  return { trace: summary(plan), asked: shorten(ticket), answered: shorten(answer) };
+}
+
+const endOf = (step: Step) => step.offsetMs + step.durationMs;
 
 /** The most traces one export holds, as in the API. */
 const EXPORT_LIMIT = 10_000;
@@ -1178,6 +1292,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const privacyHours = new Map<number, PrivacyHour>();
   // Calls made with prompts, and the verdicts on them, of hours that can no longer change.
   const promptHours = new Map<number, PromptHour>();
+  /** The sessions of each settled stretch, by its start. */
+  const stretches = new Map<number, Session[]>();
   // The alert firings of days whose incidents are over, evaluated once.
   const alertDays = new Map<number, AlertEvent[]>();
   // The evaluators' tallies and the judges' usage of days that are over.
@@ -1231,6 +1347,43 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     }
 
     return read;
+  }
+
+  /** The sessions of the traces that started in the window, a stretch at a time, newest first, until `visit` returns false. */
+  async function eachStretch(
+    window: { from: number; to: number },
+    now: number,
+    tick: () => Promise<void>,
+    visit: (sessions: readonly Session[], start: number) => boolean,
+  ): Promise<void> {
+    const from = Math.max(window.from, now - RETENTION_MS);
+    const to = Math.min(window.to, now);
+    for (let start = Math.floor((to - 1) / STRETCH_MS) * STRETCH_MS; start + STRETCH_MS > from; start -= STRETCH_MS) {
+      await tick();
+      const whole = start >= from && start + STRETCH_MS <= to && start + STRETCH_MS + SETTLE_MS <= now;
+      let sessions = whole ? stretches.get(start) : undefined;
+      if (sessions === undefined) {
+        const byRef = new Map<string, Trace[]>();
+        await eachTrace(Math.max(from, start), Math.min(to, start + STRETCH_MS), now, tick, (_, trace) => {
+          if (trace.sessionRef !== null) {
+            const traces = byRef.get(trace.sessionRef);
+            if (traces === undefined) {
+              byRef.set(trace.sessionRef, [trace]);
+            } else {
+              traces.push(trace);
+            }
+          }
+        });
+        sessions = [...byRef].map(([sessionRef, traces]) => groupSession(sessionRef, traces));
+        if (whole) {
+          stretches.set(start, sessions);
+        }
+      }
+
+      if (!visit(sessions, start)) {
+        return;
+      }
+    }
   }
 
   /** Model calls per minute over the minutes [first, last]. */
@@ -1553,6 +1706,103 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         costUsd: round(totals.costUsd, 8),
         p50Ms: percentileOf(durations, 0.5),
         p95Ms: percentileOf(durations, 0.95),
+      };
+    },
+
+    async sessions(projectId, query: SessionQuery, signal): Promise<SessionList> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const limit = query.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        invalid("limit", "Use a whole number from 1 to 100.");
+      }
+
+      const sort = nonEmpty(query.sort) ?? "recent";
+      if (sort !== "recent" && sort !== "busiest" && sort !== "costliest") {
+        invalid("sort", "Use recent, busiest or costliest.");
+      }
+
+      if (sort !== "recent" && query.cursor) {
+        invalid("cursor", "Only the recent order has further pages; the others are the top of their window.");
+      }
+
+      const after = query.cursor ? parseSessionCursor(query.cursor) : null;
+      const matches = sessionMatcher(query);
+      const order =
+        sort === "recent"
+          ? latestFirst
+          : (a: Session, b: Session) => (sort === "busiest" ? b.traces - a.traces : b.costUsd - a.costUsd) || latestFirst(a, b);
+      let found: Session[] = [];
+      await eachStretch(window, now, slicer(signal), (sessions, start) => {
+        found.push(...sessions.filter((session) => matches(session) && (after === null || latestFirst(session, after) > 0)));
+        found = found.sort(order).slice(0, limit + 1);
+        // Older stretches cannot reach the page once it is full of sessions that ended after all of theirs.
+        return sort !== "recent" || found.length <= limit || Date.parse(found[limit]!.endedAt) < start + SETTLE_MS;
+      });
+
+      const items = found.slice(0, limit);
+      return { items, nextCursor: sort === "recent" && found.length > limit ? sessionCursorOf(items[limit - 1]!) : null };
+    },
+
+    async sessionTotals(projectId, query, signal): Promise<SessionTotals> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const matches = sessionMatcher(query);
+      const totals = { sessions: 0, errorSessions: 0, traces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      await eachStretch(window, now, slicer(signal), (sessions) => {
+        for (const session of sessions) {
+          if (matches(session)) {
+            totals.sessions += 1;
+            totals.errorSessions += session.errorTraces > 0 ? 1 : 0;
+            totals.traces += session.traces;
+            totals.inputTokens += session.inputTokens;
+            totals.outputTokens += session.outputTokens;
+            totals.costUsd += session.costUsd;
+          }
+        }
+
+        return true;
+      });
+      return { from: iso(window.from), to: iso(window.to), ...totals, costUsd: round(totals.costUsd, 8) };
+    },
+
+    async sessionTurns(projectId, query: SessionTurnsQuery, signal): Promise<SessionTurns> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const sessionRef = nonEmpty(query.session);
+      if (sessionRef === undefined || sessionRef.length > MAX_REF || CONTROL.test(sessionRef)) {
+        invalid("session", "Name the session, as the session list returns it.");
+      }
+
+      const window = windowOf(query, now, MAX_WINDOW_MS);
+      const after = query.cursor ? parseCursor(query.cursor) : null;
+      const stretch = decodeSessionRef(sessionRef)?.stretch;
+      const plans: TracePlan[] = [];
+      if (stretch !== undefined) {
+        const start = stretch * STRETCH_MS;
+        await eachTrace(Math.max(window.from, start), Math.min(window.to, start + STRETCH_MS), now, slicer(signal), (plan) => {
+          if (plan.sessionRef === sessionRef) {
+            plans.push(plan);
+          }
+        });
+      }
+
+      if (plans.length === 0) {
+        notFound("session");
+      }
+
+      plans.sort((a, b) => newestFirst(summary(b), summary(a)));
+      const session = groupSession(sessionRef, plans.map(summary).reverse());
+      const rest = plans.filter(
+        (plan) => after === null || plan.startMs > after.startMs || (plan.startMs === after.startMs && traceIdOf(plan) > after.traceId),
+      );
+      const page = rest.slice(0, TURN_PAGE);
+      return {
+        session,
+        turns: page.map(turnOf),
+        nextCursor: rest.length > TURN_PAGE ? cursorOf(summary(page[page.length - 1]!)) : null,
       };
     },
 

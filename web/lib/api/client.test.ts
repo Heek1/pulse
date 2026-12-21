@@ -166,6 +166,21 @@ describe("createHttpApi", () => {
     ]);
   });
 
+  it("lists and totals sessions, and reads one by its ref in the query", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const api = createHttpApi({ fetch });
+
+    await api.sessions("p/1", { status: "error", user: "user 42", sort: "busiest", limit: 50 });
+    await api.sessionTotals("p1", { from: "2026-12-06T00:00:00Z" });
+    await api.sessionTurns("p1", { session: "chat 1/2", cursor: "abc" });
+
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["GET", "/v1/projects/p%2F1/sessions?status=error&user=user+42&sort=busiest&limit=50"],
+      ["GET", "/v1/projects/p1/sessions/summary?from=2026-12-06T00%3A00%3A00Z"],
+      ["GET", "/v1/projects/p1/sessions/turns?session=chat+1%2F2&cursor=abc"],
+    ]);
+  });
+
   it("passes the trace start to narrow the lookup", async () => {
     const { fetch, calls } = fakeFetch(() => json(200, {}));
     const api = createHttpApi({ fetch });

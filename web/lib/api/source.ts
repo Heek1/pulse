@@ -43,6 +43,12 @@ import type {
   ReplayPreview,
   ReplayResult,
   Role,
+  SessionFilterQuery,
+  SessionList,
+  SessionQuery,
+  SessionTotals,
+  SessionTurns,
+  SessionTurnsQuery,
   SpanContent,
   TraceDetail,
   TraceExport,
@@ -95,6 +101,11 @@ export interface PulseApi {
   exportTraces(projectId: string, query: ExportQuery, signal?: AbortSignal): Promise<TraceExport>;
   trace(projectId: string, traceId: string, at?: string, signal?: AbortSignal): Promise<TraceDetail>;
   spanContent(projectId: string, traceId: string, spanId: string, at?: string, signal?: AbortSignal): Promise<SpanContent>;
+  /** The sessions of a window: the traces that share a session ref, totalled (docs/decisions/0049). */
+  sessions(projectId: string, query: SessionQuery, signal?: AbortSignal): Promise<SessionList>;
+  sessionTotals(projectId: string, query: SessionFilterQuery, signal?: AbortSignal): Promise<SessionTotals>;
+  /** One session as a conversation, 50 turns at a time. */
+  sessionTurns(projectId: string, query: SessionTurnsQuery, signal?: AbortSignal): Promise<SessionTurns>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
   privacyMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<PrivacyMetrics>;
   /** The prompts the app's model calls used, each with its latest versions (docs/decisions/0048). */

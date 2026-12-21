@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import type { CallStats, Trace } from "../api/types";
+import type { CallStats, Session, Trace } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID, defaultInterval } from "./demoApi";
 import { DEMO_RULES } from "./alerts";
 import { DAY_MS, DOWNGRADES, HOUR_MS, incidentsOn, MINUTE_MS, PRICES } from "./simulator";
@@ -327,6 +327,131 @@ describe("one trace", () => {
 
     const [item] = (await api.traces(P, { limit: 1 })).items;
     expect((await failure(api.spanContent(P, item!.traceId, "0000000000000001"))).code).toBe("not_found");
+  });
+});
+
+describe("sessions", () => {
+  const window = { from: iso(NOW - 3 * HOUR_MS), to: iso(NOW) };
+
+  /** Every session of the window, page after page. */
+  async function allSessions(query: Parameters<typeof api.sessions>[1]): Promise<Session[]> {
+    const items: Session[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await api.sessions(P, { ...query, cursor });
+      items.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    return items;
+  }
+
+  it("total the window's traces that share a session, latest activity first", async () => {
+    const sessions = await allSessions({ ...window, limit: 100 });
+    const traces = (await allPages({ ...window, limit: 100 })).filter((t) => t.sessionRef !== null);
+
+    expect(new Set(sessions.map((s) => s.sessionRef))).toEqual(new Set(traces.map((t) => t.sessionRef)));
+    expect(sessions.length).toBe(new Set(sessions.map((s) => s.sessionRef)).size);
+    expect(sessions.map((s) => Date.parse(s.endedAt))).toEqual(sessions.map((s) => Date.parse(s.endedAt)).sort((a, b) => b - a));
+    const busy = sessions.reduce((a, b) => (b.traces > a.traces ? b : a));
+    const own = traces.filter((t) => t.sessionRef === busy.sessionRef);
+    expect(busy.traces).toBeGreaterThan(5);
+    expect(busy).toEqual({
+      sessionRef: own[0]!.sessionRef,
+      userRef: own[0]!.userRef,
+      startedAt: own.at(-1)!.startedAt,
+      endedAt: iso(Math.max(...own.map((t) => Date.parse(t.endedAt!)))),
+      durationMs: Math.max(...own.map((t) => Date.parse(t.endedAt!))) - Date.parse(own.at(-1)!.startedAt),
+      traces: own.length,
+      errorTraces: own.filter((t) => t.status === "error").length,
+      inputTokens: own.reduce((sum, t) => sum + t.inputTokens, 0),
+      outputTokens: own.reduce((sum, t) => sum + t.outputTokens, 0),
+      costUsd: expect.closeTo(own.reduce((sum, t) => sum + t.costUsd, 0), 8),
+    });
+  });
+
+  it("page without repeating or skipping one", async () => {
+    const whole = await allSessions({ ...window, limit: 100 });
+    const paged = await allSessions({ ...window, limit: 37 });
+
+    expect(paged).toEqual(whole);
+    expect(whole.length).toBeGreaterThan(300);
+  });
+
+  it("filter by user and by failure, and the totals match the list", async () => {
+    const all = await allSessions({ ...window, limit: 100 });
+    const failed = all.filter((s) => s.errorTraces > 0);
+    expect(failed.length).toBeGreaterThan(0);
+
+    expect(await allSessions({ ...window, status: "error" })).toEqual(failed);
+    expect((await api.sessionTotals(P, { ...window, status: "ok" })).sessions).toBe(all.length - failed.length);
+    const user = all[0]!.userRef!;
+    expect(await allSessions({ ...window, user })).toEqual(all.filter((s) => s.userRef === user));
+    expect(await api.sessionTotals(P, window)).toEqual({
+      ...window,
+      sessions: all.length,
+      errorSessions: failed.length,
+      traces: all.reduce((sum, s) => sum + s.traces, 0),
+      inputTokens: all.reduce((sum, s) => sum + s.inputTokens, 0),
+      outputTokens: all.reduce((sum, s) => sum + s.outputTokens, 0),
+      costUsd: expect.closeTo(all.reduce((sum, s) => sum + s.costUsd, 0), 6),
+    });
+  });
+
+  it("sort the busiest and the costliest first, without further pages", async () => {
+    const all = await allSessions({ ...window, limit: 100 });
+
+    const busiest = await api.sessions(P, { ...window, sort: "busiest", limit: 5 });
+    expect(busiest.nextCursor).toBeNull();
+    expect(busiest.items.map((s) => s.traces)).toEqual(all.map((s) => s.traces).sort((a, b) => b - a).slice(0, 5));
+    const costliest = await api.sessions(P, { ...window, sort: "costliest", limit: 5 });
+    expect(costliest.items.map((s) => s.costUsd)).toEqual(all.map((s) => s.costUsd).sort((a, b) => b - a).slice(0, 5));
+  });
+
+  it("read as a conversation, oldest first, 50 turns at a time", async () => {
+    const [busiest] = (await api.sessions(P, { from: iso(NOW - 7 * DAY_MS), to: iso(NOW), sort: "busiest", limit: 1 })).items;
+    const first = await api.sessionTurns(P, { session: busiest!.sessionRef });
+    const second = await api.sessionTurns(P, { session: busiest!.sessionRef, cursor: first.nextCursor! });
+
+    expect(first.session).toEqual(busiest);
+    expect(second.session).toEqual(busiest);
+    expect(first.turns).toHaveLength(50);
+    expect(second.nextCursor).toBeNull();
+    const turns = [...first.turns, ...second.turns];
+    expect(turns).toHaveLength(busiest!.traces);
+    expect(turns.map((t) => t.trace.startedAt)).toEqual(turns.map((t) => t.trace.startedAt).sort());
+    expect(turns.every((t) => t.trace.sessionRef === busiest!.sessionRef && t.asked !== null)).toBe(true);
+  });
+
+  it("answer with the last model call's text, and with nothing when it failed", async () => {
+    const failed = await allSessions({ from: iso(NOW - DAY_MS), to: iso(NOW), status: "error", limit: 100 });
+    const answered: boolean[] = [];
+    for (const session of failed.slice(0, 60)) {
+      for (const turn of (await api.sessionTurns(P, { session: session.sessionRef })).turns) {
+        const { spans } = await api.trace(P, turn.trace.traceId);
+        const last = spans.filter((s) => s.kind === "llm").sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt))[0];
+        expect(turn.answered !== null).toBe(last !== undefined && last.status === "ok");
+        answered.push(turn.answered !== null);
+      }
+    }
+
+    expect(new Set(answered)).toEqual(new Set([true, false]));
+  });
+
+  it("refuse what the API refuses", async () => {
+    const bad = async (promise: Promise<unknown>, field: string) => {
+      const error = await failure(promise);
+      expect([error.code, error.field(field) !== undefined]).toEqual(["validation_failed", true]);
+    };
+
+    await bad(api.sessions(P, { sort: "newest" as never }), "sort");
+    await bad(api.sessions(P, { status: "failed" as never }), "status");
+    await bad(api.sessions(P, { limit: 101 }), "limit");
+    await bad(api.sessions(P, { cursor: "nonsense" }), "cursor");
+    await bad(api.sessions(P, { sort: "busiest", cursor: "mfx-sess_1mfa7fk" }), "cursor");
+    await bad(api.sessionTurns(P, { session: "" }), "session");
+    expect((await failure(api.sessionTurns(P, { session: "chat-1" }))).code).toBe("not_found");
+    expect((await failure(api.sessions("other", {}))).code).toBe("not_found");
+    expect((await failure(api.sessionTotals("other", {}))).code).toBe("not_found");
   });
 });
 
