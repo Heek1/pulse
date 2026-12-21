@@ -26,6 +26,22 @@ Install it from PyPI:
 pip install pulse-llm
 ```
 
+## Conversations
+
+Give the traces of one chat the same `session_ref`, and the dashboard's
+**Sessions** page puts them back together: what was asked and answered, turn by
+turn, with the tokens, cost and failures of the whole conversation.
+
+```python
+def reply(chat_id: str, user_id: str, message: str) -> str:
+    with pulse.trace(name="support_chat", session_ref=chat_id, user_ref=user_id):
+        response = client.chat.completions.create(model="gpt-4.1-mini", messages=[{"role": "user", "content": message}])
+        return response.choices[0].message.content
+```
+
+`session_ref` and `user_ref` are your own ids, up to 256 characters each. Use
+ids that mean nothing outside your system, not names or e-mail addresses.
+
 ## Model clients
 
 `pulse.wrap(client)` returns an object that behaves exactly like `client` and
