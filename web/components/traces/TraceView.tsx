@@ -16,7 +16,8 @@ import { ApiError } from "@/lib/api/client";
 import { contentToText, isEmptyContent } from "@/lib/content";
 import { evalsBySpan } from "@/lib/evals";
 import { formatCost, formatCount, formatDateTime, formatDuration, shortId } from "@/lib/format";
-import { listHrefFor, tracesHref } from "@/lib/traceFilters";
+import { sessionHref } from "@/lib/sessions";
+import { isSessionHref, listHrefFor, tracesHref } from "@/lib/traceFilters";
 import { useHotkeys } from "@/lib/useHotkeys";
 import { useQuery } from "@/lib/useQuery";
 import { timeline } from "@/lib/waterfall";
@@ -24,7 +25,7 @@ import styles from "./TraceView.module.css";
 
 const noSubscription = () => () => {};
 
-/** The list the trace was opened from (filters included), read only in the browser. */
+/** The list or session the trace was opened from (filters included), read only in the browser. */
 function useBackHref(projectId: string): string {
   return useSyncExternalStore(
     noSubscription,
@@ -90,7 +91,7 @@ export function TraceView({ traceId }: { traceId: string }) {
       <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
         <path d="M7.5 3 4.5 6l3 3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      Traces
+      {isSessionHref(backHref) ? "Session" : "Traces"}
     </Link>
   );
 
@@ -200,7 +201,7 @@ export function TraceView({ traceId }: { traceId: string }) {
           <div>
             <dt>Session</dt>
             <dd>
-              <Link className={styles.ref} href={tracesHref(context.project.id, { session: trace.sessionRef })}>
+              <Link className={styles.ref} href={sessionHref(context.project.id, trace.sessionRef)}>
                 {trace.sessionRef}
               </Link>
             </dd>
