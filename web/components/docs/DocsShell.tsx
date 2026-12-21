@@ -6,11 +6,12 @@ import { REPOSITORY_URL } from "@/lib/demo/mode";
 import {
   DECISIONS_HREF,
   DECISIONS_TITLE,
-  type Decision,
   type DocsPage,
   githubHref,
+  isDecision,
   neighbours,
   pageHref,
+  pageName,
   SECTIONS,
 } from "@/lib/docs/catalog";
 import styles from "./Docs.module.css";
@@ -24,10 +25,6 @@ export interface TocEntry {
 export type DocsPlace = { readonly at: "home" } | { readonly at: "decisions" } | { readonly at: "page"; readonly page: DocsPage };
 
 export const DOCS_HREF = "/docs/";
-
-function isDecision(page: DocsPage): page is Decision {
-  return "number" in page;
-}
 
 /** The frame of every docs page: the site's header, the navigation, the page and its end. */
 export function DocsShell({ place, toc = [], children }: { place: DocsPlace; toc?: readonly TocEntry[]; children: ReactNode }) {
@@ -117,11 +114,6 @@ export function DocsShell({ place, toc = [], children }: { place: DocsPlace; toc
       </footer>
     </>
   );
-}
-
-/** A page's name where it is listed: decisions keep their number. */
-export function pageName(page: DocsPage): string {
-  return isDecision(page) ? `${page.number}. ${page.title}` : page.title;
 }
 
 function NavLink({ href, current, children }: { href: string; current: boolean; children: ReactNode }) {

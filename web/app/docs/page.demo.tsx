@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Fragment } from "react";
-import { DOCS_HREF, DocsShell, pageName } from "@/components/docs/DocsShell";
+import { DOCS_HREF, DocsShell } from "@/components/docs/DocsShell";
 import styles from "@/components/docs/Docs.module.css";
 import { REPOSITORY_URL } from "@/lib/demo/mode";
-import { DECISIONS_HREF, decisions, pageHref, SECTIONS, SITE_URL } from "@/lib/docs/catalog";
+import { DECISIONS_HREF, decisions, pageHref, pageName, SECTIONS, SITE_URL } from "@/lib/docs/catalog";
 import { slugger } from "@/lib/docs/markdown";
 
 const DESCRIPTION =
