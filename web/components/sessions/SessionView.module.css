@@ -1,0 +1,153 @@
+.ref {
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  letter-spacing: 0;
+}
+
+/*
+ * A transcript with its facts in the margin: when each trace ran, which one it
+ * was and what it cost stand left of the words, so the words read straight down.
+ */
+.turns {
+  display: grid;
+  gap: var(--space-5);
+  margin: var(--space-6) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: var(--space-3) var(--space-5);
+}
+
+.pause {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 72ch;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.pause::after {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+  content: "";
+}
+
+.facts {
+  grid-column: 1;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 2px;
+  padding-top: var(--space-3);
+  font-size: var(--text-xs);
+}
+
+.time,
+.numbers {
+  color: var(--text-muted);
+}
+
+.numbers {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.trace {
+  max-width: 100%;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.trace:hover {
+  text-decoration-color: currentColor;
+}
+
+.facts > :last-child:not(.numbers) {
+  margin-top: var(--space-1);
+}
+
+.words {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 72ch;
+}
+
+.asked,
+.answered {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The user's words sit on a raised ground; the answer is plain text under them. */
+.asked {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.answered,
+.nothing {
+  padding-inline: var(--space-4);
+}
+
+.nothing {
+  padding-block: var(--space-3);
+  color: var(--text-muted);
+}
+
+.asked + .nothing {
+  padding-block: 0;
+}
+
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-5);
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 720px) {
+  .turn {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .pause {
+    grid-column: 1;
+    margin-bottom: var(--space-2);
+  }
+
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px var(--space-3);
+    padding-top: 0;
+  }
+
+  .facts > :last-child:not(.numbers) {
+    margin-top: 0;
+  }
+
+  .asked {
+    padding-inline: var(--space-3);
+  }
+
+  .answered,
+  .nothing {
+    padding-inline: var(--space-3);
+  }
+}
