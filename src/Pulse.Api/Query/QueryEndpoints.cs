@@ -11,7 +11,7 @@ using Pulse.Data.Query;
 namespace Pulse.Api.Query;
 
 /// <summary>
-/// Read endpoints for traces and their totals, model, prompt and Privacy Shield metrics, and the Model Swap Simulator
+/// Read endpoints for traces and their totals, sessions, model, prompt and Privacy Shield metrics, and the Model Swap Simulator
 /// (docs/api/dashboard.md). Every member of the project's organisation may
 /// read; anyone else gets <c>404 not_found</c> before any parameter is looked at.
 /// The price list is the same for every signed-in user.
@@ -24,6 +24,9 @@ internal static class QueryEndpoints
         v1.MapGet("/projects/{projectId:guid}/traces/summary", SummarizeTracesAsync);
         v1.MapGet("/projects/{projectId:guid}/traces/{traceId}", GetTraceAsync);
         v1.MapGet("/projects/{projectId:guid}/traces/{traceId}/spans/{spanId}", GetSpanContentAsync);
+        v1.MapGet("/projects/{projectId:guid}/sessions", ListSessionsAsync);
+        v1.MapGet("/projects/{projectId:guid}/sessions/summary", SummarizeSessionsAsync);
+        v1.MapGet("/projects/{projectId:guid}/sessions/turns", SessionTurnsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/models", ModelMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/privacy", PrivacyMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/prompts", ListPromptsAsync);
@@ -149,6 +152,75 @@ internal static class QueryEndpoints
         return content is null
             ? NotFound()
             : TypedResults.Ok(new SpanContentView(TraceIds.FormatSpanId(content.SpanId), content.Input, content.Output, content.Attributes));
+    }
+
+    private static async Task<IResult> ListSessionsAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        SessionReader sessions,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.SessionList(request.Query, time.GetUtcNow(), out var list) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var page = await sessions.ListAsync(projectId, list.Filter, list.Order, list.After, list.Limit, cancellationToken);
+        return TypedResults.Ok(new SessionListView([.. page.Items.Select(SessionView.From)], page.Next?.Encode()));
+    }
+
+    private static async Task<IResult> SummarizeSessionsAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        SessionReader sessions,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.Sessions(request.Query, time.GetUtcNow(), out var filter) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var totals = await sessions.SummarizeAsync(projectId, filter, cancellationToken);
+        return TypedResults.Ok(SessionTotalsView.Create(filter.Window, totals));
+    }
+
+    private static async Task<IResult> SessionTurnsAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        SessionReader sessions,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.SessionTurns(request.Query, time.GetUtcNow(), out var turns) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var session = await sessions.ReadAsync(projectId, turns.SessionRef, turns.Window, turns.After, cancellationToken);
+        return session is null ? NotFound() : TypedResults.Ok(SessionTurnsView.Create(session));
     }
 
     private static async Task<IResult> ModelMetricsAsync(

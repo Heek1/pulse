@@ -50,6 +50,67 @@ internal sealed record TraceView(
 
 internal sealed record TraceListView(IReadOnlyList<TraceView> Items, string? NextCursor);
 
+/// <summary>A session in a list or above its turns (docs/decisions/0049).</summary>
+internal sealed record SessionView(
+    string SessionRef,
+    string? UserRef,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    double DurationMs,
+    long Traces,
+    long ErrorTraces,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd)
+{
+    public static SessionView From(SessionSummary session) => new(
+        session.SessionRef,
+        session.UserRef,
+        session.StartedAt,
+        session.EndedAt,
+        (session.EndedAt - session.StartedAt).TotalMilliseconds,
+        session.Traces,
+        session.ErrorTraces,
+        session.InputTokens,
+        session.OutputTokens,
+        session.CostUsd);
+}
+
+internal sealed record SessionListView(IReadOnlyList<SessionView> Items, string? NextCursor);
+
+/// <summary>Totals over the sessions a filter matches.</summary>
+internal sealed record SessionTotalsView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    long Sessions,
+    long ErrorSessions,
+    long Traces,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd)
+{
+    public static SessionTotalsView Create(TimeWindow window, SessionTotals totals) => new(
+        window.From,
+        window.To,
+        totals.Sessions,
+        totals.ErrorSessions,
+        totals.Traces,
+        totals.InputTokens,
+        totals.OutputTokens,
+        totals.CostUsd);
+}
+
+/// <summary>One trace of a session, with what was asked and answered in it.</summary>
+internal sealed record SessionTurnView(TraceView Trace, string? Asked, string? Answered);
+
+internal sealed record SessionTurnsView(SessionView Session, IReadOnlyList<SessionTurnView> Turns, string? NextCursor)
+{
+    public static SessionTurnsView Create(SessionTurns session) => new(
+        SessionView.From(session.Session),
+        [.. session.Turns.Select(t => new SessionTurnView(TraceView.From(t.Trace), t.Asked, t.Answered))],
+        session.Next?.Encode());
+}
+
 /// <summary>Totals over the traces a filter matches (docs/decisions/0023).</summary>
 internal sealed record TraceTotalsView(
     DateTimeOffset From,
@@ -445,6 +506,12 @@ internal sealed record ModelSwapRequest(TimeWindow Window, string TargetProvider
 /// <summary>A parsed trace-list request.</summary>
 internal sealed record TraceListRequest(TraceFilter Filter, TraceOrder Order, TraceCursor? After, int Limit);
 
+/// <summary>A valid session list request.</summary>
+internal sealed record SessionListRequest(SessionFilter Filter, SessionOrder Order, SessionCursor? After, int Limit);
+
+/// <summary>A valid request for one session's turns.</summary>
+internal sealed record SessionTurnsRequest(string SessionRef, TimeWindow Window, TraceCursor? After);
+
 /// <summary>A parsed export request (decision 0031).</summary>
 internal sealed record ExportRequest(TraceFilter Filter, TraceCursor? After, bool Content);
 
@@ -588,6 +655,103 @@ internal static class QueryInput
             MinDuration = minDuration,
             MinCostUsd = minCost,
         };
+        return null;
+    }
+
+    public static IResult? SessionList(IQueryCollection query, DateTimeOffset now, out SessionListRequest request)
+    {
+        request = null!;
+        if (Sessions(query, now, out var filter) is { } filterError)
+        {
+            return filterError;
+        }
+
+        if (SessionSort(query, out var order) is { } orderError)
+        {
+            return orderError;
+        }
+
+        if (Limit(query, out var limit) is { } limitError)
+        {
+            return limitError;
+        }
+
+        if (Single(query, "cursor", out var text) is { } cursorError)
+        {
+            return cursorError;
+        }
+
+        SessionCursor? after = null;
+        if (text is not null)
+        {
+            if (!SessionCursor.TryDecode(text, out var cursor))
+            {
+                return Invalid("cursor", "Use the nextCursor of a previous page.");
+            }
+
+            if (order != SessionOrder.Recent)
+            {
+                return Invalid("cursor", "Only the most recent first order has further pages; a sorted list is the top of its window.");
+            }
+
+            after = cursor;
+        }
+
+        request = new SessionListRequest(filter, order, after, limit);
+        return null;
+    }
+
+    /// <summary>The filter parameters that the session list and the session totals share.</summary>
+    public static IResult? Sessions(IQueryCollection query, DateTimeOffset now, out SessionFilter filter)
+    {
+        filter = null!;
+        if (Window(query, now, out var window) is { } windowError)
+        {
+            return windowError;
+        }
+
+        if (Status(query, out var status) is { } statusError)
+        {
+            return statusError;
+        }
+
+        if (Text(query, "user", MaxTextLength, out var userRef) is { } userError)
+        {
+            return userError;
+        }
+
+        filter = new SessionFilter { Window = window, Status = status, UserRef = userRef };
+        return null;
+    }
+
+    /// <summary>
+    /// The session, window and page of one session's turns. Without a window it is
+    /// the longest one, so the whole conversation is there.
+    /// </summary>
+    public static IResult? SessionTurns(IQueryCollection query, DateTimeOffset now, out SessionTurnsRequest request)
+    {
+        request = null!;
+        if (Text(query, "session", MaxTextLength, out var sessionRef) is { } sessionError)
+        {
+            return sessionError;
+        }
+
+        if (sessionRef is null)
+        {
+            return Invalid("session", "Name the session, as the session list returns it.");
+        }
+
+        if (Window(query, now, out var window, TimeWindow.MaxLength) is { } windowError)
+        {
+            return windowError;
+        }
+
+        if (Cursor(query, out var after) is { } cursorError)
+        {
+            return cursorError;
+        }
+
+        request = new SessionTurnsRequest(sessionRef, window, after);
         return null;
     }
 
@@ -840,6 +1004,29 @@ internal static class QueryInput
                 return null;
             default:
                 return Invalid("sort", "Use newest, slowest or costliest.");
+        }
+    }
+
+    private static IResult? SessionSort(IQueryCollection query, out SessionOrder order)
+    {
+        order = SessionOrder.Recent;
+        if (Single(query, "sort", out var text) is { } error)
+        {
+            return error;
+        }
+
+        switch (text)
+        {
+            case null or "recent":
+                return null;
+            case "busiest":
+                order = SessionOrder.Busiest;
+                return null;
+            case "costliest":
+                order = SessionOrder.Costliest;
+                return null;
+            default:
+                return Invalid("sort", "Use recent, busiest or costliest.");
         }
     }
 
