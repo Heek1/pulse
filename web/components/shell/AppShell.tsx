@@ -37,6 +37,7 @@ function ProjectNav({ projectId }: { projectId: string }) {
 
   const items = [
     { href: `/projects/${projectId}/traces`, label: "Traces" },
+    { href: `/projects/${projectId}/sessions`, label: "Sessions" },
     { href: `/projects/${projectId}/models`, label: "Models" },
     { href: `/projects/${projectId}/prompts`, label: "Prompts" },
     { href: `/projects/${projectId}/ask`, label: "Ask" },
