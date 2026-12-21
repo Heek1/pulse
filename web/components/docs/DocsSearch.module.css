@@ -50,9 +50,15 @@
   font-size: var(--text-xs);
 }
 
-/* A result's name and what it belongs to on one line, the words around the match under them. */
-.option {
+/*
+ * A result's name and what it belongs to on one line, the words around the
+ * match under them. Inside the palette's option, not on it: which of two
+ * stylesheets wins on one element depends on the order they load in.
+ */
+.result {
   display: grid;
+  flex: 1;
+  min-width: 0;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 2px var(--space-4);
@@ -84,7 +90,7 @@
   -webkit-line-clamp: 2;
 }
 
-.option mark {
+.result mark {
   background: none;
   color: var(--mint);
 }
@@ -110,7 +116,7 @@
 }
 
 @media (forced-colors: active) {
-  .option mark {
+  .result mark {
     color: Highlight;
   }
 }
