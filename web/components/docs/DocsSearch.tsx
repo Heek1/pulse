@@ -165,7 +165,7 @@ export function DocsSearch() {
                     role="option"
                     aria-selected={at === activeIndex}
                     data-index={at}
-                    className={`${palette.option} ${styles.option}`}
+                    className={palette.option}
                     onPointerMove={() => {
                       if (at !== activeIndex) {
                         setActive(at);
@@ -173,17 +173,19 @@ export function DocsSearch() {
                     }}
                     onClick={(event) => go(hit, event.metaKey || event.ctrlKey)}
                   >
-                    <span className={styles.name}>
-                      <Pieces pieces={name} />
-                    </span>
-                    <span className={styles.of}>
-                      <Pieces pieces={of} />
-                    </span>
-                    {hit.snippet.length > 0 && (
-                      <span className={styles.snippet}>
-                        <Pieces pieces={hit.snippet} />
+                    <span className={styles.result}>
+                      <span className={styles.name}>
+                        <Pieces pieces={name} />
                       </span>
-                    )}
+                      <span className={styles.of}>
+                        <Pieces pieces={of} />
+                      </span>
+                      {hit.snippet.length > 0 && (
+                        <span className={styles.snippet}>
+                          <Pieces pieces={hit.snippet} />
+                        </span>
+                      )}
+                    </span>
                   </div>
                 );
               })}
