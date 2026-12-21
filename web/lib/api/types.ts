@@ -211,6 +211,80 @@ export interface TraceTotals {
   p95Ms: number | null;
 }
 
+/** The traces that share a session ref, totalled over the window asked for (docs/decisions/0049). */
+export interface Session {
+  sessionRef: string;
+  /** The user of its latest trace that names one. */
+  userRef: string | null;
+  startedAt: string;
+  /** When its last trace ended. */
+  endedAt: string;
+  durationMs: number;
+  traces: number;
+  errorTraces: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface SessionList {
+  items: Session[];
+  nextCursor: string | null;
+}
+
+/** The order of a session list: only `recent` (latest activity first) has further pages. */
+export type SessionSort = "recent" | "busiest" | "costliest";
+
+/** Which sessions to read; the same filters total them. */
+export interface SessionFilterQuery {
+  from?: string;
+  to?: string;
+  /** `error` for sessions with a failed trace, `ok` for those without one. */
+  status?: SpanStatus;
+  user?: string;
+}
+
+export interface SessionQuery extends SessionFilterQuery {
+  sort?: SessionSort;
+  limit?: number;
+  cursor?: string;
+}
+
+/** Totals over the sessions a filter matches. */
+export interface SessionTotals {
+  from: string;
+  to: string;
+  sessions: number;
+  errorSessions: number;
+  traces: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+/** One trace of a session, with what was asked and answered in it, up to 2,000 characters each. */
+export interface SessionTurn {
+  trace: Trace;
+  /** Null when no content was captured, it was cut short, or it holds no plain text. */
+  asked: string | null;
+  answered: string | null;
+}
+
+/** A session as a conversation: its totals and a page of its traces, oldest first. */
+export interface SessionTurns {
+  session: Session;
+  turns: SessionTurn[];
+  nextCursor: string | null;
+}
+
+export interface SessionTurnsQuery {
+  session: string;
+  /** Without a window it covers the last 92 days, so the conversation is whole. */
+  from?: string;
+  to?: string;
+  cursor?: string;
+}
+
 export interface Span {
   spanId: string;
   parentSpanId: string | null;
