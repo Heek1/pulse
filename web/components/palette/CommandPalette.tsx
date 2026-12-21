@@ -8,9 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent,
 } from "react";
 import { useApi } from "@/components/providers/ApiProvider";
 import type { ProjectContext } from "@/components/providers/MeProvider";
@@ -21,18 +19,8 @@ import { plural, shortId } from "@/lib/format";
 import { traceIdHref } from "@/lib/traceFilters";
 import { useQuery } from "@/lib/useQuery";
 import styles from "./CommandPalette.module.css";
-
-const noChanges = () => () => {};
-const onApple = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
-
-function SearchIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-      <circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="m10.5 10.5 3.25 3.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
+import { SearchIcon } from "./SearchIcon";
+import { moveSelection, useSearchDialog } from "./useSearchDialog";
 
 interface CommandPaletteProps {
   me: Me;
@@ -49,12 +37,13 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
   const api = useApi();
   const router = useRouter();
   const pathname = usePathname();
-  const apple = useSyncExternalStore(noChanges, onApple, () => false);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const { open, show, close, dialogRef, dialogHandlers, apple } = useSearchDialog(() => {
+    setQuery("");
+    setActive(0);
+  });
   const listId = useId();
 
   // The price list names the models a question can mention; it is read while the palette is open.
@@ -99,52 +88,10 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
   }, [results, searching]);
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") {
-        return;
-      }
-
-      // Another dialog (a key shown once, say) keeps the keyboard.
-      const other = document.querySelector("dialog[open]");
-      if (other !== null && other !== dialogRef.current) {
-        return;
-      }
-
-      event.preventDefault();
-      setQuery("");
-      setActive(0);
-      setOpen((wasOpen) => !wasOpen);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  useEffect(() => {
     if (open && activeIndex >= 0) {
       listRef.current?.querySelector(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
     }
   }, [open, activeIndex]);
-
-  const show = () => {
-    setQuery("");
-    setActive(0);
-    setOpen(true);
-  };
-
-  const close = () => setOpen(false);
 
   const run = (command: Command | undefined, newTab: boolean) => {
     if (command === undefined) {
@@ -170,43 +117,13 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
   };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    const count = results.length;
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        if (count > 0) {
-          setActive((activeIndex + 1) % count);
-        }
-
-        break;
-      case "ArrowUp":
-        event.preventDefault();
-        if (count > 0) {
-          setActive((activeIndex - 1 + count) % count);
-        }
-
-        break;
-      case "PageDown":
-        event.preventDefault();
-        setActive(Math.min(count - 1, activeIndex + 5));
-        break;
-      case "PageUp":
-        event.preventDefault();
-        setActive(Math.max(0, activeIndex - 5));
-        break;
-      case "Enter":
-        event.preventDefault();
-        run(results[activeIndex], event.metaKey || event.ctrlKey);
-        break;
-      default:
-        break;
-    }
-  };
-
-  const onBackdrop = (event: MouseEvent<HTMLDialogElement>) => {
-    // A click on the backdrop lands on the dialog element itself.
-    if (event.target === dialogRef.current) {
-      close();
+    const next = moveSelection(event.key, activeIndex, results.length);
+    if (next !== null) {
+      event.preventDefault();
+      setActive(next);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      run(results[activeIndex], event.metaKey || event.ctrlKey);
     }
   };
 
@@ -235,12 +152,7 @@ export function CommandPalette({ me, current }: CommandPaletteProps) {
         ref={dialogRef}
         className={styles.dialog}
         aria-label="Jump to"
-        onClose={close}
-        onCancel={(event) => {
-          event.preventDefault();
-          close();
-        }}
-        onClick={onBackdrop}
+        {...dialogHandlers}
       >
         {open && (
           <div className={styles.body}>
