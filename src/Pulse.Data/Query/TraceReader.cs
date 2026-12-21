@@ -79,7 +79,8 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
     /// <summary>Dashboard queries give up rather than hold a connection for long.</summary>
     private const int CommandTimeoutSeconds = 15;
 
-    private const string SummaryColumns =
+    /// <summary>What <see cref="ReadSummary"/> reads, in its order.</summary>
+    internal const string SummaryColumns =
         "t.trace_id, t.name, t.started_at, t.ended_at, t.status, t.user_ref, t.session_ref, t.tags, " +
         "t.span_count, t.error_count, t.input_tokens, t.output_tokens, t.total_cost_usd";
 
@@ -424,7 +425,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             .Replace("_", @"\_", StringComparison.Ordinal);
     }
 
-    private static TraceSummary ReadSummary(NpgsqlDataReader reader, IReadOnlyList<string> models) => new(
+    internal static TraceSummary ReadSummary(NpgsqlDataReader reader, IReadOnlyList<string> models) => new(
         reader.GetGuid(0),
         reader.IsDBNull(1) ? null : reader.GetString(1),
         Utc(reader.GetFieldValue<DateTime>(2)),

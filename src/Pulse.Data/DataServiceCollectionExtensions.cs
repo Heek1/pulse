@@ -96,6 +96,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<LivePublisher>();
         services.TryAddSingleton<TraceReader>();
         services.TryAddSingleton<TraceExporter>();
+        services.TryAddSingleton<SessionReader>();
         services.TryAddSingleton<ModelMetricsReader>();
         services.TryAddSingleton<PrivacyMetricsReader>();
         services.TryAddSingleton<PromptMetricsReader>();
