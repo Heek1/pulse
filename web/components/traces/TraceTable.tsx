@@ -1,14 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useRef, type MouseEvent } from "react";
 import { Table } from "@/components/ui/Page";
 import type { Trace } from "@/lib/api/types";
 import { formatAgo, formatCost, formatCount, formatDateTime, formatDuration } from "@/lib/format";
-import { withBasePath } from "@/lib/demo/mode";
 import { traceHref } from "@/lib/traceFilters";
-import { useHotkeys } from "@/lib/useHotkeys";
+import { useRowLinks } from "@/lib/useRowLinks";
 import { ModelList, TraceStatus } from "./Labels";
 import styles from "./TraceTable.module.css";
 
@@ -23,47 +20,8 @@ interface TraceTableProps {
   stale: boolean;
 }
 
-/** Moves focus to the next or previous row's link; from outside the table, to the first row. */
-function moveFocus(container: HTMLElement | null, step: 1 | -1) {
-  const links = [...(container?.querySelectorAll<HTMLAnchorElement>("a[data-row-link]") ?? [])];
-  if (links.length === 0) {
-    return;
-  }
-
-  const index = links.findIndex((link) => link === document.activeElement);
-  const next = index === -1 ? (step === 1 ? 0 : links.length - 1) : Math.min(Math.max(index + step, 0), links.length - 1);
-  links[next]?.focus();
-  links[next]?.closest("tr")?.scrollIntoView({ block: "nearest" });
-}
-
 export function TraceTable({ projectId, traces, now, added, stale }: TraceTableProps) {
-  const router = useRouter();
-  const container = useRef<HTMLDivElement>(null);
-
-  useHotkeys({
-    j: (event) => {
-      event.preventDefault();
-      moveFocus(container.current, 1);
-    },
-    k: (event) => {
-      event.preventDefault();
-      moveFocus(container.current, -1);
-    },
-  });
-
-  // The whole row opens the trace; the link in it stays the accessible way there.
-  function openRow(event: MouseEvent<HTMLTableRowElement>, href: string) {
-    const target = event.target as HTMLElement;
-    if (target.closest("a, button") || window.getSelection()?.toString()) {
-      return;
-    }
-
-    if (event.metaKey || event.ctrlKey) {
-      window.open(withBasePath(href), "_blank", "noopener");
-    } else {
-      router.push(href);
-    }
-  }
+  const { container, openRow } = useRowLinks();
 
   return (
     <div ref={container} className={stale ? styles.stale : undefined} aria-busy={stale || undefined}>
