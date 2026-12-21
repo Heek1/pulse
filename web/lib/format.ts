@@ -127,6 +127,13 @@ export function formatDateTime(iso: string, locale?: string, timeZone?: string):
   }).format(new Date(iso));
 }
 
+/** A time of day to the second: "12:00:05". */
+export function formatTime(iso: string, locale?: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat(locale ?? "en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone }).format(
+    new Date(iso),
+  );
+}
+
 /** The first characters of a hex id, enough to tell traces apart at a glance. */
 export function shortId(id: string, length = 8): string {
   return id.slice(0, length);

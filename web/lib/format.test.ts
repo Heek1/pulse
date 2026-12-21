@@ -6,6 +6,7 @@ import {
   formatCount,
   formatDate,
   formatDateTime,
+  formatTime,
   formatDuration,
   formatWhole,
   plural,
@@ -69,6 +70,7 @@ describe("dates", () => {
   it("formats in the given zone", () => {
     expect(formatDate("2026-12-02T23:30:00Z", "en-GB", "UTC")).toBe("2 Dec 2026");
     expect(formatDateTime("2026-12-02T12:00:05Z", "en-GB", "UTC")).toBe("2 Dec 2026, 12:00:05");
+    expect(formatTime("2026-12-02T00:00:05Z", "en-GB", "UTC")).toBe("00:00:05");
   });
 });
 
