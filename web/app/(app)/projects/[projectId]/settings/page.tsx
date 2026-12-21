@@ -431,7 +431,7 @@ function ProviderKeysSection({ projectId, owner }: { projectId: string; owner: b
                   {owner && (
                     <td className={styles.actionCell}>
                       <div className={styles.rowActions}>
-                        <Button variant="ghost" size="sm" onClick={() => setEditing(provider)} aria-label={`${key ? "Replace" : "Add"} the ${providerLabel(provider)} key`}>
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(provider)} aria-label={key ? `Replace the ${providerLabel(provider)} key` : `Add key for ${providerLabel(provider)}`}>
                           {key ? "Replace" : "Add key"}
                         </Button>
                         {key && (
