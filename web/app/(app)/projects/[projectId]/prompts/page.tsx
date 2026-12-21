@@ -428,7 +428,7 @@ function Versions({
                     <Link
                       className={styles.traces}
                       href={tracesHref(projectId, { range, prompt: prompt.name, promptVersion: v.version })}
-                      aria-label={`Traces with ${versionName(v.version)} of ${prompt.name}`}
+                      aria-label={`Open traces with ${versionName(v.version)} of ${prompt.name}`}
                     >
                       Open traces
                     </Link>
