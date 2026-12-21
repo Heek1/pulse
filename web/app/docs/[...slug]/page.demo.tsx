@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { DocsShell, pageName } from "@/components/docs/DocsShell";
+import { DocsShell } from "@/components/docs/DocsShell";
 import { Markdown } from "@/components/docs/Markdown";
-import { findPage, pageHref, pages, readRepositoryFile, SITE_URL } from "@/lib/docs/catalog";
+import { findPage, pageHref, pageName, pages, readRepositoryFile, SITE_URL } from "@/lib/docs/catalog";
 import { parseMarkdown, plainText } from "@/lib/docs/markdown";
 
 /** Only the catalog's pages exist; the export builds each one. */

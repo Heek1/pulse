@@ -218,6 +218,15 @@ export function pages(): readonly DocsPage[] {
   return [...SECTIONS.flatMap((section) => section.pages), ...decisions()];
 }
 
+export function isDecision(page: DocsPage): page is Decision {
+  return "number" in page;
+}
+
+/** A page's name where it is listed: decisions keep their number. */
+export function pageName(page: DocsPage): string {
+  return isDecision(page) ? `${page.number}. ${page.title}` : page.title;
+}
+
 export function findPage(slug: string): DocsPage | undefined {
   return pages().find((page) => page.slug === slug);
 }
@@ -229,7 +238,7 @@ export function sectionOf(page: DocsPage): string {
 
 /** The pages before and after this one: guides lead to guides, decisions to decisions. */
 export function neighbours(page: DocsPage): { readonly previous?: DocsPage; readonly next?: DocsPage } {
-  const list: readonly DocsPage[] = "number" in page ? decisions() : SECTIONS.flatMap((section) => section.pages);
+  const list: readonly DocsPage[] = isDecision(page) ? decisions() : SECTIONS.flatMap((section) => section.pages);
   const at = list.indexOf(page);
   return { previous: at > 0 ? list[at - 1] : undefined, next: list[at + 1] };
 }
