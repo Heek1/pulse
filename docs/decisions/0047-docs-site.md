@@ -74,4 +74,5 @@ runtime dependencies to three packages and its components its own (decision
 - The reader is a few hundred lines of our own code, kept honest by its unit
   tests and the corpus test.
 - There is no search box at first. The navigation, the decision index and the
-  browser's own find cover a site of this size.
+  browser's own find cover a site of this size. (It outgrew them, and got one
+  in [decision 0050](0050-docs-search.md).)
