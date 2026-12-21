@@ -183,7 +183,7 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
   await test.step("an owner adds a provider key for Replay", async () => {
     await project.getByRole("link", { name: "Settings" }).click();
     const keys = page.getByRole("region", { name: "Provider keys" });
-    await keys.getByRole("button", { name: "Add the OpenAI key" }).click();
+    await keys.getByRole("button", { name: "Add key for OpenAI" }).click();
     const adding = page.getByRole("dialog", { name: "Add OpenAI key" });
     // A made-up key: Pulse only encrypts and stores it, and nothing here calls OpenAI.
     await adding.getByLabel("OpenAI API key").fill(`e2e-${"k".repeat(24)}`);
