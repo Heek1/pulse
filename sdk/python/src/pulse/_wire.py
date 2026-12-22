@@ -81,6 +81,8 @@ def to_json(value: Any, depth: int = 0) -> Any:  # noqa: PLR0911 - one return pe
 class Masking(Protocol):
     """Privacy Shield, as content capture sees it."""
 
+    def mask(self, text: str, counts: MutableMapping[str, Any]) -> str: ...
+
     def mask_tree(self, value: Any, counts: MutableMapping[str, Any]) -> Any: ...
 
 
@@ -100,24 +102,27 @@ def content(value: Any, masking: Masking | None = None, counts: MutableMapping[s
     tally = counts if counts is not None else {}
     if size <= MAX_CONTENT_BYTES:
         return masking.mask_tree(copy, tally) if masking is not None else copy
-    preview = _masked_preview(encoded, masking, tally) if masking is not None else encoded[:_PREVIEW_CHARS]
+    preview = masked_start(encoded, _PREVIEW_CHARS, masking, tally)[:_PREVIEW_CHARS]
     return {"pulseTruncated": True, "originalBytes": size, "preview": preview}
 
 
-def _masked_preview(encoded: str, masking: Masking, counts: MutableMapping[str, Any]) -> str:
+def masked_start(value: str, length: int, masking: Masking | None, counts: MutableMapping[str, Any]) -> str:
     """
-    Masks only as much text as the preview needs. A value cut off at the end of the masked
-    window is not detected, so the window grows until that unmasked tail lies beyond the
-    preview, even after masking has shortened the text in front of it.
+    The start of ``value``, masked: at least its first ``length`` characters, or all of it.
+    Only as much is masked as that needs, however long ``value`` is. A value cut off at the
+    end of the masked window is not detected, so the window grows until that unmasked tail
+    lies beyond ``length``, even after masking has shortened the text in front of it.
     """
+    if masking is None:
+        return value
     window = 16 * 1024
     while True:
         scratch: dict[str, Any] = {}
-        masked = masking.mask_tree(encoded[:window], scratch)
-        if window >= len(encoded) or len(masked) - _LONGEST_MASKED_VALUE >= _PREVIEW_CHARS:
+        masked = masking.mask(value[:window], scratch)
+        if window >= len(value) or len(masked) - _LONGEST_MASKED_VALUE >= length:
             for key, count in scratch.items():
                 counts[key] = counts.get(key, 0) + count
-            return str(masked)[:_PREVIEW_CHARS]
+            return masked
         window *= 2
 
 
