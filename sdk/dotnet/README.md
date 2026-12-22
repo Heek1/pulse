@@ -145,6 +145,38 @@ using (PulseSdk.Prompt("answer_ticket", "4"))
   the filled-in prompt. Design notes:
   [decision 0048](../../docs/decisions/0048-prompt-versions.md).
 
+## User feedback
+
+Tell Pulse what your users thought of an answer, and the dashboard shows it on
+the trace and in its session, and compares the versions of a prompt by it. Hand
+out the trace's id with the answer, and send it back with the click:
+
+```csharp
+app.MapPost("/chat", (Question question) =>
+    PulseSdk.TraceAsync("support_chat", async _ =>
+        new Reply(await AskAsync(question.Message), PulseSdk.CurrentTraceId)));
+
+app.MapPost("/chat/feedback", (Click click) => // called by the thumbs under the answer
+{
+    PulseSdk.Feedback(click.TraceId, click.Helpful ? FeedbackRating.Up : FeedbackRating.Down, click.Comment);
+    return Results.NoContent();
+});
+```
+
+- A trace has one feedback: sending another replaces it, and
+  `FeedbackRating.None` takes it back, as when somebody presses a pressed
+  button. Feedback may arrive before its trace does.
+- `PulseSdk.CurrentTraceId` is `null` outside a trace and in one that is not
+  recorded (sampled out, or Pulse is off), and feedback for `null` does nothing.
+- A comment is masked by Privacy Shield, cut to 2,000 characters, and left out
+  when content capture is off. The rating is sent either way.
+- Feedback goes out in the background with the same retries as spans. A value
+  Pulse cannot use, such as a trace id somebody made up, is a warning in the
+  log; the call never throws.
+- The clicks come from your users, so give your own endpoint the login check
+  and the rate limit the rest of your app has. Design notes:
+  [decision 0051](../../docs/decisions/0051-user-feedback.md).
+
 ## Guarantees
 
 - **Never breaks your app.** SDK errors are caught and reported as warnings
@@ -264,10 +296,11 @@ catch (BudgetExceededException error)
 
 ## Keep the key on the server
 
-A Pulse API key can only send spans to its project and read that project's
-Budget Guard state, but anyone who holds it can do both. Keep it in your
-server's configuration, never in a desktop or mobile app you ship to users. If
-a key leaks, revoke it in the project's settings: Pulse refuses it at once.
+A Pulse API key can only send spans and user feedback to its project and read
+that project's Budget Guard state, but anyone who holds it can do so. Keep it
+in your server's configuration, never in a desktop or mobile app you ship to
+users. If a key leaks, revoke it in the project's settings: Pulse refuses it at
+once.
 
 ## Configuration
 
