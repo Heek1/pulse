@@ -148,7 +148,22 @@ export interface Trace {
   outputTokens: number;
   costUsd: number;
   models: string[];
+  /** What a person thought of the answer, or null when nobody rated it (docs/decisions/0051). */
+  feedback: Feedback | null;
 }
+
+/** A thumbs up or a thumbs down. */
+export type Rating = "up" | "down";
+
+export interface Feedback {
+  rating: Rating;
+  /** What they wrote with it, or null. */
+  comment: string | null;
+  ratedAt: string;
+}
+
+/** Which rated traces to list: by rating, any rated ones, or those rated with a comment. */
+export type FeedbackFilter = Rating | "any" | "comment";
 
 export interface TraceList {
   items: Trace[];
@@ -175,6 +190,7 @@ export interface TraceFilterQuery {
   name?: string;
   minDurationMs?: number;
   minCostUsd?: number;
+  feedback?: FeedbackFilter;
 }
 
 export interface TraceQuery extends TraceFilterQuery {
@@ -225,6 +241,9 @@ export interface Session {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** Its traces that a person rated up, and down. */
+  ratedUp: number;
+  ratedDown: number;
 }
 
 export interface SessionList {
@@ -439,6 +458,25 @@ export interface PrivacyMetrics {
   spanNames: PrivacySpanName[];
 }
 
+/** Ratings of the traces that started in one bucket. */
+export interface FeedbackPoint {
+  at: string;
+  up: number;
+  down: number;
+}
+
+/** How people rated the answers of a window, by when each was given; only buckets with ratings are listed. */
+export interface FeedbackMetrics {
+  from: string;
+  to: string;
+  interval: MetricsInterval;
+  up: number;
+  down: number;
+  /** Ratings that came with a comment. */
+  comments: number;
+  series: FeedbackPoint[];
+}
+
 /** Which prompts to list: a window, 7 days before `to` by default. */
 export interface PromptQuery {
   from?: string;
@@ -527,6 +565,14 @@ export interface PromptReport {
   prompt: PromptSummary;
   series: PromptSeries[];
   evals: PromptEval[];
+  /** How people rated the traces that called each version; a version nobody rated is left out. */
+  ratings: PromptRating[];
+}
+
+export interface PromptRating {
+  version: string | null;
+  up: number;
+  down: number;
 }
 
 /** A model's price, in USD per million tokens. */

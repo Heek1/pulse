@@ -160,6 +160,10 @@ describe("listing traces", () => {
       [{ user: sample[0]!.userRef! }, (t) => t.userRef === sample[0]!.userRef],
       [{ session: withSession.sessionRef! }, (t) => t.sessionRef === withSession.sessionRef],
       [{ name: "REFUND" }, (t) => t.name === "refund_request"],
+      [{ feedback: "up" }, (t) => t.feedback?.rating === "up"],
+      [{ feedback: "down" }, (t) => t.feedback?.rating === "down"],
+      [{ feedback: "any" }, (t) => t.feedback !== null],
+      [{ feedback: "comment" }, (t) => (t.feedback?.comment ?? "") !== ""],
     ];
 
     for (const [filter, holds] of cases) {
@@ -366,7 +370,13 @@ describe("sessions", () => {
       inputTokens: own.reduce((sum, t) => sum + t.inputTokens, 0),
       outputTokens: own.reduce((sum, t) => sum + t.outputTokens, 0),
       costUsd: expect.closeTo(own.reduce((sum, t) => sum + t.costUsd, 0), 8),
+      ratedUp: own.filter((t) => t.feedback?.rating === "up").length,
+      ratedDown: own.filter((t) => t.feedback?.rating === "down").length,
     });
+    const rated = (rating: "up" | "down") => traces.filter((t) => t.feedback?.rating === rating).length;
+    expect(rated("up")).toBeGreaterThan(0);
+    expect(sessions.reduce((sum, s) => sum + s.ratedUp, 0)).toBe(rated("up"));
+    expect(sessions.reduce((sum, s) => sum + s.ratedDown, 0)).toBe(rated("down"));
   });
 
   it("page without repeating or skipping one", async () => {
@@ -489,6 +499,7 @@ describe("exporting traces", () => {
       "inputTokens",
       "outputTokens",
       "costUsd",
+      "feedback",
       "spans",
     ]);
     expect(first).toMatchObject({ startedAt: trace.startedAt, status: trace.status, costUsd: trace.costUsd });
@@ -506,6 +517,18 @@ describe("exporting traces", () => {
     const spans = lines.flatMap((line) => line.spans as Record<string, unknown>[]);
     expect(spans.some((span) => "input" in span || "output" in span)).toBe(false);
     expect(spans.some((span) => span.model !== null)).toBe(true);
+  });
+
+  it("writes what people thought of the answers, and their comments only with the content", async () => {
+    const query = { from: iso(NOW - 6 * HOUR_MS), feedback: "comment" as const };
+    const listed = (await api.traces(P, { ...query, limit: 100 })).items;
+    const [withContent, without] = await Promise.all(
+      [true, false].map(async (content) => (await linesOf((await api.exportTraces(P, { ...query, content })).file)).map((line) => line.feedback)),
+    );
+
+    expect(listed.length).toBeGreaterThan(0);
+    expect(withContent).toEqual(listed.map((t) => t.feedback).reverse());
+    expect(without).toEqual(listed.map((t) => ({ rating: t.feedback!.rating, ratedAt: t.feedback!.ratedAt })).reverse());
   });
 
   it("stops at 10,000 traces with a line to continue from", async () => {
@@ -660,6 +683,59 @@ describe("privacy metrics", () => {
   });
 });
 
+describe("ratings", () => {
+  const day = { from: iso(Date.UTC(2026, 11, 1)), to: iso(Date.UTC(2026, 11, 2)) };
+
+  it("counts the ratings of the window's traces, and the series and the list agree", async () => {
+    const hourly = await api.feedbackMetrics(P, day);
+    const rated = await allPages({ ...day, feedback: "any", limit: 100 });
+
+    expect(hourly).toMatchObject({ ...day, interval: "1h" });
+    expect(hourly.up).toBe(rated.filter((t) => t.feedback!.rating === "up").length);
+    expect(hourly.down).toBe(rated.filter((t) => t.feedback!.rating === "down").length);
+    expect(hourly.comments).toBe(rated.filter((t) => t.feedback!.comment !== null).length);
+    expect(hourly.up).toBeGreaterThan(hourly.down);
+    expect(hourly.comments).toBeGreaterThan(0);
+    for (const point of hourly.series) {
+      const inHour = rated.filter((t) => Math.floor(Date.parse(t.startedAt) / HOUR_MS) * HOUR_MS === Date.parse(point.at));
+      expect(point.up + point.down).toBe(inHour.length);
+      expect(point.up + point.down).toBeGreaterThan(0);
+    }
+
+    const daily = await api.feedbackMetrics(P, { ...day, interval: "1d" });
+    expect(daily.series).toEqual([{ at: day.from, up: hourly.up, down: hourly.down }]);
+    // Read again, from the hours already counted.
+    expect(await api.feedbackMetrics(P, day)).toEqual(hourly);
+  });
+
+  it("shows a rating once the customer has clicked, seconds to minutes after the answer", async () => {
+    const [rated] = (await api.traces(P, { ...day, feedback: "any", limit: 1 })).items;
+    const clicked = Date.parse(rated!.feedback!.ratedAt);
+    expect(clicked).toBeGreaterThan(Date.parse(rated!.endedAt!));
+
+    let now = clicked - 1;
+    const early = createDemoApi({ now: () => now });
+    const window = { from: rated!.startedAt, to: iso(Date.parse(rated!.startedAt) + 1) };
+    expect((await early.trace(P, rated!.traceId)).trace.feedback).toBeNull();
+    expect((await early.traces(P, { ...window, feedback: "any" })).items).toEqual([]);
+    now = clicked;
+    expect((await early.trace(P, rated!.traceId)).trace).toEqual(rated);
+    expect((await early.traces(P, { ...window, feedback: "any" })).items).toEqual([rated]);
+  });
+
+  it("covers the last 7 days unless told otherwise, and refuses what the API refuses", async () => {
+    const week = await api.feedbackMetrics(P, {});
+    expect(Date.parse(week.to) - Date.parse(week.from)).toBe(7 * DAY_MS);
+    expect(Date.parse(week.series.at(-1)!.at)).toBeLessThanOrEqual(NOW);
+
+    expect((await failure(api.feedbackMetrics(P, { ...day, interval: "15m" }))).field("interval")).toBeDefined();
+    const month = { from: iso(NOW - 30 * DAY_MS), to: iso(NOW), interval: "1h" as const };
+    expect((await failure(api.feedbackMetrics(P, month))).field("interval")).toBeDefined();
+    expect((await failure(api.feedbackMetrics("other", day))).status).toBe(404);
+    expect((await failure(api.traces(P, { feedback: "maybe" as "any" }))).field("feedback")).toBeDefined();
+  });
+});
+
 describe("prompt versions", () => {
   /** The week before NOW: version 9 of support_reply, then 10 from its rollout on Tuesday at 14:00. */
   const week = { from: iso(NOW - 7 * DAY_MS), to: iso(NOW) };
@@ -736,7 +812,15 @@ describe("prompt versions", () => {
       }
     }
 
+    // The brief version comes sooner and people like it less.
+    expect(report.ratings.map((r) => r.version)).toEqual(["10", "9"]);
+    const share = ({ up, down }: { up: number; down: number }) => up / (up + down);
+    expect(share(report.ratings[0]!)).toBeLessThan(share(report.ratings[1]!));
+    const used = await allPages({ ...week, prompt: "support_reply", promptVersion: "10", feedback: "any", limit: 100 });
+    expect(report.ratings[0]!.up + report.ratings[0]!.down).toBe(used.length);
+
     const daily = await api.promptVersions(P, { name: "support_reply", interval: "1d" });
+    expect(daily.ratings).toEqual(report.ratings);
     expect(daily.prompt).toEqual(report.prompt);
     expect(daily.series[1]!.points.reduce((sum, p) => sum + p.costUsd, 0)).toBeCloseTo(report.prompt.versions[1]!.costUsd, 4);
   });
@@ -764,6 +848,7 @@ describe("prompt versions", () => {
     expect(report.prompt).toMatchObject({ name: "no_such_prompt", calls: 0, versionCount: 0, versions: [] });
     expect(report.series).toEqual([]);
     expect(report.evals).toEqual([]);
+    expect(report.ratings).toEqual([]);
 
     expect((await failure(api.promptVersions(P, { name: "" }))).field("name")).toBeDefined();
     expect((await failure(api.promptVersions(P, { name: "support_reply", interval: "5m" as "1h" }))).field("interval")).toBeDefined();

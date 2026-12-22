@@ -166,6 +166,19 @@ describe("createHttpApi", () => {
     ]);
   });
 
+  it("asks how people rated the answers, and for the rated traces", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const api = createHttpApi({ fetch });
+
+    await api.feedbackMetrics("p/1", { from: "2026-12-06T00:00:00Z", interval: "1d" });
+    await api.traces("p1", { feedback: "comment", limit: 5 });
+
+    expect(calls.map((c) => c.url)).toEqual([
+      "/v1/projects/p%2F1/metrics/feedback?from=2026-12-06T00%3A00%3A00Z&interval=1d",
+      "/v1/projects/p1/traces?feedback=comment&limit=5",
+    ]);
+  });
+
   it("lists and totals sessions, and reads one by its ref in the query", async () => {
     const { fetch, calls } = fakeFetch(() => json(200, {}));
     const api = createHttpApi({ fetch });
