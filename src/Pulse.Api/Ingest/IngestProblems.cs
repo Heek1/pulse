@@ -65,11 +65,11 @@ internal static class IngestProblems
     public static ProblemDetails UnsupportedMediaType(string detail) => Create(
         StatusCodes.Status415UnsupportedMediaType, "unsupported_media_type", "Unsupported media type.", detail);
 
-    public static ProblemDetails PayloadTooLarge() => Create(
+    public static ProblemDetails PayloadTooLarge(int maxBytes) => Create(
         StatusCodes.Status413PayloadTooLarge,
         "payload_too_large",
-        "Batch too large.",
-        string.Create(CultureInfo.InvariantCulture, $"A batch may be at most {Core.Ingest.IngestLimits.MaxBodyBytes / 1024} KiB, before and after decompression."));
+        "Request body too large.",
+        string.Create(CultureInfo.InvariantCulture, $"The body may be at most {maxBytes / 1024} KiB, before and after decompression."));
 
     public static ProblemDetails InvalidJson(string? path) => Create(
         StatusCodes.Status400BadRequest,
@@ -81,6 +81,14 @@ internal static class IngestProblems
 
     public static ProblemDetails InvalidGzip() => Create(
         StatusCodes.Status400BadRequest, "invalid_gzip", "Malformed request body.", "The body is not valid gzip.");
+
+    /// <summary>A well-formed body that breaks a rule: each field with its problems.</summary>
+    public static IResult Invalid(IEnumerable<KeyValuePair<string, string[]>> errors, string title, string detail) => TypedResults.ValidationProblem(
+        errors.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
+        detail: detail,
+        title: title,
+        type: DocsBase + "validation_failed",
+        extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "validation_failed" });
 
     public static ProblemDetails Unavailable() => Create(
         StatusCodes.Status503ServiceUnavailable,

@@ -51,7 +51,7 @@ internal static class OtlpEndpoint
                 "Send 'Content-Type: application/x-protobuf' or 'application/json'.", protobuf);
         }
 
-        if (!IngestEndpoint.TryGetEncoding(http.Request, out var gzip))
+        if (!IngestBody.TryGetEncoding(http.Request, out var gzip))
         {
             return Failure(http, StatusCodes.Status415UnsupportedMediaType, OtlpResponse.InvalidArgument,
                 "Supported 'Content-Encoding' values: gzip, identity.", protobuf);
