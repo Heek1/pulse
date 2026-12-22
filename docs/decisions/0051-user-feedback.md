@@ -69,8 +69,9 @@ With the click on the trace, three questions get an answer:
 
   The id is empty outside a trace and in one that is not recorded (sampled out,
   or Pulse is off), and feedback without an id does nothing. Feedback goes
-  through the SDK's background sender, after the spans queued before it, with
-  the same retries; it never blocks or raises.
+  through the SDK's background sender, in turn with the batches of spans and
+  with the same retries, so neither holds up the other; it never blocks or
+  raises.
 - **Where it shows:**
   - A trace, in lists, in detail, in a session's turns and in the export,
     carries `feedback`: its rating, comment and time.
