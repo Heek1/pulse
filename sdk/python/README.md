@@ -108,6 +108,38 @@ async def classify(ticket: str) -> str: ...
   the filled-in prompt. Design notes:
   [decision 0048](../../docs/decisions/0048-prompt-versions.md).
 
+## User feedback
+
+Tell Pulse what your users thought of an answer, and the dashboard shows it on
+the trace and in its session, and compares the versions of a prompt by it. Hand
+out the trace's id with the answer, and send it back with the click:
+
+```python
+@app.post("/chat")
+def chat(message: str) -> dict[str, str | None]:
+    with pulse.trace("support_chat"):
+        return {"answer": ask(message), "trace_id": pulse.current_trace_id()}
+
+
+@app.post("/chat/feedback")  # called by the thumbs under the answer
+def rate(helpful: bool, trace_id: str | None = None, comment: str | None = None) -> None:
+    pulse.feedback(trace_id, "up" if helpful else "down", comment=comment)
+```
+
+- A trace has one feedback: sending another replaces it, and `"none"` takes it
+  back, as when somebody presses a pressed button. Feedback may arrive before
+  its trace does.
+- `pulse.current_trace_id()` is `None` outside a trace and in one that is not
+  recorded (sampled out, or Pulse is off), and feedback for `None` does nothing.
+- A comment is masked by Privacy Shield, cut to 2,000 characters, and left out
+  when content capture is off. The rating is sent either way.
+- Feedback goes out in the background with the same retries as spans. A value
+  Pulse cannot use, such as a trace id somebody made up, is a warning in the
+  log; the call never raises.
+- The clicks come from your users, so give your own endpoint the login check
+  and the rate limit the rest of your app has. Design notes:
+  [decision 0051](../../docs/decisions/0051-user-feedback.md).
+
 ## Guarantees
 
 - **Never breaks your app.** SDK errors are caught and logged on the `pulse`
@@ -208,10 +240,10 @@ except pulse.BudgetExceeded as error:
 
 ## Keep the key on the server
 
-A Pulse API key can only send spans to its project and read that project's
-Budget Guard state, but anyone who holds it can do both. Keep it in your
-server's environment, never in a browser bundle or a mobile app. If a key
-leaks, revoke it in the project's settings: Pulse refuses it at once.
+A Pulse API key can only send spans and user feedback to its project and read
+that project's Budget Guard state, but anyone who holds it can do so. Keep it
+in your server's environment, never in a browser bundle or a mobile app. If a
+key leaks, revoke it in the project's settings: Pulse refuses it at once.
 
 ## Configuration
 
