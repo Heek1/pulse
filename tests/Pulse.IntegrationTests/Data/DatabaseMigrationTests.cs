@@ -60,6 +60,7 @@ public sealed class DatabaseMigrationTests(InfrastructureFixture infrastructure)
         [
             "organizations", "users", "memberships", "projects", "api_keys", "model_prices", "audit_entries", "audit_heads", "budgets",
             "traces", "spans", "rollups_minute", "privacy_rollups_hour", "prompt_rollups_hour", "evaluators", "eval_results",
+            "trace_feedback",
         ];
         expected.ShouldBeSubsetOf(tables);
     }

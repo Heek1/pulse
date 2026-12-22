@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Pulse.Core.Alerts;
 using Pulse.Core.Budgets;
+using Pulse.Core.Feedback;
 using Pulse.Core.Replay;
 using Pulse.Core.Retention;
 using Pulse.Data.Entities;
@@ -63,6 +64,9 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
     public DbSet<DeadLetter> DeadLetters => Set<DeadLetter>();
 
     public DbSet<DeadLetterOverflow> DeadLetterOverflows => Set<DeadLetterOverflow>();
+
+    /// <summary>What people thought of traces (decision 0051).</summary>
+    public DbSet<TraceFeedback> TraceFeedback => Set<TraceFeedback>();
 
     /// <summary>Checks a project runs on its model calls' replies (decision 0044).</summary>
     public DbSet<Evaluator> Evaluators => Set<Evaluator>();
@@ -225,6 +229,18 @@ public sealed class PulseDbContext(DbContextOptions<PulseDbContext> options) : D
             entity.HasKey(o => o.ProjectId);
             entity.Property(o => o.ProjectId).ValueGeneratedNever();
             entity.HasOne<Project>().WithOne().HasForeignKey<DeadLetterOverflow>(o => o.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TraceFeedback>(entity =>
+        {
+            entity.ToTable("trace_feedback", table => table.HasCheckConstraint("ck_trace_feedback_rating", "rating IN (0, 1)"));
+            entity.HasKey(f => new { f.ProjectId, f.TraceId });
+            // Reports read a project's storage days; the maintenance pass deletes by retention class and day.
+            entity.HasIndex(f => new { f.ProjectId, f.Day });
+            entity.HasIndex(f => new { f.RetentionDays, f.Day });
+            entity.Property(f => f.Rating).HasConversion<short>();
+            entity.Property(f => f.Comment).HasMaxLength(FeedbackRules.MaxCommentLength);
+            entity.HasOne<Project>().WithMany().HasForeignKey(f => f.ProjectId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ProviderKey>(entity =>
