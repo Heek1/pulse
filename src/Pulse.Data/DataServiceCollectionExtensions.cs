@@ -10,6 +10,7 @@ using Pulse.Data.ApiKeys;
 using Pulse.Data.Audit;
 using Pulse.Data.Budgets;
 using Pulse.Data.Evals;
+using Pulse.Data.Feedback;
 using Pulse.Data.Health;
 using Pulse.Data.Ingest;
 using Pulse.Data.Live;
@@ -115,6 +116,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddScoped<MembershipEditor>();
         services.TryAddSingleton<ProjectPurger>();
         services.TryAddSingleton<DeadLetterStore>();
+        services.TryAddSingleton<FeedbackStore>();
         services.TryAddScoped<AuditLog>();
 
         services.AddHealthChecks()

@@ -29,6 +29,13 @@ public sealed class TraceDayAssigner(IConnectionMultiplexer redis, RedisKeys key
         return result
         """;
 
+    /// <summary>The trace's assignment if it is still remembered, without making one.</summary>
+    public async Task<TraceAssignment?> FindAsync(Guid projectId, Guid traceId)
+    {
+        var value = await redis.GetDatabase().StringGetAsync(keys.TraceAssignment(projectId, traceId));
+        return value.IsNull ? null : TraceAssignment.Parse(value.ToString());
+    }
+
     /// <summary>Returns the assignment of each trace, proposing <c>Proposed</c> for traces seen for the first time.</summary>
     public async Task<Dictionary<(Guid ProjectId, Guid TraceId), TraceAssignment>> AssignAsync(
         IReadOnlyList<(Guid ProjectId, Guid TraceId, TraceAssignment Proposed)> traces)
