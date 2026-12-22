@@ -47,7 +47,7 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
       ["privacy", "Privacy Shield", ["pii", "personal data", "masked", "redacted", "gdpr", "emails"]],
       ["budget", "Budget Guard", ["spend", "limit", "forecast", "cost cap", "money", "downgrade", "block"]],
       ["alerts", "Alerts", ["webhook", "notify", "incident", "on-call", "threshold", "error rate", "slack"]],
-      ["evals", "Evals", ["evaluators", "checks", "quality", "pass rate", "json", "regex", "scores", "tests"]],
+      ["evals", "Evals", ["evaluators", "checks", "quality", "pass rate", "json", "regex", "scores", "tests", "user feedback", "ratings"]],
       ["settings", "Settings", ["api keys", "members", "retention", "project"]],
     ];
     for (const [path, label, keywords] of pages) {
@@ -78,6 +78,13 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
         label: "Failed in the last 24 hours",
         keywords: ["errors", "status", "day"],
         href: tracesHref(id, { range: "24h", status: "error" }),
+      },
+      {
+        id: "traces:not-helpful-7d",
+        group: "Traces",
+        label: "Rated not helpful in the last 7 days",
+        keywords: ["feedback", "thumbs down", "disliked", "complaints", "unhappy", "week"],
+        href: tracesHref(id, { range: "7d", feedback: "down" }),
       },
       {
         id: "traces:7d",

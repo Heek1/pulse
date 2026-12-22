@@ -55,6 +55,13 @@
   display: none;
 }
 
+/* The status, and what people thought of the answer. */
+.outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .stale {
   opacity: 0.55;
   transition: opacity 120ms linear;

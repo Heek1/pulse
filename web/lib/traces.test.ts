@@ -112,6 +112,7 @@ describe("trace filters", () => {
       session: undefined,
       prompt: undefined,
       promptVersion: undefined,
+      feedback: undefined,
       tags: undefined,
       limit: 50,
       cursor: "c1",
@@ -134,6 +135,15 @@ describe("trace filters", () => {
     expect(tracesHref("p1", { prompt: "support reply", promptVersion: "3" })).toBe(
       "/projects/p1/traces?prompt=support+reply&promptVersion=3",
     );
+  });
+
+  it("reads which rated traces to list, and ignores values the API does not take", () => {
+    const filters = filtersFromParams(new URLSearchParams("feedback=down"));
+    expect(filters.feedback).toBe("down");
+    expect(hasNarrowingFilters(filters)).toBe(true);
+    expect(filtersToParams(filters).toString()).toBe("feedback=down");
+    expect(traceQuery(filters, windowFor("24h", 0)).feedback).toBe("down");
+    expect(filtersFromParams(new URLSearchParams("feedback=maybe")).feedback).toBeUndefined();
   });
 
   it("encodes links to a trace and to a filtered list", () => {

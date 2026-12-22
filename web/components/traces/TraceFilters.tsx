@@ -4,6 +4,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/Button";
 import { RangePicker, Select } from "@/components/ui/Controls";
 import { DEMO } from "@/lib/demo/mode";
+import { FEEDBACK_FILTERS, feedbackFilter } from "@/lib/feedback";
 import { hasNarrowingFilters, type TraceFilters as Filters } from "@/lib/traceFilters";
 import { LIVE_INTERVAL_MS } from "@/lib/useTraceFeed";
 import styles from "./TraceFilters.module.css";
@@ -193,6 +194,19 @@ export function TraceFilters(props: TraceFiltersProps) {
           {modelOptions.map((model) => (
             <option key={model} value={model}>
               {model}
+            </option>
+          ))}
+        </Select>
+        <Select
+          className={styles.grow}
+          aria-label="Feedback"
+          value={filters.feedback ?? ""}
+          onChange={(event) => onChange({ ...filters, feedback: feedbackFilter(event.target.value) })}
+        >
+          <option value="">Rated or not</option>
+          {FEEDBACK_FILTERS.map((filter) => (
+            <option key={filter.value} value={filter.value}>
+              {filter.label}
             </option>
           ))}
         </Select>
