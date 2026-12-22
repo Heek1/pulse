@@ -9,7 +9,7 @@ namespace Pulse.Data.Query;
 /// <summary>
 /// A session: the totals of its traces that started in the window asked for, from
 /// its first trace's start to its last end. The user is that of its latest trace
-/// that names one.
+/// that names one. <c>RatedUp</c> and <c>RatedDown</c> count the traces a person rated.
 /// </summary>
 public sealed record SessionSummary(
     string SessionRef,
@@ -20,7 +20,9 @@ public sealed record SessionSummary(
     long ErrorTraces,
     long InputTokens,
     long OutputTokens,
-    decimal CostUsd);
+    decimal CostUsd,
+    long RatedUp,
+    long RatedDown);
 
 /// <summary>One page of sessions in the order asked for.</summary>
 public sealed record SessionPage(IReadOnlyList<SessionSummary> Items, SessionCursor? Next);
@@ -49,7 +51,10 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
 
     private const int CommandTimeoutSeconds = 15;
 
-    /// <summary>What a group of one session's rows in <c>traces t</c> adds up to. A trace stored on two days counts once.</summary>
+    /// <summary>
+    /// What a group of one session's rows in <c>traces t</c>, joined to their feedback <c>f</c>,
+    /// adds up to. A trace stored on two days counts once.
+    /// </summary>
     private const string Totals =
         """
         (array_agg(t.user_ref ORDER BY t.started_at DESC) FILTER (WHERE t.user_ref IS NOT NULL))[1] AS user_ref,
@@ -59,7 +64,9 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
         count(DISTINCT t.trace_id) FILTER (WHERE t.status = @error_status) AS error_traces,
         sum(t.input_tokens)::bigint AS input_tokens,
         sum(t.output_tokens)::bigint AS output_tokens,
-        sum(t.total_cost_usd) AS cost_usd
+        sum(t.total_cost_usd) AS cost_usd,
+        count(DISTINCT t.trace_id) FILTER (WHERE f.rating = 1) AS rated_up,
+        count(DISTINCT t.trace_id) FILTER (WHERE f.rating = 0) AS rated_down
         """;
 
     public async Task<SessionPage> ListAsync(
@@ -158,7 +165,7 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
         SessionSummary session;
         await using (var command = new NpgsqlCommand { Connection = connection, CommandTimeout = CommandTimeoutSeconds })
         {
-            var sql = new StringBuilder($"SELECT t.session_ref, {Totals} FROM traces t\n");
+            var sql = new StringBuilder($"SELECT t.session_ref, {Totals} FROM traces t {TraceReader.FeedbackJoin}\n");
             TraceReader.AppendWhere(sql, command, projectId, filter);
             sql.Append("GROUP BY t.session_ref");
             command.Parameters.Add(new NpgsqlParameter<short>("error_status", (short)SpanStatus.Error));
@@ -196,8 +203,9 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
                     LIMIT @limit
                 )
                 SELECT {{TraceReader.SummaryColumns}}, coalesce(m.models, '{}'),
-                       root.input::text, root.output::text, first_call.input::text, last_call.output::text
+                       root.input::text, root.output::text, first_call.input::text, last_call.output::text, {{TraceReader.FeedbackColumns}}
                 FROM page t
+                {{TraceReader.FeedbackJoin}}
                 LEFT JOIN LATERAL (
                     SELECT array_agg(DISTINCT s.model ORDER BY s.model) AS models
                     FROM spans s
@@ -234,7 +242,7 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
             while (await reader.ReadAsync(cancellationToken))
             {
                 turns.Add(new SessionTurn(
-                    TraceReader.ReadSummary(reader, reader.GetFieldValue<string[]>(13)),
+                    TraceReader.ReadSummary(reader, reader.GetFieldValue<string[]>(13)) with { Feedback = TraceReader.ReadFeedback(reader, 18) },
                     Text(reader, 14, TurnText.Asked) ?? Text(reader, 16, TurnText.Asked),
                     Text(reader, 15, TurnText.Answered) ?? Text(reader, 17, TurnText.Answered)));
             }
@@ -260,7 +268,7 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
     /// </summary>
     private static void AppendSessions(StringBuilder sql, NpgsqlCommand command, Guid projectId, SessionFilter filter)
     {
-        sql.AppendLine($"WITH sessions AS (SELECT t.session_ref, {Totals} FROM traces t");
+        sql.AppendLine($"WITH sessions AS (SELECT t.session_ref, {Totals} FROM traces t {TraceReader.FeedbackJoin}");
         TraceReader.AppendWhere(sql, command, projectId, new TraceFilter { Window = filter.Window, UserRef = filter.UserRef });
         sql.AppendLine("      AND t.session_ref IS NOT NULL").AppendLine("    GROUP BY t.session_ref");
         command.Parameters.Add(new NpgsqlParameter<short>("error_status", (short)SpanStatus.Error));
@@ -286,7 +294,9 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
         reader.GetInt64(5),
         reader.GetInt64(6),
         reader.GetInt64(7),
-        reader.GetDecimal(8));
+        reader.GetDecimal(8),
+        reader.GetInt64(9),
+        reader.GetInt64(10));
 
     private static string? Text(NpgsqlDataReader reader, int ordinal, Func<JsonElement?, string?> read)
     {

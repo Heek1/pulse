@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Primitives;
 using Pulse.Api.Auth;
 using Pulse.Core.Budgets;
+using Pulse.Core.Feedback;
 using Pulse.Core.Ingest;
 using Pulse.Core.Pricing;
 using Pulse.Core.Query;
@@ -11,6 +12,13 @@ using Pulse.Data.Evals;
 using Pulse.Data.Query;
 
 namespace Pulse.Api.Query;
+
+/// <summary>What a person thought of a trace's answer (docs/decisions/0051).</summary>
+internal sealed record FeedbackView(string Rating, string? Comment, DateTimeOffset RatedAt)
+{
+    public static FeedbackView? From(TraceRating? feedback) =>
+        feedback is null ? null : new FeedbackView(FeedbackWireNames.Format(feedback.Rating), feedback.Comment, feedback.RatedAt);
+}
 
 /// <summary>A trace in a list or at the top of a trace view.</summary>
 internal sealed record TraceView(
@@ -28,7 +36,8 @@ internal sealed record TraceView(
     long InputTokens,
     long OutputTokens,
     decimal CostUsd,
-    IReadOnlyList<string> Models)
+    IReadOnlyList<string> Models,
+    FeedbackView? Feedback)
 {
     public static TraceView From(TraceSummary trace) => new(
         TraceIds.FormatTraceId(trace.TraceId),
@@ -45,7 +54,8 @@ internal sealed record TraceView(
         trace.InputTokens,
         trace.OutputTokens,
         trace.CostUsd,
-        trace.Models);
+        trace.Models,
+        FeedbackView.From(trace.Feedback));
 }
 
 internal sealed record TraceListView(IReadOnlyList<TraceView> Items, string? NextCursor);
@@ -61,7 +71,9 @@ internal sealed record SessionView(
     long ErrorTraces,
     long InputTokens,
     long OutputTokens,
-    decimal CostUsd)
+    decimal CostUsd,
+    long RatedUp,
+    long RatedDown)
 {
     public static SessionView From(SessionSummary session) => new(
         session.SessionRef,
@@ -73,7 +85,9 @@ internal sealed record SessionView(
         session.ErrorTraces,
         session.InputTokens,
         session.OutputTokens,
-        session.CostUsd);
+        session.CostUsd,
+        session.RatedUp,
+        session.RatedDown);
 }
 
 internal sealed record SessionListView(IReadOnlyList<SessionView> Items, string? NextCursor);
@@ -640,6 +654,11 @@ internal static class QueryInput
             return costError;
         }
 
+        if (Feedback(query, out var feedback) is { } feedbackError)
+        {
+            return feedbackError;
+        }
+
         filter = new TraceFilter
         {
             Window = window,
@@ -654,6 +673,7 @@ internal static class QueryInput
             NameContains = name,
             MinDuration = minDuration,
             MinCostUsd = minCost,
+            Feedback = feedback,
         };
         return null;
     }
@@ -981,6 +1001,28 @@ internal static class QueryInput
         }
 
         status = parsed;
+        return null;
+    }
+
+    private static IResult? Feedback(IQueryCollection query, out FeedbackFilter? feedback)
+    {
+        feedback = null;
+        if (Single(query, "feedback", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!FeedbackWireNames.TryParseFilter(text, out var parsed))
+        {
+            return Invalid("feedback", "Use up, down, any or comment.");
+        }
+
+        feedback = parsed;
         return null;
     }
 
