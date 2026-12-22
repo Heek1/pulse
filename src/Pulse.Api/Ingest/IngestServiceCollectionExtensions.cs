@@ -46,6 +46,9 @@ internal static class IngestServiceCollectionExtensions
         endpoints.MapGet(GuardEndpoint.Path, GuardEndpoint.HandleAsync)
             .RequireAuthorization(Policy)
             .WithName("GetGuardState");
+        endpoints.MapPost(FeedbackEndpoint.Path, FeedbackEndpoint.HandleAsync)
+            .RequireAuthorization(Policy)
+            .WithName("SendFeedback");
         return endpoints;
     }
 }
