@@ -30,7 +30,11 @@ class FakeTransport:
 
     @property
     def spans(self) -> list[dict[str, Any]]:
-        return [span for _, body, _ in self.requests for span in body["spans"]]
+        return [span for _, body, _ in self.requests for span in body.get("spans", [])]
+
+    @property
+    def feedback(self) -> list[dict[str, Any]]:
+        return [body for url, body, _ in self.requests if url.endswith("/v1/feedback")]
 
 
 INACTIVE_GUARD = b'{"active":false,"state":"ok","downgrades":[],"refreshSeconds":30}'
