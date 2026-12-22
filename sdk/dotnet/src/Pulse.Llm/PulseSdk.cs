@@ -28,6 +28,15 @@ public static class PulseSdk
     /// <summary>The span of the code that is running, if any. It follows your code across <c>await</c>.</summary>
     public static PulseSpan? CurrentSpan => Tracer.Current;
 
+    /// <summary>
+    /// The id of the trace that is running, to hand out with its answer so that
+    /// <see cref="Feedback"/> can say later what the user thought of it.
+    /// <see langword="null"/> outside a trace, and when the trace is not recorded: Pulse is
+    /// off, or sampling left it out.
+    /// </summary>
+    public static string? CurrentTraceId =>
+        Tracer.Current is { Sampled: true } span && Active.Tracer.Recording ? span.TraceId : null;
+
     internal static PulseClient Active => Volatile.Read(ref _active);
 
     /// <summary>
@@ -212,7 +221,27 @@ public static class PulseSdk
     /// <param name="version">Its version, such as <c>4</c>.</param>
     public static IDisposable Prompt(string name, long version) => PromptScope.Enter(PromptRef.Make(name, version));
 
-    /// <summary>Sends queued spans now. Returns <see langword="false"/> if <paramref name="timeout"/> expired first.</summary>
+    /// <summary>
+    /// Tells Pulse what a person thought of an answer, with an optional comment:
+    /// <c>PulseSdk.Feedback(traceId, FeedbackRating.Down, "It answered another question.")</c>.
+    /// A trace has one feedback, so sending another replaces it, and
+    /// <see cref="FeedbackRating.None"/> takes it back.
+    /// </summary>
+    /// <remarks>
+    /// Call this on your server, never with an API key in a page or an app. The comment is
+    /// masked by Privacy Shield, cut to 2,000 characters, and left out when content capture
+    /// is off. Sending happens in the background, like spans: this returns at once, and a
+    /// value Pulse cannot use is a warning in the log, never an exception.
+    /// </remarks>
+    /// <param name="traceId">
+    /// What <see cref="CurrentTraceId"/> was while the answer was made. It can have been to
+    /// the user's browser and back; <see langword="null"/> does nothing.
+    /// </param>
+    /// <param name="rating">Whether the answer helped.</param>
+    /// <param name="comment">What the person wrote, if anything.</param>
+    public static void Feedback(string? traceId, FeedbackRating rating, string? comment = null) => Active.Feedback(traceId, rating, comment);
+
+    /// <summary>Sends queued spans and feedback now. Returns <see langword="false"/> if <paramref name="timeout"/> expired first.</summary>
     /// <param name="timeout">How long to wait; <see cref="PulseOptions.ShutdownTimeout"/> by default.</param>
     public static Task<bool> FlushAsync(TimeSpan? timeout = null) => Active.FlushAsync(timeout);
 

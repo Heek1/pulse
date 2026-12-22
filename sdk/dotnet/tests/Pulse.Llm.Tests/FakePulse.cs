@@ -10,12 +10,16 @@ internal sealed class FakePulse : HttpMessageHandler
     private readonly Lock _sync = new();
     private readonly List<Received> _requests = [];
     private readonly List<Received> _guardRequests = [];
+    private readonly List<Received> _feedbackRequests = [];
 
     /// <summary>The answer to the n-th request for spans (from 0); 202 by default.</summary>
     public Func<int, HttpResponseMessage> Respond { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.Accepted);
 
     /// <summary>The answer to the n-th request for Budget Guard's state (from 0); no budget by default.</summary>
     public Func<int, HttpResponseMessage> Guard { get; set; } = _ => GuardAnswer("""{"active":false}""");
+
+    /// <summary>The answer to the n-th request with a user's feedback (from 0); 204 by default.</summary>
+    public Func<int, HttpResponseMessage> RespondToFeedback { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
 
     /// <summary>The requests for spans.</summary>
     public IReadOnlyList<Received> Requests
@@ -41,6 +45,18 @@ internal sealed class FakePulse : HttpMessageHandler
         }
     }
 
+    /// <summary>The requests with users' feedback.</summary>
+    public IReadOnlyList<Received> FeedbackRequests
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return [.. _feedbackRequests];
+            }
+        }
+    }
+
     /// <summary>Every span Pulse received, in order.</summary>
     public IReadOnlyList<JsonObject> Spans => [.. Requests.SelectMany(request => request.Spans)];
 
@@ -54,16 +70,20 @@ internal sealed class FakePulse : HttpMessageHandler
         var gzip = request.Content?.Headers.ContentEncoding.Contains("gzip") == true;
         var json = gzip ? Gunzip(body) : body;
         var received = new Received(request.Method, request.RequestUri!, request.Headers.ToString(), request.Content?.Headers.ToString() ?? "", json);
-        var guard = request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/v1/guard", StringComparison.Ordinal);
+        var (list, respond) = request.RequestUri!.AbsolutePath switch
+        {
+            "/v1/guard" when request.Method == HttpMethod.Get => (_guardRequests, Guard),
+            "/v1/feedback" => (_feedbackRequests, RespondToFeedback),
+            _ => (_requests, Respond),
+        };
         int index;
         lock (_sync)
         {
-            var list = guard ? _guardRequests : _requests;
             index = list.Count;
             list.Add(received);
         }
 
-        return guard ? Guard(index) : Respond(index);
+        return respond(index);
     }
 
     private static byte[] Gunzip(byte[] body)
@@ -77,6 +97,8 @@ internal sealed class FakePulse : HttpMessageHandler
 
     internal sealed record Received(HttpMethod Method, Uri Uri, string Headers, string ContentHeaders, byte[] Json)
     {
+        public JsonObject Body => JsonNode.Parse(Json)!.AsObject();
+
         public IEnumerable<JsonObject> Spans => JsonNode.Parse(Json)!["spans"]!.AsArray().Select(span => span!.AsObject());
     }
 }

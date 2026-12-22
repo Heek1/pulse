@@ -39,6 +39,9 @@ internal sealed record Config
     /// <summary>Full URL of the ingest endpoint.</summary>
     public Uri SpansUrl => new($"{Endpoint.TrimEnd('/')}/v1/spans");
 
+    /// <summary>Full URL of the user feedback endpoint.</summary>
+    public Uri FeedbackUrl => new($"{Endpoint.TrimEnd('/')}/v1/feedback");
+
     /// <summary>Full URL of the Budget Guard state.</summary>
     public Uri GuardUrl => new($"{Endpoint.TrimEnd('/')}/v1/guard");
 
