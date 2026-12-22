@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { RatingCounts } from "@/components/feedback/Rating";
 import styles from "@/components/traces/TraceTable.module.css";
 import { Table } from "@/components/ui/Page";
 import { Badge } from "@/components/ui/States";
@@ -21,10 +22,11 @@ interface SessionTableProps {
 }
 
 function Outcome({ session }: { session: Session }) {
-  return session.errorTraces > 0 ? (
-    <Badge tone="error">{formatCount(session.errorTraces)} failed</Badge>
-  ) : (
-    <Badge tone="live">OK</Badge>
+  return (
+    <span className={styles.outcome}>
+      {session.errorTraces > 0 ? <Badge tone="error">{formatCount(session.errorTraces)} failed</Badge> : <Badge tone="live">OK</Badge>}
+      {session.ratedUp + session.ratedDown > 0 && <RatingCounts up={session.ratedUp} down={session.ratedDown} />}
+    </span>
   );
 }
 

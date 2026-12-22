@@ -110,6 +110,11 @@
   padding-block: 0;
 }
 
+/* What the person thought, under the answer it is about. */
+.feedback {
+  padding-inline: var(--space-4);
+}
+
 .more {
   display: flex;
   flex-wrap: wrap;
@@ -147,7 +152,8 @@
   }
 
   .answered,
-  .nothing {
+  .nothing,
+  .feedback {
     padding-inline: var(--space-3);
   }
 }

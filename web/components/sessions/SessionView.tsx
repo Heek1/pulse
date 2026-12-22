@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect } from "react";
+import { FeedbackNote, RatingCounts } from "@/components/feedback/Rating";
 import { useApi } from "@/components/providers/ApiProvider";
 import trace from "@/components/traces/TraceView.module.css";
 import { Button, ButtonLink } from "@/components/ui/Button";
@@ -68,6 +69,7 @@ function Turn({ projectId, turn, previousEnd }: { projectId: string; turn: Sessi
             )}
           </>
         )}
+        {trace.feedback !== null && <FeedbackNote feedback={trace.feedback} className={styles.feedback} />}
       </div>
     </li>
   );
@@ -201,6 +203,14 @@ export function SessionView({ projectId, sessionRef, view }: { projectId: string
           <dt>Cost</dt>
           <dd className="num">{formatCost(session.costUsd)}</dd>
         </div>
+        {session.ratedUp + session.ratedDown > 0 && (
+          <div>
+            <dt>Ratings</dt>
+            <dd>
+              <RatingCounts up={session.ratedUp} down={session.ratedDown} />
+            </dd>
+          </div>
+        )}
       </dl>
 
       {error !== undefined && <Notice tone="error">{errorMessage(error)}</Notice>}
