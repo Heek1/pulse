@@ -1,9 +1,6 @@
-using System.IO.Compression;
 using System.Text.Json;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Pulse.Core.Ingest;
-using Pulse.Core.IO;
 using Pulse.Data.Redis;
 
 namespace Pulse.Api.Ingest;
@@ -39,74 +36,22 @@ internal static class IngestEndpoint
             return IngestProblems.Result(http, IngestProblems.RateLimited(), wait);
         }
 
-        // 2. Media type and encoding.
-        if (!http.Request.HasJsonContentType())
+        // 2. Media type, encoding and size, before and after decompression; then parse.
+        var (batch, problem) = await IngestBody.ReadAsync<SpanBatchRequest>(http, IngestLimits.MaxBodyBytes, cancellationToken);
+        if (problem is not null)
         {
-            return IngestProblems.Result(http, IngestProblems.UnsupportedMediaType("Send 'Content-Type: application/json'."));
+            return problem;
         }
 
-        if (!TryGetEncoding(http.Request, out var gzip))
-        {
-            return IngestProblems.Result(http, IngestProblems.UnsupportedMediaType("Supported 'Content-Encoding' values: gzip, identity."));
-        }
-
-        // 3. Size, before and after decompression.
-        if (http.Request.ContentLength > IngestLimits.MaxBodyBytes)
-        {
-            return IngestProblems.Result(http, IngestProblems.PayloadTooLarge());
-        }
-
-        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } sizeFeature)
-        {
-            sizeFeature.MaxRequestBodySize = IngestLimits.MaxBodyBytes;
-        }
-
-        // 4. Parse.
-        SpanBatchRequest? batch;
-        try
-        {
-            Stream body = new LimitedReadStream(http.Request.Body, IngestLimits.MaxBodyBytes, ownsInner: false);
-            if (gzip)
-            {
-                body = new LimitedReadStream(new GZipStream(body, CompressionMode.Decompress), IngestLimits.MaxBodyBytes, ownsInner: true);
-            }
-
-            await using (body)
-            {
-                batch = await JsonSerializer.DeserializeAsync<SpanBatchRequest>(body, IngestJson.Request, cancellationToken);
-            }
-        }
-        catch (PayloadTooLargeException)
-        {
-            return IngestProblems.Result(http, IngestProblems.PayloadTooLarge());
-        }
-        catch (BadHttpRequestException exception) when (exception.StatusCode == StatusCodes.Status413PayloadTooLarge)
-        {
-            return IngestProblems.Result(http, IngestProblems.PayloadTooLarge());
-        }
-        catch (InvalidDataException)
-        {
-            return IngestProblems.Result(http, IngestProblems.InvalidGzip());
-        }
-        catch (JsonException exception)
-        {
-            return IngestProblems.Result(http, IngestProblems.InvalidJson(exception.Path));
-        }
-
-        // 5. Validate and normalise.
+        // 3. Validate and normalise.
         var receivedAt = time.GetUtcNow();
         var validation = SpanBatchValidator.Validate(batch, receivedAt);
         if (!validation.IsValid)
         {
-            return TypedResults.ValidationProblem(
-                validation.Errors.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
-                detail: "Fix the listed fields; nothing from this batch was stored.",
-                title: "The batch is invalid.",
-                type: "https://github.com/Heek1/pulse/blob/main/docs/api/ingest.md#validation_failed",
-                extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "validation_failed" });
+            return IngestProblems.Invalid(validation.Errors, "The batch is invalid.", "Fix the listed fields; nothing from this batch was stored.");
         }
 
-        // 6. Enqueue. Project and retention come from the key, never from the body.
+        // 4. Enqueue. Project and retention come from the key, never from the body.
         var envelope = new IngestEnvelope(
             IngestEnvelope.CurrentVersion, caller.ProjectId, caller.RetentionDays, caller.KeyId, receivedAt, validation.Spans);
         var payload = JsonSerializer.SerializeToUtf8Bytes(envelope, IngestJson.Envelope);
@@ -117,30 +62,6 @@ internal static class IngestEndpoint
 
         metrics.Accepted(IngestMetrics.Pulse, validation.Spans.Count);
         return TypedResults.Accepted((string?)null, new IngestAccepted(validation.Spans.Count));
-    }
-
-    internal static bool TryGetEncoding(HttpRequest request, out bool gzip)
-    {
-        gzip = false;
-        var encodings = request.Headers.ContentEncoding;
-        if (encodings.Count == 0)
-        {
-            return true;
-        }
-
-        if (encodings.Count > 1)
-        {
-            return false;
-        }
-
-        var encoding = encodings[0]?.Trim();
-        if (string.Equals(encoding, "gzip", StringComparison.OrdinalIgnoreCase))
-        {
-            gzip = true;
-            return true;
-        }
-
-        return string.Equals(encoding, "identity", StringComparison.OrdinalIgnoreCase);
     }
 }
 
