@@ -12,6 +12,7 @@ import {
   promptsViewFromParams,
   promptsViewToParams,
   promptsWindow,
+  ratingsOf,
   relativeChange,
   selectedPrompt,
   versionLabel,
@@ -123,6 +124,7 @@ describe("comparing versions", () => {
     expect(comparison.p50).toBeCloseTo(-0.357, 3);
     expect(comparisonText(comparison)).toEqual({
       lede: "Against version 11, version 12 costs about the same per call, answers 36% sooner at the median and fails about as often.",
+      people: null,
       evals: [],
     });
 
@@ -179,6 +181,28 @@ describe("comparing versions", () => {
 
     const steady = compareLatest(report([version("12"), version("11")], { evals: evals.slice(2, 3) }))!;
     expect(comparisonText(steady).evals).toEqual(["The evaluator passes both about equally."]);
+  });
+
+  it("says what people thought once both versions have enough ratings, and whether the gap means anything", () => {
+    const rated = (newer: [number, number], older: [number, number]) =>
+      compareLatest(
+        report([version("12"), version("11")], {
+          ratings: [
+            { version: "12", up: newer[0], down: newer[1] },
+            { version: "11", up: older[0], down: older[1] },
+          ],
+        }),
+      )!;
+
+    expect(comparisonText(rated([900, 300], [1_050, 150])).people).toBe(
+      "People found its answers helpful less often: 75% of 1,200 ratings against 87.5% of 1,200.",
+    );
+    expect(comparisonText(rated([19, 1], [16, 4])).people).toBe(
+      "People found its answers helpful about as often: 95% of 20 ratings against 80% of 20.",
+    );
+    expect(rated([18, 1], [900, 100]).ratings).toBeNull();
+    expect(compareLatest(report([version("12"), version("11")], { ratings: [{ version: "12", up: 90, down: 10 }] }))!.ratings).toBeNull();
+    expect(ratingsOf(report([version("12")]), "12")).toBeNull();
   });
 
   it("lines up each evaluator's results with the versions, leaving gaps where it checked none", () => {

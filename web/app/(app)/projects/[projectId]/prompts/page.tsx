@@ -14,6 +14,7 @@ import { EmptyState, ErrorState, NotFoundState, Notice, Skeleton, SkeletonRows }
 import { errorMessage } from "@/lib/api/client";
 import type { PromptList, PromptReport, PromptVersion } from "@/lib/api/types";
 import { rateText } from "@/lib/evals";
+import { helpfulShare } from "@/lib/feedback";
 import { formatCost, formatCount, formatDuration, formatWhole, plural } from "@/lib/format";
 import { formatDurationTick, formatPercent, INTERVAL_LABEL, INTERVAL_MS } from "@/lib/metrics";
 import {
@@ -30,6 +31,7 @@ import {
   promptsViewFromParams,
   promptsViewToParams,
   promptsWindow,
+  ratingsOf,
   relativeChange,
   selectedPrompt,
   versionColor,
@@ -73,7 +75,7 @@ export default function PromptsPage() {
     <>
       <PageHeader
         title="Prompts"
-        description={`The prompt templates ${context.project.name} calls models with, and their versions side by side: what each costs, how fast it answers, how often it fails and how the evaluators judge it.`}
+        description={`The prompt templates ${context.project.name} calls models with, and their versions side by side: what each costs, how fast it answers, how often it fails, and what evaluators and people think of its answers.`}
       />
       <Suspense fallback={<PromptsBody projectId={projectId} query="" />}>
         <PromptsBodyFromAddress projectId={projectId} />
@@ -324,6 +326,7 @@ function Versions({
         {text ? (
           <>
             <p className={styles.lede}>{text.lede}</p>
+            {text.people !== null && <p className={styles.lede}>{text.people}</p>}
             {text.evals.map((sentence) => (
               <p key={sentence} className={styles.lede}>
                 {sentence}
@@ -374,6 +377,24 @@ function Versions({
                 ),
               }))}
             />
+            {report.ratings.length > 0 && (
+              <MeasureRow
+                label="Helpful answers"
+                cells={versions.map((v) => {
+                  const ratings = ratingsOf(report, v.version);
+                  return ratings === null
+                    ? { value: <span className="muted">–</span>, title: "Nobody rated an answer" }
+                    : {
+                        value: (
+                          <>
+                            {helpfulShare(ratings)} <span className="muted">({plural(ratings.up + ratings.down, "rating")})</span>
+                          </>
+                        ),
+                        title: `People rated ${formatCount(ratings.up)} helpful and ${formatCount(ratings.down)} not helpful`,
+                      };
+                })}
+              />
+            )}
             <MeasureRow label="Cost per call" cells={measured((v) => v.costPerCallUsd, formatCost)} />
             <MeasureRow label="Cost" cells={versions.map((v) => ({ value: formatCost(v.costUsd) }))} />
             <MeasureRow label="Median latency" cells={measured((v) => v.p50Ms, formatDuration)} />
