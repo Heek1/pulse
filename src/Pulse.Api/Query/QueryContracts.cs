@@ -379,14 +379,18 @@ internal sealed record PromptEvalVersionView(string? Version, long Passed, long 
 /// <summary>One evaluator's verdicts on the calls of each version it checked.</summary>
 internal sealed record PromptEvalView(Guid EvaluatorId, string Name, string Kind, IReadOnlyList<PromptEvalVersionView> Versions);
 
-/// <summary>One prompt's versions side by side: totals, a series per version, and each evaluator's verdicts per version.</summary>
+/// <summary>How people rated the traces that used one version of a prompt (docs/decisions/0051).</summary>
+internal sealed record PromptRatingsView(string? Version, long Up, long Down);
+
+/// <summary>One prompt's versions side by side: totals, a series, each evaluator's verdicts and people's ratings per version.</summary>
 internal sealed record PromptReportView(
     DateTimeOffset From,
     DateTimeOffset To,
     string Interval,
     PromptSummaryView Prompt,
     IReadOnlyList<PromptSeriesView> Series,
-    IReadOnlyList<PromptEvalView> Evals)
+    IReadOnlyList<PromptEvalView> Evals,
+    IReadOnlyList<PromptRatingsView> Ratings)
 {
     public static PromptReportView Create(PromptReport report) => new(
         report.Window.From,
@@ -400,11 +404,28 @@ internal sealed record PromptReportView(
                 g.Key.EvaluatorId,
                 g.Key.EvaluatorName,
                 g.Key.Kind,
-                [.. g.Select(e => new PromptEvalVersionView(e.Version, e.Passed, e.Checked))]))]);
+                [.. g.Select(e => new PromptEvalVersionView(e.Version, e.Passed, e.Checked))]))],
+        [.. report.Ratings.Select(r => new PromptRatingsView(r.Version, r.Up, r.Down))]);
 
     /// <summary>A prompt that made no calls in the window: nothing to compare.</summary>
     public static PromptReportView Empty(string name, TimeWindow window, MetricsInterval interval) =>
-        new(window.From, window.To, interval.Name, new PromptSummaryView(name, 0, 0, 0m, 0, []), [], []);
+        new(window.From, window.To, interval.Name, new PromptSummaryView(name, 0, 0, 0m, 0, []), [], [], []);
+}
+
+internal sealed record FeedbackPointView(DateTimeOffset At, long Up, long Down);
+
+/// <summary>Ratings over a window: totals and a series (docs/decisions/0051).</summary>
+internal sealed record FeedbackMetricsView(
+    DateTimeOffset From, DateTimeOffset To, string Interval, long Up, long Down, long Comments, IReadOnlyList<FeedbackPointView> Series)
+{
+    public static FeedbackMetricsView Create(FeedbackReport report) => new(
+        report.Window.From,
+        report.Window.To,
+        report.Interval.Name,
+        report.Up,
+        report.Down,
+        report.Comments,
+        [.. report.Series.Select(p => new FeedbackPointView(p.At, p.Up, p.Down))]);
 }
 
 /// <summary>A model's list price now; a cache price is <c>null</c> when the input price applies (docs/decisions/0042).</summary>
@@ -861,7 +882,14 @@ internal static class QueryInput
         return Hourly(query, now, PromptLength, "Prompt counts", out window, out interval);
     }
 
-    /// <summary>A window and a step of one hour or longer, for metrics kept in hourly rollups.</summary>
+    /// <summary>The window ratings cover when none is given.</summary>
+    public static readonly TimeSpan FeedbackLength = TimeSpan.FromDays(7);
+
+    /// <summary>The window and step of ratings. People click far too rarely for a step under an hour.</summary>
+    public static IResult? FeedbackMetrics(IQueryCollection query, DateTimeOffset now, out TimeWindow window, out MetricsInterval interval) =>
+        Hourly(query, now, FeedbackLength, "Ratings", out window, out interval);
+
+    /// <summary>A window and a step of one hour or longer, for counts by the hour.</summary>
     private static IResult? Hourly(
         IQueryCollection query, DateTimeOffset now, TimeSpan defaultLength, string counts, out TimeWindow window, out MetricsInterval interval)
     {
@@ -887,7 +915,7 @@ internal static class QueryInput
         interval = hourly.FirstOrDefault(i => i.Name == name)!;
         if (interval is null)
         {
-            return Invalid("interval", $"{counts} are kept per hour; use " + string.Join(", ", hourly.Select(i => i.Name)) + ".");
+            return Invalid("interval", $"{counts} are counted per hour; use " + string.Join(", ", hourly.Select(i => i.Name)) + ".");
         }
 
         return interval.Points(window) > MetricsInterval.MaxPoints

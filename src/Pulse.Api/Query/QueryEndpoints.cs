@@ -11,7 +11,7 @@ using Pulse.Data.Query;
 namespace Pulse.Api.Query;
 
 /// <summary>
-/// Read endpoints for traces and their totals, sessions, model, prompt and Privacy Shield metrics, and the Model Swap Simulator
+/// Read endpoints for traces and their totals, sessions, model, prompt, feedback and Privacy Shield metrics, and the Model Swap Simulator
 /// (docs/api/dashboard.md). Every member of the project's organisation may
 /// read; anyone else gets <c>404 not_found</c> before any parameter is looked at.
 /// The price list is the same for every signed-in user.
@@ -29,6 +29,7 @@ internal static class QueryEndpoints
         v1.MapGet("/projects/{projectId:guid}/sessions/turns", SessionTurnsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/models", ModelMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/privacy", PrivacyMetricsAsync);
+        v1.MapGet("/projects/{projectId:guid}/metrics/feedback", FeedbackMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/prompts", ListPromptsAsync);
         v1.MapGet("/projects/{projectId:guid}/prompts/versions", PromptVersionsAsync);
         v1.MapGet("/projects/{projectId:guid}/simulations/model-swap", ModelSwapAsync);
@@ -267,6 +268,28 @@ internal static class QueryEndpoints
 
         var report = await privacy.ReadAsync(projectId, window, interval, cancellationToken);
         return TypedResults.Ok(PrivacyMetricsView.Create(report));
+    }
+
+    private static async Task<IResult> FeedbackMetricsAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        FeedbackMetricsReader feedback,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.FeedbackMetrics(request.Query, time.GetUtcNow(), out var window, out var interval) is { } invalid)
+        {
+            return invalid;
+        }
+
+        return TypedResults.Ok(FeedbackMetricsView.Create(await feedback.ReadAsync(projectId, window, interval, cancellationToken)));
     }
 
     private static async Task<IResult> ListPromptsAsync(
