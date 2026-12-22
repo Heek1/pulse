@@ -16,6 +16,7 @@ export type Counts = Record<string, unknown>;
 
 /** What content capture needs from Privacy Shield. */
 export interface Masking {
+  mask(text: string, counts: Counts): string;
   maskTree(value: Json, counts: Counts): Json;
 }
 
@@ -171,25 +172,30 @@ export function content(value: unknown, masking: Masking | null, counts: Counts)
     return masking === null ? copy : masking.maskTree(copy, counts);
   }
 
-  const preview = masking === null ? cut(encoded, PREVIEW_CHARS) : maskedPreview(encoded, masking, counts);
+  const preview = cut(maskedStart(encoded, PREVIEW_CHARS, masking, counts), PREVIEW_CHARS);
   return { pulseTruncated: true, originalBytes: size, preview };
 }
 
 /**
- * Masks only as much text as the preview needs. A value cut off at the end of the
- * masked window is not detected, so the window grows until that unmasked tail lies
- * beyond the preview, even after masking has shortened the text in front of it.
+ * The start of `text`, masked: at least its first `length` characters, or all of it.
+ * Only as much is masked as that needs, however long `text` is. A value cut off at the
+ * end of the masked window is not detected, so the window grows until that unmasked
+ * tail lies beyond `length`, even after masking has shortened the text in front of it.
  */
-function maskedPreview(encoded: string, masking: Masking, counts: Counts): string {
+export function maskedStart(text: string, length: number, masking: Masking | null, counts: Counts): string {
+  if (masking === null) {
+    return text;
+  }
+
   for (let window = 16 * 1024; ; window *= 2) {
     const scratch: Counts = {};
-    const masked = String(masking.maskTree(encoded.slice(0, window), scratch));
-    if (window >= encoded.length || masked.length - LONGEST_MASKED_VALUE >= PREVIEW_CHARS) {
+    const masked = masking.mask(text.slice(0, window), scratch);
+    if (window >= text.length || masked.length - LONGEST_MASKED_VALUE >= length) {
       for (const [key, count] of Object.entries(scratch)) {
         counts[key] = (typeof counts[key] === "number" ? (counts[key] as number) : 0) + (count as number);
       }
 
-      return cut(masked, PREVIEW_CHARS);
+      return masked;
     }
   }
 }

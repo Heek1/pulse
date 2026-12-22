@@ -60,7 +60,7 @@ describe("toJson", () => {
 
 describe("content", () => {
   it("replaces values over 32 KiB with a truncation marker and a masked preview", () => {
-    const masking = { maskTree: (value: wire.Json) => (typeof value === "string" ? value.replaceAll("secret", "<x>") : value) };
+    const masking = { mask: (text: string) => text.replaceAll("secret", "<x>"), maskTree: (value: wire.Json) => value };
     const big = `secret ${"a".repeat(40_000)}`;
     const marker = wire.content(big, masking, {}) as Record<string, unknown>;
     expect(marker.pulseTruncated).toBe(true);
