@@ -13,6 +13,8 @@ Pulse: observability for LLM applications.
         with pulse.prompt("answer_ticket", version="4"):
             return client.chat.completions.create(...)
 
+    pulse.feedback(trace_id, "up")          # what the user thought of the answer
+
 Until ``init`` is called with an API key, every span is a no-op, so
 instrumented code runs unchanged in tests and local scripts. Nothing in this
 package ever raises into your application because Pulse is down or misconfigured.
@@ -25,9 +27,10 @@ import logging
 from collections.abc import Iterable, Mapping
 from typing import Any, TypeVar
 
-from pulse import _privacy, _wrap
+from pulse import _feedback, _privacy, _wrap
 from pulse._config import Config, from_environment, is_sendable_api_key
 from pulse._exporter import BatchExporter, Transport
+from pulse._feedback import FeedbackRating
 from pulse._guard import BudgetExceeded, Guard, GuardFetch
 from pulse._privacy import PrivacyShield
 from pulse._prompt import PromptScope, make
@@ -40,11 +43,14 @@ __all__ = [
     "BudgetExceeded",
     "Client",
     "Config",
+    "FeedbackRating",
     "PrivacyShield",
     "Span",
     "SpanKind",
     "__version__",
     "current_span",
+    "current_trace_id",
+    "feedback",
     "flush",
     "init",
     "prompt",
@@ -80,12 +86,12 @@ class Client:
             if sending and config.guard
             else None
         )
-        masker = _privacy.build(config.privacy, key=config.privacy_key, api_key=config.api_key)
+        self._masker = _privacy.build(config.privacy, key=config.privacy_key, api_key=config.api_key)
         self.tracer = Tracer(
             self.exporter,
             sample_rate=config.sample_rate,
             capture_content=config.capture_content,
-            privacy=masker,
+            privacy=self._masker,
             guard=self.guard,
         )
         if self.guard is not None:
@@ -93,8 +99,21 @@ class Client:
         if self.exporter is not None:
             atexit.register(self.shutdown)
 
+    def feedback(self, trace_id: str | None, rating: FeedbackRating, *, comment: str | None = None) -> None:
+        """Queues what a person thought of a trace's answer; see :func:`pulse.feedback`."""
+        if self.exporter is None:
+            return
+        try:
+            body = _feedback.make(
+                trace_id, rating, comment, masking=self._masker, capture_content=self.config.capture_content
+            )
+            if body is not None:
+                self.exporter.enqueue_feedback(body)
+        except Exception:
+            logger.exception("pulse: could not send feedback")
+
     def flush(self, timeout: float | None = None) -> bool:
-        """Sends queued spans now; returns ``False`` if the timeout expired first."""
+        """Sends queued spans and feedback now; returns ``False`` if the timeout expired first."""
         return self.exporter.flush(timeout) if self.exporter is not None else True
 
     def shutdown(self) -> None:
@@ -212,8 +231,35 @@ def wrap(client: T, *, provider: str | None = None) -> T:
     return _wrap.wrap(client, lambda: _client.tracer, SHAPES, provider)
 
 
+def current_trace_id() -> str | None:
+    """
+    The id of the trace that is running, to hand out with its answer so that
+    :func:`feedback` can say later what the user thought of it. ``None`` outside a trace,
+    and when the trace is not recorded: Pulse is off, or sampling left it out.
+    """
+    span = current_span()
+    return span.trace_id if span is not None and span.sampled and _client.tracer.recording else None
+
+
+def feedback(trace_id: str | None, rating: FeedbackRating, *, comment: str | None = None) -> None:
+    """
+    Tells Pulse what a person thought of an answer: ``"up"`` or ``"down"``, with an
+    optional ``comment``. A trace has one feedback, so sending another replaces it, and
+    ``"none"`` takes it back.
+
+    ``trace_id`` is what :func:`current_trace_id` returned while the answer was made; it
+    can have been to the user's browser and back, and ``None`` does nothing. Call this on
+    your server, never with an API key in a page or an app.
+
+    The comment is masked by Privacy Shield, cut to 2,000 characters, and left out when
+    content capture is off. Sending happens in the background, like spans: this returns
+    at once, and a value Pulse cannot use is a warning in the log, never an exception.
+    """
+    _client.feedback(trace_id, rating, comment=comment)
+
+
 def flush(timeout: float | None = None) -> bool:
-    """Sends queued spans now."""
+    """Sends queued spans and feedback now."""
     return _client.flush(timeout)
 
 

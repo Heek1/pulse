@@ -21,6 +21,7 @@ logger = logging.getLogger("pulse")
 
 _RETRYABLE = frozenset({408, 425, 429, 500, 502, 503, 504})
 _MAX_DELAY = 60.0
+_MAX_QUEUED_FEEDBACK = 1_000
 
 
 class Transport(Protocol):
@@ -54,6 +55,8 @@ class BatchExporter:
       invalid batch) are logged and dropped, because retrying cannot fix them.
     * When the queue is full the oldest spans are dropped and counted: memory
       stays bounded even when Pulse is unreachable for a long time.
+    * User feedback has a queue of its own and goes out between batches, one request
+      each, with the same retries.
     """
 
     def __init__(
@@ -66,12 +69,14 @@ class BatchExporter:
         self._transport = transport
         self._random = random_fraction
         self._queue: deque[dict[str, Any]] = deque()
+        self._feedback: deque[dict[str, Any]] = deque()
         self._lock = threading.Condition()
         self._stopping = threading.Event()
         self._in_flight = 0
         self._thread: threading.Thread | None = None
         self.dropped = 0
         self.sent = 0
+        self.dropped_feedback = 0
 
     def enqueue(self, span: dict[str, Any]) -> None:
         """Adds a finished span; returns immediately."""
@@ -86,15 +91,26 @@ class BatchExporter:
             if len(self._queue) >= self._config.max_batch_spans:
                 self._lock.notify_all()
 
+    def enqueue_feedback(self, feedback: dict[str, Any]) -> None:
+        """Adds one trace's feedback; returns immediately."""
+        with self._lock:
+            if self._stopping.is_set():
+                return
+            if len(self._feedback) >= _MAX_QUEUED_FEEDBACK:
+                self._feedback.popleft()
+                self.dropped_feedback += 1
+            self._feedback.append(feedback)
+            self._ensure_thread()
+
     def flush(self, timeout: float | None = None) -> bool:
         """Sends everything queued so far. Returns ``False`` if ``timeout`` expired first."""
         with self._lock:
-            if not self._queue and self._in_flight == 0:
+            if self._idle():
                 return True
             self._ensure_thread()
             self._flush_requested = True
             self._lock.notify_all()
-            return self._lock.wait_for(lambda: not self._queue and self._in_flight == 0, timeout)
+            return self._lock.wait_for(self._idle, timeout)
 
     def shutdown(self, timeout: float | None = None) -> None:
         """Flushes, then stops the sender thread. Safe to call more than once."""
@@ -110,6 +126,16 @@ class BatchExporter:
     # -- sender thread ---------------------------------------------------------------------------
 
     _flush_requested = False
+
+    def _idle(self) -> bool:
+        return not self._queue and not self._feedback and self._in_flight == 0
+
+    def _take(self) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        """The next batch of spans and the next feedback, so neither ever waits for the other's queue to empty."""
+        batch = [self._queue.popleft() for _ in range(min(len(self._queue), self._config.max_batch_spans))]
+        feedback = self._feedback.popleft() if self._feedback else None
+        self._in_flight = len(batch) + (feedback is not None)
+        return batch, feedback
 
     def _ensure_thread(self) -> None:
         if self._thread is None or not self._thread.is_alive():
@@ -128,14 +154,15 @@ class BatchExporter:
                     timeout=self._config.flush_interval,
                 )
                 self._flush_requested = False
-                batch = [self._queue.popleft() for _ in range(min(len(self._queue), self._config.max_batch_spans))]
-                self._in_flight = len(batch)
-            while batch:
-                self._send_safely(batch)
+                batch, feedback = self._take()
+            while batch or feedback is not None:
+                if batch:
+                    self._send_safely(batch)
+                if feedback is not None:
+                    self._send_feedback_safely(feedback)
                 with self._lock:
                     self.sent += len(batch)
-                    batch = [self._queue.popleft() for _ in range(min(len(self._queue), self._config.max_batch_spans))]
-                    self._in_flight = len(batch)
+                    batch, feedback = self._take()
                     self._lock.notify_all()
 
     def _send_safely(self, batch: list[dict[str, Any]]) -> None:
@@ -144,14 +171,27 @@ class BatchExporter:
         except Exception:
             logger.exception("pulse: dropped %d spans after an unexpected error", len(batch))
 
+    def _send_feedback_safely(self, feedback: dict[str, Any]) -> None:
+        try:
+            if not self._post(self._config.feedback_url, _encode(feedback), "a user's feedback"):
+                self.dropped_feedback += 1
+        except Exception:
+            self.dropped_feedback += 1
+            logger.exception("pulse: dropped a user's feedback after an unexpected error")
+
     def _send(self, batch: list[dict[str, Any]]) -> None:
-        raw = json.dumps({"spans": batch}, separators=(",", ":"), default=str).encode()
+        raw = _encode({"spans": batch})
         if len(raw) > MAX_BODY_BYTES and len(batch) > 1:
             # The API refuses bodies over 1 MiB without retry; halves are sent separately.
             middle = len(batch) // 2
             self._send(batch[:middle])
             self._send(batch[middle:])
             return
+        if not self._post(self._config.spans_url, raw, f"{len(batch)} spans"):
+            self.dropped += len(batch)
+
+    def _post(self, url: str, raw: bytes, what: str) -> bool:
+        """Sends one body, with retries. ``False`` when it gave up: ``what`` was not delivered."""
         body = gzip.compress(raw)
         headers = {
             "Content-Type": "application/json",
@@ -164,18 +204,16 @@ class BatchExporter:
         for attempt in range(self._config.max_retries + 1):
             delay: float | None
             try:
-                status, response_headers = self._transport(
-                    self._config.spans_url, body, headers, self._config.request_timeout
-                )
+                status, response_headers = self._transport(url, body, headers, self._config.request_timeout)
             except OSError as error:
                 status, delay = 0, None
                 logger.debug("pulse: send failed (%s), attempt %d", error, attempt + 1)
             else:
                 if 200 <= status < 300:
-                    return
+                    return True
                 if status not in _RETRYABLE:
-                    logger.warning("pulse: Pulse rejected %d spans with HTTP %d; not retrying", len(batch), status)
-                    return
+                    logger.warning("pulse: Pulse rejected %s with HTTP %d; not retrying", what, status)
+                    return False
                 delay = _retry_after(response_headers)
 
             if attempt == self._config.max_retries or self._stopping.is_set():
@@ -184,12 +222,16 @@ class BatchExporter:
             if self._stopping.wait(min(wait, _MAX_DELAY)):
                 break
 
-        self.dropped += len(batch)
-        logger.warning("pulse: dropped %d spans after %d attempts", len(batch), self._config.max_retries + 1)
+        logger.warning("pulse: dropped %s after %d attempts", what, self._config.max_retries + 1)
+        return False
 
     def _backoff(self, attempt: int) -> float:
         base: float = min(30.0, 0.5 * 2**attempt)
         return base * (0.5 + self._random() / 2)
+
+
+def _encode(value: dict[str, Any]) -> bytes:
+    return json.dumps(value, separators=(",", ":"), default=str).encode()
 
 
 def _retry_after(headers: Mapping[str, str]) -> float | None:

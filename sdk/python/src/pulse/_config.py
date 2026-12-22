@@ -75,6 +75,11 @@ class Config:
         return self.endpoint.rstrip("/") + "/v1/spans"
 
     @property
+    def feedback_url(self) -> str:
+        """Full URL of the user feedback endpoint."""
+        return self.endpoint.rstrip("/") + "/v1/feedback"
+
+    @property
     def guard_url(self) -> str:
         """Full URL of the Budget Guard state."""
         return self.endpoint.rstrip("/") + "/v1/guard"
