@@ -640,8 +640,9 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `GET /v1/projects/{id}/sessions/turns?session=` | One session as a conversation: its traces, oldest first, with what was asked and answered |
 | `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
 | `GET /v1/projects/{id}/metrics/privacy` | What the SDK's Privacy Shield masked, by kind, over time and by span name: counts only |
+| `GET /v1/projects/{id}/metrics/feedback` | How people rated the window's answers: totals and a time series |
 | `GET /v1/projects/{id}/prompts` | The prompts the app's model calls used, each with its latest versions |
-| `GET /v1/projects/{id}/prompts/versions?name=` | One prompt's versions side by side: calls, cost, latency, a series each, and each evaluator's verdicts |
+| `GET /v1/projects/{id}/prompts/versions?name=` | One prompt's versions side by side: calls, cost, latency, a series each, each evaluator's verdicts and people's ratings |
 | `GET /v1/projects/{id}/simulations/model-swap` | The window's model calls re-priced at another model's price |
 | `GET /v1/prices` | Every model Pulse can price, with its price now |
 
@@ -658,6 +659,7 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `name` | Case-insensitive part of the trace name; `%` and `_` are plain characters |
 | `minDurationMs` | Traces that took at least this many milliseconds, first span start to last span end |
 | `minCostUsd` | Traces whose model calls cost at least this many US dollars in total, such as `0.05` |
+| `feedback` | Traces people [rated](ingest.md#user-feedback): `up`, `down`, `any`, or `comment` for those rated with a comment |
 | `sort` | `newest` (default), `slowest` or `costliest` |
 | `limit` | 1–100, default 50 |
 | `cursor` | `nextCursor` of the previous page, with the same other parameters; `newest` only |
@@ -670,11 +672,15 @@ GET /v1/projects/0193…/traces?status=error&limit=1
     "startedAt": "2026-12-02T11:59:50Z", "endedAt": "2026-12-02T11:59:53Z", "durationMs": 3000,
     "status": "error", "userRef": "user-42", "sessionRef": null, "tags": ["support"],
     "spanCount": 3, "errorCount": 1, "inputTokens": 1600, "outputTokens": 700,
-    "costUsd": 0.0088, "models": ["gpt-4.1-2025-04-14"]
+    "costUsd": 0.0088, "models": ["gpt-4.1-2025-04-14"],
+    "feedback": { "rating": "down", "comment": "It answered another question.", "ratedAt": "2026-12-02T12:01:10Z" }
   }],
   "nextCursor": "AAZhpWFJ-YBL-S81d7NNpqPOkp0ODkc2"
 }
 ```
+
+`feedback` is what a person thought of the answer, or `null`; its `comment` is
+`null` when they wrote none.
 
 `nextCursor` is `null` on the last page. Pages are ordered by `startedAt`,
 then `traceId`, so they never repeat or skip a trace; a trace that is still
@@ -689,9 +695,9 @@ the window, longest or most expensive first (ties by `traceId`), and
 
 `GET /v1/projects/{id}/traces/summary` takes the list's filters (`from`, `to`,
 `status`, `provider`, `model`, `prompt`, `promptVersion`, `tag`, `user`,
-`session`, `name`, `minDurationMs`, `minCostUsd`) and totals every trace they
-match. Ask Pulse
-uses it to answer questions such as "what did user 42 cost this week".
+`session`, `name`, `minDurationMs`, `minCostUsd`, `feedback`) and totals every
+trace they match. Ask Pulse uses it to answer questions such as "what did user
+42 cost this week".
 
 ```json
 GET /v1/projects/0193…/traces/summary?user=user-42&from=2026-11-28T00:00:00Z
@@ -788,14 +794,16 @@ GET /v1/projects/0193…/sessions?limit=1
   "items": [{
     "sessionRef": "chat-1", "userRef": "user-42",
     "startedAt": "2026-12-02T11:30:00Z", "endedAt": "2026-12-02T11:50:03Z", "durationMs": 1203000,
-    "traces": 3, "errorTraces": 1, "inputTokens": 3000, "outputTokens": 1500, "costUsd": 0.018
+    "traces": 3, "errorTraces": 1, "inputTokens": 3000, "outputTokens": 1500, "costUsd": 0.018,
+    "ratedUp": 1, "ratedDown": 0
   }],
   "nextCursor": "AAZhpT5NEMBjaGF0LTE"
 }
 ```
 
 `userRef` is that of the session's latest trace that names a user. `endedAt` is
-when its last trace ended, which is what `recent` sorts by.
+when its last trace ended, which is what `recent` sorts by. `ratedUp` and
+`ratedDown` count its traces that a person [rated](ingest.md#user-feedback).
 
 `GET /v1/projects/{id}/sessions/summary` takes `from`, `to`, `status` and
 `user`, and returns `sessions`, `errorSessions`, `traces`, `inputTokens`,
@@ -903,6 +911,32 @@ and its `masked` is the bucket's total. `spanNames` lists the 10 span names
 with the most masked values. Buckets are aligned to UTC, and only buckets
 with masked values are listed.
 
+### Feedback metrics
+
+What people thought of the answers
+([decision 0051](../decisions/0051-user-feedback.md)), sent by the app with
+[`POST /v1/feedback`](ingest.md#user-feedback).
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | As for traces, but the default is the 7 days before `to`; the window applies to the trace start, not to when it was rated |
+| `interval` | `1h`, `6h` or `1d`; default: the finest with at most 200 points; at most 500 points |
+
+```json
+GET /v1/projects/0193…/metrics/feedback?interval=1d
+{
+  "from": "2026-11-25T12:00:00Z", "to": "2026-12-02T12:00:00Z", "interval": "1d",
+  "up": 2, "down": 1, "comments": 2,
+  "series": [
+    { "at": "2026-12-01T00:00:00Z", "up": 0, "down": 1 },
+    { "at": "2026-12-02T00:00:00Z", "up": 2, "down": 0 }
+  ]
+}
+```
+
+`comments` counts the ratings that came with one; `feedback=comment` lists their
+traces. Buckets are aligned to UTC, and only buckets with ratings are listed.
+
 ### Prompt versions
 
 Which prompt template, and which version of it, made each model call
@@ -958,14 +992,18 @@ GET /v1/projects/0193…/prompts/versions?name=answer_ticket&interval=1d
   "evals": [
     { "evaluatorId": "0193…", "name": "Mentions a refund", "kind": "rule",
       "versions": [ { "version": "3", "passed": 1, "checked": 2 }, { "version": "4", "passed": 2, "checked": 2 } ] }
-  ]
+  ],
+  "ratings": [ { "version": "4", "up": 2, "down": 0 }, { "version": "3", "up": 1, "down": 1 } ]
 }
 ```
 
 `series` has one entry per listed version, in the same order, and only the
 buckets with calls. `evals` gives each [evaluator's](#evaluators) passes and
 checks per version over the calls that started in the window, under its
-current name; a version an evaluator checked no call of is left out. A prompt
+current name; a version an evaluator checked no call of is left out. `ratings`
+counts the traces that people [rated](ingest.md#user-feedback) and that called
+each version in the window, in the order of `series`; a trace that used two
+versions counts for both, and a version nobody rated is left out. A prompt
 with no calls in the window comes back with zero calls and empty lists.
 
 ### Model swap simulation
@@ -1049,6 +1087,7 @@ each export is recorded in the audit log as `data.exported`.
 {"traceId":"4bf9…","name":"answer_ticket","startedAt":"…","endedAt":"…","status":"error",
  "userRef":"user-42","sessionRef":null,"tags":["support"],"metadata":{"plan":"pro"},
  "spanCount":2,"errorCount":1,"inputTokens":1000,"outputTokens":500,"costUsd":0.006,
+ "feedback":{"rating":"down","ratedAt":"…","comment":"It answered another question."},
  "spans":[{"spanId":"0000000000000001","parentSpanId":null,"kind":"agent","name":"answer_ticket", … },
           {"spanId":"0000000000000002","parentSpanId":"0000000000000001","kind":"llm","name":"chat.completions",
            "startedAt":"…","endedAt":"…","status":"error","errorMessage":"rate limited","provider":"openai",
@@ -1057,12 +1096,13 @@ each export is recorded in the audit log as `data.exported`.
            "attributes":{"temperature":0.2},"input":{…},"output":{…}}]}
 ```
 
-Spans carry the same cache fields as [one trace](#one-trace).
+Spans carry the same cache fields as [one trace](#one-trace). `feedback` is
+`null` for a trace nobody rated.
 
 | Parameter | |
 |---|---|
-| The [trace list's filters](#listing-traces) | `from`, `to`, `status`, `provider`, `model`, `prompt`, `promptVersion`, `user`, `session`, `name`, `tag`, `minDurationMs`, `minCostUsd`; at most 92 days |
-| `content` | `false` leaves out each span's `input` and `output`. Default `true` |
+| The [trace list's filters](#listing-traces) | `from`, `to`, `status`, `provider`, `model`, `prompt`, `promptVersion`, `user`, `session`, `name`, `tag`, `minDurationMs`, `minCostUsd`, `feedback`; at most 92 days |
+| `content` | `false` leaves out each span's `input` and `output`, and the comment of its feedback. Default `true` |
 | `cursor` | The `next` of an earlier export, to continue it |
 
 - One request writes at most 10,000 traces. When more match, the last line is

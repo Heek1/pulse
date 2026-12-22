@@ -244,6 +244,45 @@ log a partial success; they do not retry it.
 | Events per span | 128 read |
 | Attribute value nesting | 8 levels |
 
+## User feedback
+
+```
+POST /v1/feedback
+Authorization: Bearer pk_<prefix>_<secret>
+Content-Type: application/json
+```
+
+What a person thought of an answer: a thumbs up or down on its trace, with an
+optional comment ([decision 0051](../decisions/0051-user-feedback.md)). The
+SDKs' `feedback` sends it; apps that send OpenTelemetry can post it themselves,
+with the trace id their exporter used.
+
+```bash
+curl https://pulse.example.com/v1/feedback \
+  -H "Authorization: Bearer $PULSE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "rating": "down", "comment": "It answered another question."}'
+```
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `traceId` | string | yes | 32 hex characters, not all zeros |
+| `rating` | string | yes | `up`, `down`, or `none` to take the trace's feedback back |
+| `comment` | string | no | Cut to 2,000 characters; control characters other than line breaks and tabs become spaces. Not with `none` |
+
+- **`204 No Content`** means it is stored.
+- **A trace has one feedback.** Sending another replaces it, rating and comment,
+  so a retry is safe and a person can change their mind.
+- **It can arrive before its trace.** Pulse keeps it and shows it once the trace
+  is there. For the same reason it does not check that the trace exists: feedback
+  with a mistyped id is accepted and never shows.
+- **Send it from your server.** The API key can write traces, so it must not be in
+  a web page or a mobile app. Give the page the trace's id with the answer, and
+  let it send the id and the click to your server.
+- Feedback is deleted with its trace, at the end of the project's retention.
+- The body may be 64 KiB; gzip, errors and retries work as for spans. Rate limits
+  are the same as for ingest, counted separately.
+
 ## Limits
 
 | Limit | Value |
@@ -296,7 +335,7 @@ later, and honour `Retry-After`.
 
 | Status | `code` | Retry? |
 |---|---|---|
-| 202 | — | — |
+| 202, 204 | — | — |
 | 400 | `invalid_json`, `invalid_gzip`, `validation_failed` | No: fix the batch |
 | 401 | `unauthorized` | No: check the key |
 | 413 | `payload_too_large` | No: send smaller batches |
@@ -331,8 +370,9 @@ Send `Content-Type: application/json` and, optionally, `Content-Encoding: gzip`.
 
 ### `payload_too_large`
 
-The body is larger than 1 MiB before or after decompression. Send smaller
-batches; the SDKs flush at 100 spans or 2 seconds, well below the limit.
+The body is larger than 1 MiB (64 KiB for feedback) before or after
+decompression. Send smaller batches; the SDKs flush at 100 spans or 2 seconds,
+well below the limit.
 
 ### `invalid_json`
 
