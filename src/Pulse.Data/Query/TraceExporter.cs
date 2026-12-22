@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Npgsql;
+using Pulse.Core.Feedback;
 using Pulse.Core.Ingest;
 using Pulse.Core.Query;
 
@@ -28,7 +29,8 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         SpanCount = 9, ErrorCount = 10, InputTokens = 11, OutputTokens = 12, Cost = 13, Metadata = 14,
         SpanId = 15, ParentSpanId = 16, SpanKindColumn = 17, SpanName = 18, SpanStarted = 19, SpanEnded = 20, SpanStatusColumn = 21,
         ErrorMessage = 22, Provider = 23, Model = 24, SpanInputTokens = 25, SpanOutputTokens = 26, SpanCost = 27, Attributes = 28,
-        Input = 29, Output = 30, CacheRead = 31, CacheWrite = 32, CacheSaved = 33;
+        Input = 29, Output = 30, CacheRead = 31, CacheWrite = 32, CacheSaved = 33,
+        Rating = 34, Comment = 35, RatedAt = 36;
 
     public async Task<ExportResult> WriteAsync(
         Guid projectId, TraceFilter filter, TraceCursor? after, bool content, Stream output, int maxTraces, CancellationToken cancellationToken)
@@ -59,6 +61,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
 
         // One fixed fragment either way; content is left out in the database, not after reading it.
         var contentColumns = content ? "s.input::text, s.output::text" : "NULL::text, NULL::text";
+        var commentColumn = content ? "f.comment" : "NULL::text";
         sql.Append(
             $"""
                 ORDER BY t.started_at, t.trace_id
@@ -68,8 +71,9 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
                    c.span_count, c.error_count, c.input_tokens, c.output_tokens, c.total_cost_usd, c.metadata::text,
                    s.span_id, s.parent_span_id, s.kind, s.name, s.started_at, s.ended_at, s.status, s.error_message,
                    s.provider, s.model, s.input_tokens, s.output_tokens, s.cost_usd, s.attributes::text, {contentColumns},
-                   s.cache_read_tokens, s.cache_write_tokens, s.cache_saved_usd
+                   s.cache_read_tokens, s.cache_write_tokens, s.cache_saved_usd, f.rating, {commentColumn}, f.rated_at
             FROM chosen c
+            LEFT JOIN trace_feedback f ON f.project_id = c.project_id AND f.trace_id = c.trace_id
             LEFT JOIN spans s ON s.project_id = c.project_id AND s.trace_id = c.trace_id
                 AND s.day = c.day AND s.retention_days = c.retention_days
             ORDER BY c.started_at, c.trace_id, c.day, s.started_at, s.span_id
@@ -105,7 +109,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
 
                     current = key;
                     last = new TraceCursor(Utc(reader, Started), key.Item1);
-                    StartTrace(writer, reader);
+                    StartTrace(writer, reader, content);
                 }
 
                 if (!reader.IsDBNull(SpanId))
@@ -124,7 +128,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         return new ExportResult(written, null);
     }
 
-    private static void StartTrace(Utf8JsonWriter writer, NpgsqlDataReader reader)
+    private static void StartTrace(Utf8JsonWriter writer, NpgsqlDataReader reader, bool content)
     {
         writer.WriteStartObject();
         writer.WriteString("traceId", TraceIds.FormatTraceId(reader.GetGuid(TraceId)));
@@ -155,7 +159,28 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         writer.WriteNumber("inputTokens", reader.GetInt64(InputTokens));
         writer.WriteNumber("outputTokens", reader.GetInt64(OutputTokens));
         writer.WriteNumber("costUsd", reader.GetDecimal(Cost));
+        WriteFeedback(writer, reader, content);
         writer.WriteStartArray("spans");
+    }
+
+    /// <summary>The trace's rating; its comment is content, so it is written only with content.</summary>
+    private static void WriteFeedback(Utf8JsonWriter writer, NpgsqlDataReader reader, bool content)
+    {
+        if (reader.IsDBNull(Rating))
+        {
+            writer.WriteNull("feedback");
+            return;
+        }
+
+        writer.WriteStartObject("feedback");
+        writer.WriteString("rating", FeedbackWireNames.Format((FeedbackRating)reader.GetInt16(Rating)));
+        writer.WriteString("ratedAt", Utc(reader, RatedAt));
+        if (content)
+        {
+            WriteText(writer, "comment", reader, Comment);
+        }
+
+        writer.WriteEndObject();
     }
 
     private static void WriteSpan(Utf8JsonWriter writer, NpgsqlDataReader reader, bool content)

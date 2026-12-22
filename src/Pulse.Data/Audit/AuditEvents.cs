@@ -1,6 +1,7 @@
 using System.Globalization;
 using Pulse.Core.Audit;
 using Pulse.Core.Budgets;
+using Pulse.Core.Feedback;
 using Pulse.Core.Ingest;
 using Pulse.Core.Query;
 using Pulse.Data.Budgets;
@@ -156,6 +157,7 @@ public static class AuditEvents
         Add("tag", filter.Tags.Count > 0 ? string.Join(",", filter.Tags) : null);
         Add("minDurationMs", filter.MinDuration is { } duration ? ((long)duration.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) : null);
         Add("minCostUsd", filter.MinCostUsd?.ToString(CultureInfo.InvariantCulture));
+        Add("feedback", filter.Feedback is { } feedback ? FeedbackWireNames.FormatFilter(feedback) : null);
         if (filters.Count > 0)
         {
             details["filters"] = string.Join("; ", filters);

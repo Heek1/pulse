@@ -3,10 +3,14 @@ using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 using Pulse.Core.Budgets;
+using Pulse.Core.Feedback;
 using Pulse.Core.Ingest;
 using Pulse.Core.Query;
 
 namespace Pulse.Data.Query;
+
+/// <summary>What a person thought of a trace's answer (docs/decisions/0051).</summary>
+public sealed record TraceRating(FeedbackRating Rating, string? Comment, DateTimeOffset RatedAt);
 
 /// <summary>A trace row as lists show it.</summary>
 public sealed record TraceSummary(
@@ -23,7 +27,8 @@ public sealed record TraceSummary(
     long InputTokens,
     long OutputTokens,
     decimal CostUsd,
-    IReadOnlyList<string> Models);
+    IReadOnlyList<string> Models,
+    TraceRating? Feedback = null);
 
 /// <summary>One page of traces in the order asked for.</summary>
 public sealed record TracePage(IReadOnlyList<TraceSummary> Items, TraceCursor? Next);
@@ -84,6 +89,12 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         "t.trace_id, t.name, t.started_at, t.ended_at, t.status, t.user_ref, t.session_ref, t.tags, " +
         "t.span_count, t.error_count, t.input_tokens, t.output_tokens, t.total_cost_usd";
 
+    /// <summary>Joins the feedback of <c>traces t</c>, or of a page of them.</summary>
+    internal const string FeedbackJoin = "LEFT JOIN trace_feedback f ON f.project_id = t.project_id AND f.trace_id = t.trace_id";
+
+    /// <summary>What <see cref="ReadFeedback"/> reads, in its order.</summary>
+    internal const string FeedbackColumns = "f.rating, f.comment, f.rated_at";
+
     public async Task<TracePage> ListAsync(
         Guid projectId, TraceFilter filter, TraceOrder order, TraceCursor? after, int limit, CancellationToken cancellationToken)
     {
@@ -130,8 +141,9 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             )
             SELECT t.trace_id, t.name, t.started_at, t.ended_at, t.status, t.user_ref, t.session_ref, t.tags,
                    t.span_count, t.error_count, t.input_tokens, t.output_tokens, t.total_cost_usd,
-                   coalesce(m.models, '{}')
+                   coalesce(m.models, '{}'), {{FeedbackColumns}}
             FROM page t
+            {{FeedbackJoin}}
             LEFT JOIN LATERAL (
                 SELECT array_agg(DISTINCT s.model ORDER BY s.model) AS models
                 FROM spans s
@@ -149,7 +161,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         {
             while (await reader.ReadAsync(cancellationToken))
             {
-                items.Add(ReadSummary(reader, reader.GetFieldValue<string[]>(13)));
+                items.Add(ReadSummary(reader, reader.GetFieldValue<string[]>(13)) with { Feedback = ReadFeedback(reader, 14) });
             }
         }
 
@@ -214,8 +226,9 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         var rows = new List<(TraceSummary Summary, short Retention, DateOnly Day, string? Metadata)>();
         await using (var command = new NpgsqlCommand(
             $"""
-            SELECT {SummaryColumns}, t.retention_days, t.day, t.metadata::text
+            SELECT {SummaryColumns}, t.retention_days, t.day, t.metadata::text, {FeedbackColumns}
             FROM traces t
+            {FeedbackJoin}
             WHERE t.project_id = @project AND t.trace_id = @trace AND t.day BETWEEN @first_day AND @last_day
             ORDER BY t.day
             """,
@@ -230,7 +243,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             while (await reader.ReadAsync(cancellationToken))
             {
                 rows.Add((
-                    ReadSummary(reader, []),
+                    ReadSummary(reader, []) with { Feedback = ReadFeedback(reader, 16) },
                     reader.GetInt16(13),
                     reader.GetFieldValue<DateOnly>(14),
                     reader.IsDBNull(15) ? null : reader.GetString(15)));
@@ -379,6 +392,24 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             command.Parameters.Add(new NpgsqlParameter<decimal>("min_cost", minCost));
         }
 
+        if (filter.Feedback is { } feedback)
+        {
+            sql.AppendLine("      AND EXISTS (SELECT 1 FROM trace_feedback f WHERE f.project_id = t.project_id AND f.trace_id = t.trace_id");
+            switch (feedback)
+            {
+                case FeedbackFilter.Up or FeedbackFilter.Down:
+                    sql.AppendLine("            AND f.rating = @rating");
+                    command.Parameters.Add(new NpgsqlParameter<short>(
+                        "rating", (short)(feedback == FeedbackFilter.Up ? FeedbackRating.Up : FeedbackRating.Down)));
+                    break;
+                case FeedbackFilter.Commented:
+                    sql.AppendLine("            AND f.comment IS NOT NULL");
+                    break;
+            }
+
+            sql.AppendLine("      )");
+        }
+
         // One span has to match all of these: "calls of this model made with this prompt".
         if (filter.Provider is not null || filter.Model is not null || filter.PromptName is not null)
         {
@@ -440,6 +471,11 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         reader.GetInt64(11),
         reader.GetDecimal(12),
         models);
+
+    /// <summary>The feedback at <paramref name="first"/>, or <c>null</c> for a trace nobody rated.</summary>
+    internal static TraceRating? ReadFeedback(NpgsqlDataReader reader, int first) => reader.IsDBNull(first)
+        ? null
+        : new TraceRating((FeedbackRating)reader.GetInt16(first), Text(reader, first + 1), Utc(reader.GetFieldValue<DateTime>(first + 2)));
 
     private static SpanSummary ReadSpan(NpgsqlDataReader reader) => new(
         reader.GetInt64(0),

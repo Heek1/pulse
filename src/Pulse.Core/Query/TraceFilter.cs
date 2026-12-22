@@ -1,3 +1,4 @@
+using Pulse.Core.Feedback;
 using Pulse.Core.Ingest;
 
 namespace Pulse.Core.Query;
@@ -42,6 +43,9 @@ public sealed record TraceFilter
 
     /// <summary>Traces whose model calls cost at least this much in total.</summary>
     public decimal? MinCostUsd { get; init; }
+
+    /// <summary>Traces a person rated (docs/decisions/0051).</summary>
+    public FeedbackFilter? Feedback { get; init; }
 }
 
 /// <summary>
