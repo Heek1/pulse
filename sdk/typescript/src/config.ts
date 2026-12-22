@@ -155,5 +155,7 @@ export function resolveConfig(options: PulseOptions = {}, env: Environment = pro
 
 /** Full URL of the ingest endpoint. */
 export const spansUrl = (config: Config): string => `${trimCharacter(config.endpoint, "/", "end")}/v1/spans`;
+/** Full URL of the user feedback endpoint. */
+export const feedbackUrl = (config: Config): string => `${trimCharacter(config.endpoint, "/", "end")}/v1/feedback`;
 /** Full URL of the Budget Guard state. */
 export const guardUrl = (config: Config): string => `${trimCharacter(config.endpoint, "/", "end")}/v1/guard`;

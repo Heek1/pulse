@@ -14,6 +14,8 @@
  *       );
  *     });
  *
+ *     pulse.feedback(traceId, "up");            // what the user thought of the answer
+ *
  * Until `init` is called with an API key every span is a no-op, so instrumented
  * code runs unchanged in tests and local scripts. Nothing in this package throws
  * into your application because Pulse is down or misconfigured.
@@ -21,6 +23,7 @@
 
 import { Client } from "./client.js";
 import { isSendableApiKey, type PulseOptions, resolveConfig } from "./config.js";
+import type { FeedbackRating } from "./feedback.js";
 import { BudgetExceeded } from "./guard.js";
 import { log, setLogger } from "./log.js";
 import { makePrompt, runInPrompt } from "./prompt.js";
@@ -33,6 +36,7 @@ import { wrap as wrapClient } from "./wrap.js";
 export type { Logger } from "./log.js";
 export type { PulseOptions } from "./config.js";
 export type { Detector, PrivacyShieldOptions } from "./privacy.js";
+export type { FeedbackRating } from "./feedback.js";
 export type { BudgetExceededDetails } from "./guard.js";
 export type { PromptRef } from "./prompt.js";
 export type { AttributeValue, Span, SpanKind } from "./span.js";
@@ -173,7 +177,39 @@ export function wrap<T>(client: T, options: { provider?: string } = {}): T {
   return wrapClient(client, () => active.tracer, SHAPES, options.provider);
 }
 
-/** Sends queued spans now; resolves to false if the timeout expired first. */
+/**
+ * The id of the trace that is running, to hand out with its answer so that `feedback`
+ * can say later what the user thought of it. `undefined` outside a trace, and when the
+ * trace is not recorded: Pulse is off, or sampling left it out.
+ */
+export function currentTraceId(): string | undefined {
+  const current = currentSpan();
+  return current?.sampled && active.tracer.recording ? current.traceId : undefined;
+}
+
+export interface FeedbackOptions {
+  /** What the person wrote, up to 2,000 characters. */
+  comment?: string;
+}
+
+/**
+ * Tells Pulse what a person thought of an answer: `"up"` or `"down"`, with an optional
+ * comment. A trace has one feedback, so sending another replaces it, and `"none"` takes
+ * it back.
+ *
+ * `traceId` is what `currentTraceId()` returned while the answer was made; it can have
+ * been to the user's browser and back, and `undefined` does nothing. Call this on your
+ * server, never with an API key in a page or an app.
+ *
+ * The comment is masked by Privacy Shield, cut to 2,000 characters, and left out when
+ * content capture is off. Sending happens in the background, like spans: this returns
+ * at once, and a value Pulse cannot use is a warning in the log, never an exception.
+ */
+export function feedback(traceId: string | undefined, rating: FeedbackRating, options?: FeedbackOptions): void {
+  active.feedback(traceId, rating, options);
+}
+
+/** Sends queued spans and feedback now; resolves to false if the timeout expired first. */
 export function flush(timeoutMs?: number): Promise<boolean> {
   return active.flush(timeoutMs);
 }

@@ -7,6 +7,7 @@ import { captureLog, fakeFetch } from "./helpers.js";
 function exporter(fetch: typeof globalThis.fetch, options: Partial<ExporterOptions> = {}) {
   return new BatchExporter({
     url: "http://pulse.test/v1/spans",
+    feedbackUrl: "http://pulse.test/v1/feedback",
     apiKey: "pk_test",
     flushIntervalMs: 60_000,
     maxBatchSpans: 100,

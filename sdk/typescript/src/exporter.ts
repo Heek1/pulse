@@ -2,6 +2,7 @@
 
 import { promisify } from "node:util";
 import { gzip as gzipCallback } from "node:zlib";
+import type { WireFeedback } from "./feedback.js";
 import { log } from "./log.js";
 import type { WireSpan } from "./span.js";
 import type { SpanSink } from "./tracer.js";
@@ -12,9 +13,11 @@ const gzip = promisify(gzipCallback);
 
 const RETRYABLE = new Set([408, 425, 429, 500, 502, 503, 504]);
 const MAX_DELAY_MS = 60_000;
+const MAX_QUEUED_FEEDBACK = 1_000;
 
 export interface ExporterOptions {
   url: string;
+  feedbackUrl: string;
   apiKey: string;
   flushIntervalMs: number;
   maxBatchSpans: number;
@@ -37,6 +40,8 @@ export interface ExporterOptions {
  *   are logged and dropped, because retrying cannot fix them.
  * - When the queue is full the oldest spans are dropped and counted: memory stays
  *   bounded even when Pulse is unreachable for a long time.
+ * - User feedback has a queue of its own and goes out between batches, one request
+ *   each, with the same retries.
  * - Its timers never keep the process alive on their own.
  */
 export class BatchExporter implements SpanSink {
@@ -44,8 +49,11 @@ export class BatchExporter implements SpanSink {
   dropped = 0;
   /** Spans Pulse accepted. */
   sent = 0;
+  /** Users' feedback dropped, for the same reasons as spans. */
+  droppedFeedback = 0;
 
   private readonly queue: WireSpan[] = [];
+  private readonly feedback: WireFeedback[] = [];
   private readonly random: () => number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private draining: Promise<void> | null = null;
@@ -68,26 +76,48 @@ export class BatchExporter implements SpanSink {
     }
 
     this.queue.push(span);
-    if (this.timer === null) {
-      this.timer = setInterval(() => void this.drain(), this.options.flushIntervalMs);
-      this.timer.unref();
-    }
-
+    this.startTimer();
     if (this.queue.length >= this.options.maxBatchSpans) {
       void this.drain();
     }
   }
 
+  /** Adds one trace's feedback; returns immediately. */
+  enqueueFeedback(feedback: WireFeedback): void {
+    if (this.stopping) {
+      return;
+    }
+
+    if (this.feedback.length >= MAX_QUEUED_FEEDBACK) {
+      this.feedback.shift();
+      this.droppedFeedback += 1;
+    }
+
+    this.feedback.push(feedback);
+    this.startTimer();
+  }
+
+  private startTimer(): void {
+    if (this.timer === null) {
+      this.timer = setInterval(() => void this.drain(), this.options.flushIntervalMs);
+      this.timer.unref();
+    }
+  }
+
+  private get pending(): boolean {
+    return this.queue.length > 0 || this.feedback.length > 0;
+  }
+
   /** Sends everything queued so far. Resolves to false if `timeoutMs` expired first. */
   async flush(timeoutMs: number = this.options.shutdownTimeoutMs): Promise<boolean> {
-    if (this.queue.length === 0 && this.draining === null) {
+    if (!this.pending && this.draining === null) {
       return true; // schedules nothing, so an exit hook that flushes lets the process end
     }
 
     const done = (async () => {
       do {
         await this.drain();
-      } while (this.queue.length > 0 && !this.stopping);
+      } while (this.pending && !this.stopping);
       return true;
     })();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -121,15 +151,31 @@ export class BatchExporter implements SpanSink {
       log.warn(`dropped ${this.queue.length} spans that could not be sent before shutdown`);
       this.queue.length = 0;
     }
+
+    if (this.feedback.length > 0) {
+      this.droppedFeedback += this.feedback.length;
+      log.warn(`dropped feedback on ${this.feedback.length} answers that could not be sent before shutdown`);
+      this.feedback.length = 0;
+    }
   }
 
-  /** Sends queued batches one after another; concurrent calls share one run. */
+  /**
+   * Sends what is queued, one request after another; concurrent calls share one run.
+   * Batches and feedback take turns, so neither waits for the other's queue to empty.
+   */
   private drain(): Promise<void> {
     this.draining ??= (async () => {
       try {
-        while (this.queue.length > 0 && !this.stopping) {
+        while (this.pending && !this.stopping) {
           const batch = this.queue.splice(0, this.options.maxBatchSpans);
-          await this.sendSafely(batch);
+          const feedback = this.feedback.shift();
+          if (batch.length > 0) {
+            await this.sendSafely(batch);
+          }
+
+          if (feedback !== undefined) {
+            await this.sendFeedbackSafely(feedback);
+          }
         }
       } finally {
         this.draining = null;
@@ -147,6 +193,17 @@ export class BatchExporter implements SpanSink {
     }
   }
 
+  private async sendFeedbackSafely(feedback: WireFeedback): Promise<void> {
+    try {
+      if (!(await this.post(this.options.feedbackUrl, JSON.stringify(feedback), "a user's feedback"))) {
+        this.droppedFeedback += 1;
+      }
+    } catch (error) {
+      this.droppedFeedback += 1;
+      log.warn("dropped a user's feedback after an unexpected error", error);
+    }
+  }
+
   private async send(batch: WireSpan[]): Promise<void> {
     const raw = JSON.stringify({ spans: batch });
     if (byteLength(raw) > MAX_BODY_BYTES && batch.length > 1) {
@@ -157,6 +214,15 @@ export class BatchExporter implements SpanSink {
       return;
     }
 
+    if (await this.post(this.options.url, raw, `${batch.length} spans`)) {
+      this.sent += batch.length;
+    } else {
+      this.dropped += batch.length;
+    }
+  }
+
+  /** Sends one body, with retries. Resolves to false when it gave up: `what` was not delivered. */
+  private async post(url: string, raw: string, what: string): Promise<boolean> {
     const body = await gzip(raw);
     const headers = {
       "Content-Type": "application/json",
@@ -169,7 +235,7 @@ export class BatchExporter implements SpanSink {
     for (let attempt = 0; attempt < attempts; attempt++) {
       let delay: number | null = null;
       try {
-        const response = await send(this.options.url, {
+        const response = await send(url, {
           method: "POST",
           headers,
           body,
@@ -177,15 +243,13 @@ export class BatchExporter implements SpanSink {
         });
         await response.body?.cancel().catch(() => undefined); // frees the connection
         if (response.ok) {
-          this.sent += batch.length;
-          return;
+          return true;
         }
 
         if (!RETRYABLE.has(response.status)) {
-          this.dropped += batch.length;
           const hint = response.status === 401 || response.status === 403 ? " (check the API key)" : "";
-          log.warn(`Pulse rejected ${batch.length} spans with HTTP ${response.status}${hint}; not retrying`);
-          return;
+          log.warn(`Pulse rejected ${what} with HTTP ${response.status}${hint}; not retrying`);
+          return false;
         }
 
         delay = retryAfter(response.headers.get("retry-after"));
@@ -203,8 +267,8 @@ export class BatchExporter implements SpanSink {
       }
     }
 
-    this.dropped += batch.length;
-    log.warn(`dropped ${batch.length} spans after ${attempts} attempts`);
+    log.warn(`dropped ${what} after ${attempts} attempts`);
+    return false;
   }
 
   private backoff(attempt: number): number {
