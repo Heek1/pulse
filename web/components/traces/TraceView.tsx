@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { FeedbackNote } from "@/components/feedback/Rating";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
 import { ModelList, TraceStatus } from "@/components/traces/Labels";
@@ -224,6 +225,8 @@ export function TraceView({ traceId }: { traceId: string }) {
           </div>
         )}
       </dl>
+
+      {trace.feedback !== null && <FeedbackNote feedback={trace.feedback} className={styles.feedback} />}
 
       {!isEmptyContent(metadata) && (
         <details className={styles.metadata}>

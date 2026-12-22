@@ -32,9 +32,8 @@
 
 /* The numbers that answer "how did this request go?", in one strip. */
 .stats {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, auto));
-  justify-content: start;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-3) var(--space-6);
   margin: 0 0 var(--space-4);
   padding: var(--space-4) var(--space-5);
@@ -103,6 +102,10 @@
   background: var(--surface-hover);
 }
 
+.feedback {
+  margin-bottom: var(--space-5);
+}
+
 .metadata {
   margin-bottom: var(--space-5);
   border: 1px solid var(--line);
@@ -150,6 +153,7 @@
 
 @media (max-width: 900px) {
   .stats {
+    display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-4);
   }

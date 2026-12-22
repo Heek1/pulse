@@ -94,7 +94,7 @@ function ExportForm({ projectId, filters, onClose }: { projectId: string; filter
         name="content"
         value={content}
         onChange={(event) => setContent(event.target.value as "include" | "omit")}
-        hint="Without them the file holds timings, tokens and costs. Leave them out when it goes somewhere that should not see what users wrote."
+        hint="Without them the file holds timings, tokens, costs and ratings. Leave them, and users’ comments, out when it goes somewhere that should not see what users wrote."
       >
         <option value="include">Include them</option>
         <option value="omit">Leave them out</option>

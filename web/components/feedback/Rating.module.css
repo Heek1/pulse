@@ -1,0 +1,65 @@
+/* Red stays with failures: a disliked answer is amber, whatever the trace's status. */
+.thumb {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.thumb[data-rating="up"] {
+  color: var(--pulse);
+}
+
+.thumb[data-rating="down"] {
+  color: var(--warn);
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.counts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+}
+
+.note {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.note > .thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+}
+
+.noteText {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.noteHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.noteRating {
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.comment {
+  max-width: 72ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

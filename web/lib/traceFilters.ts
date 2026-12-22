@@ -1,5 +1,6 @@
-import type { SpanStatus, Trace, TraceFilterQuery, TraceQuery } from "@/lib/api/types";
+import type { FeedbackFilter, SpanStatus, Trace, TraceFilterQuery, TraceQuery } from "@/lib/api/types";
 import { DEMO } from "@/lib/demo/mode";
+import { feedbackFilter } from "@/lib/feedback";
 
 /** Time windows the traces list offers, newest first. */
 export const RANGES = [
@@ -31,6 +32,8 @@ export interface TraceFilters {
   prompt?: string;
   /** Narrows `prompt` to one of its versions; ignored without it. */
   promptVersion?: string;
+  /** Traces whose answer somebody rated (docs/decisions/0051). */
+  feedback?: FeedbackFilter;
   tags: string[];
 }
 
@@ -55,6 +58,7 @@ export function filtersFromParams(params: Pick<URLSearchParams, "get" | "getAll"
     prompt,
     // A version belongs to a prompt: the API refuses one alone.
     promptVersion: prompt === undefined ? undefined : text(params.get("promptVersion"))?.slice(0, MAX_PROMPT_VERSION),
+    feedback: feedbackFilter(params.get("feedback")),
     tags: tags.slice(0, MAX_TAGS),
   };
 }
@@ -66,7 +70,7 @@ export function filtersToParams(filters: TraceFilters): URLSearchParams {
     params.set("range", filters.range);
   }
 
-  for (const key of ["status", "model", "name", "user", "session", "prompt"] as const) {
+  for (const key of ["status", "model", "name", "user", "session", "feedback", "prompt"] as const) {
     const value = filters[key];
     if (value) {
       params.set(key, value);
@@ -91,7 +95,14 @@ export function filtersKey(filters: TraceFilters): string {
 
 export function hasNarrowingFilters(filters: TraceFilters): boolean {
   return Boolean(
-    filters.status || filters.model || filters.name || filters.user || filters.session || filters.prompt || filters.tags.length,
+    filters.status ||
+    filters.model ||
+    filters.name ||
+    filters.user ||
+    filters.session ||
+    filters.prompt ||
+    filters.feedback ||
+    filters.tags.length,
   );
 }
 
@@ -113,6 +124,7 @@ export function traceFilterQuery(filters: TraceFilters, window: { from: string; 
     session: filters.session,
     prompt: filters.prompt,
     promptVersion: filters.prompt ? filters.promptVersion : undefined,
+    feedback: filters.feedback,
     tags: filters.tags.length > 0 ? filters.tags : undefined,
   };
 }

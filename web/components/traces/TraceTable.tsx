@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { RatingMark } from "@/components/feedback/Rating";
 import { Table } from "@/components/ui/Page";
 import type { Trace } from "@/lib/api/types";
 import { formatAgo, formatCost, formatCount, formatDateTime, formatDuration } from "@/lib/format";
@@ -56,7 +57,12 @@ export function TraceTable({ projectId, traces, now, added, stale }: TraceTableP
           {traces.map((trace) => {
             const href = traceHref(projectId, trace);
             const ago = formatAgo(trace.startedAt, now);
-            const status = <TraceStatus status={trace.status} errorCount={trace.errorCount} />;
+            const status = (
+              <span className={styles.outcome}>
+                <TraceStatus status={trace.status} errorCount={trace.errorCount} />
+                {trace.feedback !== null && <RatingMark feedback={trace.feedback} />}
+              </span>
+            );
             return (
               <tr
                 key={trace.traceId}
