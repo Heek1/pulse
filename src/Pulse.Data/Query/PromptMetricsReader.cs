@@ -64,17 +64,27 @@ public sealed record PromptVersionSeries(string? Version, IReadOnlyList<PromptPo
 /// <param name="Checked">Calls it checked.</param>
 public sealed record PromptEvalTally(Guid EvaluatorId, string EvaluatorName, string Kind, string? Version, long Passed, long Checked);
 
+/// <summary>
+/// What people thought of the traces that used one version of a prompt (docs/decisions/0051).
+/// A trace that used two versions counts for both.
+/// </summary>
+/// <param name="Version">The version; <see langword="null"/> for calls made without one.</param>
+/// <param name="Up">Traces rated up.</param>
+/// <param name="Down">Traces rated down.</param>
+public sealed record PromptRatings(string? Version, long Up, long Down);
+
 /// <summary>Everything the Prompts page shows for one prompt: its versions side by side.</summary>
 public sealed record PromptReport(
     TimeWindow Window,
     MetricsInterval Interval,
     PromptSummary Prompt,
     IReadOnlyList<PromptVersionSeries> Series,
-    IReadOnlyList<PromptEvalTally> Evals);
+    IReadOnlyList<PromptEvalTally> Evals,
+    IReadOnlyList<PromptRatings> Ratings);
 
 /// <summary>
-/// Reads prompt versions from the hourly prompt rollups and pass rates from
-/// <c>eval_results</c> (docs/decisions/0048). A version that changed on every call
+/// Reads prompt versions from the hourly prompt rollups, pass rates from
+/// <c>eval_results</c> (docs/decisions/0048) and ratings from <c>trace_feedback</c>. A version that changed on every call
 /// would add a row per call, so the lists are capped: <see cref="MaxPrompts"/>
 /// prompts, each with its <see cref="MaxVersions"/> most recently used versions.
 /// </summary>
@@ -113,8 +123,8 @@ public sealed class PromptMetricsReader(NpgsqlDataSource dataSource)
     }
 
     /// <summary>
-    /// One prompt's most recent versions with a series per version and each evaluator's
-    /// pass rate per version, or <see langword="null"/> if the prompt made no calls in the window.
+    /// One prompt's most recent versions with a series, each evaluator's pass rate and
+    /// people's ratings per version, or <see langword="null"/> if the prompt made no calls in the window.
     /// </summary>
     public async Task<PromptReport?> ReadAsync(
         Guid projectId, string name, TimeWindow window, MetricsInterval interval, CancellationToken cancellationToken)
@@ -195,12 +205,45 @@ public sealed class PromptMetricsReader(NpgsqlDataSource dataSource)
             }
         }
 
+        // The calls count at their own time, as in the rollups. Feedback knows its trace's partition, so each lookup touches one.
+        var ratings = new List<PromptRatings>();
+        await using (var command = Command(
+            connection,
+            """
+            SELECT coalesce(s.prompt_version, ''),
+                   count(DISTINCT f.trace_id) FILTER (WHERE f.rating = 1),
+                   count(DISTINCT f.trace_id) FILTER (WHERE f.rating = 0)
+            FROM trace_feedback f
+            JOIN spans s ON s.project_id = f.project_id AND s.trace_id = f.trace_id
+                AND s.day = f.day AND s.retention_days = f.retention_days
+            WHERE f.project_id = @project
+              AND f.day BETWEEN @first_day AND @last_day
+              AND s.day BETWEEN @first_day AND @last_day
+              AND s.started_at >= @from AND s.started_at < @to
+              AND s.prompt_name = @name AND coalesce(s.prompt_version, '') = ANY(@versions)
+            GROUP BY 1
+            """,
+            projectId,
+            window))
+        {
+            command.Parameters.Add(new NpgsqlParameter<string>("name", name));
+            command.Parameters.Add(new NpgsqlParameter<string[]>("versions", versions));
+            command.Parameters.Add(new NpgsqlParameter<DateOnly>("first_day", days.First));
+            command.Parameters.Add(new NpgsqlParameter<DateOnly>("last_day", days.Last));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                ratings.Add(new PromptRatings(Version(reader.GetString(0)), reader.GetInt64(1), reader.GetInt64(2)));
+            }
+        }
+
         return new PromptReport(
             window,
             interval,
             prompt,
             [.. versions.Select(v => new PromptVersionSeries(Version(v), series[v]))],
-            evals);
+            evals,
+            [.. ratings.OrderBy(r => Array.IndexOf(versions, r.Version ?? string.Empty))]);
     }
 
     /// <summary>

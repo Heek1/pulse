@@ -101,6 +101,7 @@ public static class DataServiceCollectionExtensions
         services.TryAddSingleton<ModelMetricsReader>();
         services.TryAddSingleton<PrivacyMetricsReader>();
         services.TryAddSingleton<PromptMetricsReader>();
+        services.TryAddSingleton<FeedbackMetricsReader>();
         services.TryAddSingleton<ModelSwapReader>();
         services.TryAddSingleton<BudgetEvaluator>();
         services.TryAddSingleton<GuardStateCache>();
