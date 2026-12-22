@@ -22,6 +22,7 @@ import type {
   RuleInput,
   EvaluatorsResponse,
   ExportQuery,
+  FeedbackMetrics,
   Me,
   Member,
   MetricsQuery,
@@ -108,6 +109,8 @@ export interface PulseApi {
   sessionTurns(projectId: string, query: SessionTurnsQuery, signal?: AbortSignal): Promise<SessionTurns>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
   privacyMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<PrivacyMetrics>;
+  /** How people rated the answers: totals and a series by the hour or longer (docs/decisions/0051). */
+  feedbackMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<FeedbackMetrics>;
   /** The prompts the app's model calls used, each with its latest versions (docs/decisions/0048). */
   prompts(projectId: string, query: PromptQuery, signal?: AbortSignal): Promise<PromptList>;
   /** One prompt's versions side by side: a series each and each evaluator's verdicts. */

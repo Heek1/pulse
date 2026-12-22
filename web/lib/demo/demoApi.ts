@@ -27,6 +27,7 @@ import type {
   JudgeUsage,
   RuleInput,
   EvaluatorsResponse,
+  FeedbackMetrics,
   LatencyEstimate,
   Me,
   Member,
@@ -43,6 +44,7 @@ import type {
   PromptList,
   PromptPoint,
   PromptQuery,
+  PromptRating,
   PromptReport,
   PromptSummary,
   PromptVersion,
@@ -77,6 +79,7 @@ import {
   DAY_MS,
   decodeSessionRef,
   DOWNGRADES,
+  feedbackOf,
   findTrace,
   HOUR_MS,
   maskedCounts,
@@ -88,6 +91,7 @@ import {
   stepCost,
   traceIdOf,
   tracesInMinute,
+  type PlanFeedback,
   type Step,
   type TracePlan,
 } from "./simulator";
@@ -246,8 +250,20 @@ const round = (value: number, digits: number) => Math.round(value * 10 ** digits
 
 const summaries = new WeakMap<TracePlan, Trace>();
 
-/** A trace as lists return it. A trace is `error` if any of its spans failed. */
-function summary(plan: TracePlan): Trace {
+/** What the customer thought of a trace's answer, once they have clicked. */
+function ratingAt(plan: TracePlan, now: number): PlanFeedback | null {
+  const feedback = feedbackOf(plan);
+  return feedback === null || feedback.ratedMs > now ? null : feedback;
+}
+
+/** A trace as lists return it at `now`, with the rating it has by then. */
+function summary(plan: TracePlan, now: number): Trace {
+  const trace = wholeSummary(plan);
+  return trace.feedback === null || Date.parse(trace.feedback.ratedAt) <= now ? trace : { ...trace, feedback: null };
+}
+
+/** A trace with the rating it will get, if any. A trace is `error` if any of its spans failed. */
+function wholeSummary(plan: TracePlan): Trace {
   const cached = summaries.get(plan);
   if (cached !== undefined) {
     return cached;
@@ -268,6 +284,7 @@ function summary(plan: TracePlan): Trace {
     }
   }
 
+  const feedback = feedbackOf(plan);
   const trace: Trace = {
     traceId: traceIdOf(plan),
     name: plan.name,
@@ -284,6 +301,7 @@ function summary(plan: TracePlan): Trace {
     outputTokens,
     costUsd: round(cost, 8),
     models: [...models].sort(),
+    feedback: feedback === null ? null : { rating: feedback.rating, comment: feedback.comment, ratedAt: iso(feedback.ratedMs) },
   };
   summaries.set(plan, trace);
   return trace;
@@ -363,6 +381,14 @@ function matcher(query: TraceFilterQuery): (plan: TracePlan, trace: Trace) => bo
     invalid("minCostUsd", "US dollars from 0 to 1000000, such as 0.05.");
   }
 
+  const feedback = nonEmpty(query.feedback);
+  if (feedback !== undefined && feedback !== "up" && feedback !== "down" && feedback !== "any" && feedback !== "comment") {
+    invalid("feedback", "Use up, down, any or comment.");
+  }
+
+  const rated = (given: Trace["feedback"]) =>
+    given !== null && (feedback === "any" || (feedback === "comment" ? given.comment !== null : given.rating === feedback));
+
   return (plan, trace) =>
     (status === undefined || trace.status === status) &&
     (provider === undefined || plan.steps.some((step) => step.provider === provider)) &&
@@ -373,16 +399,28 @@ function matcher(query: TraceFilterQuery): (plan: TracePlan, trace: Trace) => bo
     (session === undefined || trace.sessionRef === session) &&
     (name === undefined || plan.name.toLowerCase().includes(name)) &&
     (minDuration === undefined || (trace.durationMs ?? -1) >= minDuration) &&
-    (minCost === undefined || trace.costUsd >= minCost);
+    (minCost === undefined || trace.costUsd >= minCost) &&
+    (feedback === undefined || rated(trace.feedback));
 }
 
 /** Every trace that started in `[from, to)` and exists at `now`, newest minute first. */
-async function eachTrace(
+function eachTrace(
   from: number,
   to: number,
   now: number,
   tick: () => Promise<void>,
   visit: (plan: TracePlan, trace: Trace) => void,
+): Promise<void> {
+  return eachPlan(from, to, now, tick, (plan) => visit(plan, summary(plan, now)));
+}
+
+/** The same traces, without adding each one up. */
+async function eachPlan(
+  from: number,
+  to: number,
+  now: number,
+  tick: () => Promise<void>,
+  visit: (plan: TracePlan) => void,
 ): Promise<void> {
   const start = Math.max(from, now - RETENTION_MS);
   const end = Math.min(to, now);
@@ -390,7 +428,7 @@ async function eachTrace(
     await minuteTick(minute, tick);
     for (const plan of tracesInMinute(minute)) {
       if (plan.startMs >= start && plan.startMs < end && visible(plan, now)) {
-        visit(plan, summary(plan));
+        visit(plan);
       }
     }
   }
@@ -466,7 +504,7 @@ function spansOf(plan: TracePlan): Span[] {
 /** Every trace of a session starts in the same stretch, so sessions are grouped one stretch at a time. */
 const STRETCH_MS = SESSION_MINUTES * MINUTE_MS;
 
-/** No trace runs this long, so a stretch's sessions have ended this long after it. */
+/** No trace runs this long, its customer's rating included, so nothing about a stretch changes this long after it. */
 const SETTLE_MS = 10 * MINUTE_MS;
 
 /** The most turns of a session one page holds, as in the API. */
@@ -481,7 +519,7 @@ const MAX_REF = 256;
 function groupSession(sessionRef: string, traces: readonly Trace[]): Session {
   let startMs = Infinity;
   let endMs = 0;
-  const session = { traces: traces.length, errorTraces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  const session = { traces: traces.length, errorTraces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, ratedUp: 0, ratedDown: 0 };
   for (const trace of traces) {
     startMs = Math.min(startMs, Date.parse(trace.startedAt));
     endMs = Math.max(endMs, Date.parse(trace.endedAt ?? trace.startedAt));
@@ -489,6 +527,8 @@ function groupSession(sessionRef: string, traces: readonly Trace[]): Session {
     session.inputTokens += trace.inputTokens;
     session.outputTokens += trace.outputTokens;
     session.costUsd += trace.costUsd;
+    session.ratedUp += trace.feedback?.rating === "up" ? 1 : 0;
+    session.ratedDown += trace.feedback?.rating === "down" ? 1 : 0;
   }
 
   return {
@@ -551,7 +591,7 @@ function shorten(text: string | null): string | null {
 }
 
 /** What was asked and answered in a trace, read as the API reads it: the ticket, and the last model call's text. */
-function turnOf(plan: TracePlan): SessionTurn {
+function turnOf(plan: TracePlan, now: number): SessionTurn {
   const { ticket } = stepContent(plan, 0).input as { ticket: string };
   let last = -1;
   plan.steps.forEach((step, index) => {
@@ -560,7 +600,7 @@ function turnOf(plan: TracePlan): SessionTurn {
     }
   });
   const answer = last < 0 || plan.steps[last]!.status === "error" ? null : demoOutputText(stepContent(plan, last).output);
-  return { trace: summary(plan), asked: shorten(ticket), answered: shorten(answer) };
+  return { trace: summary(plan, now), asked: shorten(ticket), answered: shorten(answer) };
 }
 
 const endOf = (step: Step) => step.offsetMs + step.durationMs;
@@ -569,8 +609,8 @@ const endOf = (step: Step) => step.offsetMs + step.durationMs;
 const EXPORT_LIMIT = 10_000;
 
 /** One line of an export, with the fields in the API's order (docs/decisions/0031). */
-function exportLine(plan: TracePlan, content: boolean): object {
-  const trace = summary(plan);
+function exportLine(plan: TracePlan, content: boolean, now: number): object {
+  const trace = summary(plan, now);
   const indexOf = new Map(plan.steps.map((_, index) => [spanIdOf(plan, index), index]));
   return {
     traceId: trace.traceId,
@@ -587,6 +627,10 @@ function exportLine(plan: TracePlan, content: boolean): object {
     inputTokens: trace.inputTokens,
     outputTokens: trace.outputTokens,
     costUsd: trace.costUsd,
+    feedback:
+      trace.feedback === null
+        ? null
+        : { rating: trace.feedback.rating, ratedAt: trace.feedback.ratedAt, ...(content ? { comment: trace.feedback.comment } : {}) },
     spans: spansOf(plan).map((span) => {
       const captured = stepContent(plan, indexOf.get(span.spanId)!);
       return {
@@ -867,7 +911,9 @@ type PrivacyHour = Map<string, Map<string, { masked: number; spans: number }>>;
 
 const PRIVACY_PREFIX = "pulse.privacy.";
 const PRIVACY_LENGTH_MS = 7 * DAY_MS;
-const PRIVACY_INTERVALS: readonly MetricsInterval[] = ["1h", "6h", "1d"];
+
+/** The steps of what the API counts per hour: masked values, prompts and ratings. */
+const HOURLY_INTERVALS: readonly MetricsInterval[] = ["1h", "6h", "1d"];
 
 /** Adds what was masked in the spans that started in [from, to) to their hours, once their trace has ended. */
 async function collectPrivacy(
@@ -922,16 +968,25 @@ const byCountThenName = <T extends { masked: number }>([a, x]: [string, T], [b, 
 
 // --- Prompt versions ----------------------------------------------------------------------
 
-/** The calls made with prompts in one hour, as the API keeps them, and the evaluators' verdicts on those calls. */
+/** How many answers people rated up and down. */
+interface Ratings {
+  up: number;
+  down: number;
+}
+
+/** The calls made with prompts in one hour, as the API keeps them, and what evaluators and people thought of them. */
 interface PromptHour {
   /** By prompt, version ("" for none) and model. */
   calls: Map<string, Acc>;
   /** By prompt, version and evaluator. */
   evals: Map<string, { passed: number; checked: number }>;
+  /** By prompt and version: a rated trace counts once for each version it called, at its first call. */
+  ratings: Map<string, Ratings>;
 }
 
 const PROMPT_LENGTH_MS = 7 * DAY_MS;
-const PROMPT_INTERVALS: readonly MetricsInterval[] = ["1h", "6h", "1d"];
+/** The window ratings cover when none is given, as in the API. */
+const FEEDBACK_LENGTH_MS = 7 * DAY_MS;
 const MAX_PROMPTS = 50;
 const MAX_PROMPT_VERSIONS = 20;
 /** Joins the parts of a key: no prompt, version, model or evaluator id holds it. */
@@ -941,7 +996,7 @@ function promptHourAt(into: Map<number, PromptHour>, started: number): PromptHou
   const start = Math.floor(started / HOUR_MS) * HOUR_MS;
   let hour = into.get(start);
   if (hour === undefined) {
-    hour = { calls: new Map(), evals: new Map() };
+    hour = { calls: new Map(), evals: new Map(), ratings: new Map() };
     into.set(start, hour);
   }
 
@@ -967,14 +1022,29 @@ async function collectPrompts(
         continue;
       }
 
+      const feedback = ratingAt(plan, now);
+      const rated = new Set<string>();
       for (const step of plan.steps) {
-        const started = plan.startMs + step.offsetMs;
-        if (step.prompt === null || step.model === null || step.provider === null || started < from || started >= to) {
+        if (step.prompt === null || step.model === null || step.provider === null) {
           continue;
         }
 
-        const key = [step.prompt.name, step.prompt.version ?? "", step.model].join(SEP);
-        addCall(accOf(promptHourAt(into, started).calls, key, step.provider), step, stepCost(step));
+        const started = plan.startMs + step.offsetMs;
+        const version = [step.prompt.name, step.prompt.version ?? ""].join(SEP);
+        // Its calls can fall on both sides of an hour; the trace still counts once.
+        const first = !rated.has(version);
+        rated.add(version);
+        if (started < from || started >= to) {
+          continue;
+        }
+
+        const hour = promptHourAt(into, started);
+        addCall(accOf(hour.calls, [version, step.model].join(SEP), step.provider), step, stepCost(step));
+        if (feedback !== null && first) {
+          const ratings = hour.ratings.get(version) ?? { up: 0, down: 0 };
+          ratings[feedback.rating] += 1;
+          hour.ratings.set(version, ratings);
+        }
       }
 
       for (const result of planResults(plan)) {
@@ -1292,6 +1362,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const privacyHours = new Map<number, PrivacyHour>();
   // Calls made with prompts, and the verdicts on them, of hours that can no longer change.
   const promptHours = new Map<number, PromptHour>();
+  // The ratings of answers given in hours that nobody rates any more.
+  const ratedHours = new Map<number, Ratings & { comments: number }>();
   /** The sessions of each settled stretch, by its start. */
   const stretches = new Map<number, Session[]>();
   // The alert firings of days whose incidents are over, evaluated once.
@@ -1337,7 +1409,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       if (hour === undefined) {
         const into = new Map<number, PromptHour>();
         await collectPrompts(start, start + HOUR_MS, now, into, tick);
-        hour = into.get(start) ?? { calls: new Map(), evals: new Map() };
+        hour = into.get(start) ?? { calls: new Map(), evals: new Map(), ratings: new Map() };
         if (start + HOUR_MS + 10 * MINUTE_MS <= now) {
           promptHours.set(start, hour);
         }
@@ -1656,7 +1728,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
             continue;
           }
 
-          const trace = summary(plan);
+          const trace = summary(plan, now);
           if (
             after !== null &&
             (plan.startMs > after.startMs || (plan.startMs === after.startMs && trace.traceId >= after.traceId))
@@ -1793,16 +1865,16 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         notFound("session");
       }
 
-      plans.sort((a, b) => newestFirst(summary(b), summary(a)));
-      const session = groupSession(sessionRef, plans.map(summary).reverse());
+      plans.sort((a, b) => newestFirst(wholeSummary(b), wholeSummary(a)));
+      const session = groupSession(sessionRef, plans.map((plan) => summary(plan, now)).reverse());
       const rest = plans.filter(
         (plan) => after === null || plan.startMs > after.startMs || (plan.startMs === after.startMs && traceIdOf(plan) > after.traceId),
       );
       const page = rest.slice(0, TURN_PAGE);
       return {
         session,
-        turns: page.map(turnOf),
-        nextCursor: rest.length > TURN_PAGE ? cursorOf(summary(page[page.length - 1]!)) : null,
+        turns: page.map((plan) => turnOf(plan, now)),
+        nextCursor: rest.length > TURN_PAGE ? cursorOf(wholeSummary(page[page.length - 1]!)) : null,
       };
     },
 
@@ -1819,18 +1891,18 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       });
 
       // Oldest first, then by trace id, as the API writes them.
-      found.sort((a, b) => newestFirst(summary(b), summary(a)));
+      found.sort((a, b) => newestFirst(wholeSummary(b), wholeSummary(a)));
       const chosen = found.slice(0, EXPORT_LIMIT);
       const tick = slicer(signal);
       const lines: string[] = [];
       for (const plan of chosen) {
         await tick();
-        lines.push(`${JSON.stringify(exportLine(plan, query.content))}\n`);
+        lines.push(`${JSON.stringify(exportLine(plan, query.content, now))}\n`);
       }
 
       const complete = found.length <= EXPORT_LIMIT;
       if (!complete) {
-        lines.push(`${JSON.stringify({ next: cursorOf(summary(chosen[chosen.length - 1]!)) })}\n`);
+        lines.push(`${JSON.stringify({ next: cursorOf(wholeSummary(chosen[chosen.length - 1]!)) })}\n`);
       }
 
       // The API's file name: pulse-<slug>-<from>-<to>.jsonl, times as yyyyMMddTHHmm in UTC.
@@ -1859,7 +1931,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         reason: result.reason,
         evaluatedAt: iso(result.evaluatedAt),
       }));
-      return { trace: summary(plan), metadata: plan.metadata, spans: spansOf(plan), truncated: false, evals };
+      return { trace: summary(plan, now), metadata: plan.metadata, spans: spansOf(plan), truncated: false, evals };
     },
 
     async spanContent(projectId, traceId, spanId, _at, signal): Promise<SpanContent> {
@@ -1967,8 +2039,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       checkProject(projectId);
       const window = windowOf(query, now, PRIVACY_LENGTH_MS);
       const length = window.to - window.from;
-      const interval = query.interval ?? PRIVACY_INTERVALS.find((i) => Math.ceil(length / INTERVAL_MS[i]) <= 200) ?? "1d";
-      if (!PRIVACY_INTERVALS.includes(interval)) {
+      const interval = query.interval ?? HOURLY_INTERVALS.find((i) => Math.ceil(length / INTERVAL_MS[i]) <= 200) ?? "1d";
+      if (!HOURLY_INTERVALS.includes(interval)) {
         invalid("interval", "Privacy counts are kept per hour; use 1h, 6h or 1d.");
       }
 
@@ -2045,6 +2117,66 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       };
     },
 
+    async feedbackMetrics(projectId, query: MetricsQuery, signal): Promise<FeedbackMetrics> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now, FEEDBACK_LENGTH_MS);
+      const length = window.to - window.from;
+      const interval = query.interval ?? HOURLY_INTERVALS.find((i) => Math.ceil(length / INTERVAL_MS[i]) <= 200) ?? "1d";
+      if (!HOURLY_INTERVALS.includes(interval)) {
+        invalid("interval", "Ratings are counted per hour; use 1h, 6h, 1d.");
+      }
+
+      const step = INTERVAL_MS[interval];
+      if (Math.ceil(length / step) > 500) {
+        invalid("interval", "At most 500 points per series; choose a longer interval.");
+      }
+
+      // Like the API: by when the answer was given, not when it was rated.
+      const tick = slicer(signal);
+      const from = Math.max(window.from, now - RETENTION_MS);
+      const to = Math.min(window.to, now);
+      const total = { up: 0, down: 0, comments: 0 };
+      const series = new Map<number, Ratings>();
+      for (let start = Math.floor(from / HOUR_MS) * HOUR_MS; start < to; start += HOUR_MS) {
+        const whole = start >= from && start + HOUR_MS <= to && start + HOUR_MS + SETTLE_MS <= now;
+        let hour = whole ? ratedHours.get(start) : undefined;
+        if (hour === undefined) {
+          const counts = { up: 0, down: 0, comments: 0 };
+          await eachPlan(Math.max(from, start), Math.min(to, start + HOUR_MS), now, tick, (plan) => {
+            const feedback = ratingAt(plan, now);
+            if (feedback !== null) {
+              counts[feedback.rating] += 1;
+              counts.comments += feedback.comment === null ? 0 : 1;
+            }
+          });
+          hour = counts;
+          if (whole) {
+            ratedHours.set(start, hour);
+          }
+        }
+
+        if (hour.up + hour.down > 0) {
+          const at = Math.floor(start / step) * step;
+          const bucket = series.get(at) ?? { up: 0, down: 0 };
+          bucket.up += hour.up;
+          bucket.down += hour.down;
+          series.set(at, bucket);
+          total.up += hour.up;
+          total.down += hour.down;
+          total.comments += hour.comments;
+        }
+      }
+
+      return {
+        from: iso(window.from),
+        to: iso(window.to),
+        interval,
+        ...total,
+        series: [...series].map(([at, ratings]) => ({ at: iso(at), ...ratings })),
+      };
+    },
+
     async prompts(projectId, query: PromptQuery, signal): Promise<PromptList> {
       const now = begin(signal);
       checkProject(projectId);
@@ -2067,8 +2199,8 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
 
       const window = windowOf(query, now, PROMPT_LENGTH_MS);
       const length = window.to - window.from;
-      const interval = query.interval ?? PROMPT_INTERVALS.find((i) => Math.ceil(length / INTERVAL_MS[i]) <= 200) ?? "1d";
-      if (!PROMPT_INTERVALS.includes(interval)) {
+      const interval = query.interval ?? HOURLY_INTERVALS.find((i) => Math.ceil(length / INTERVAL_MS[i]) <= 200) ?? "1d";
+      if (!HOURLY_INTERVALS.includes(interval)) {
         invalid("interval", "Prompt counts are kept per hour; use 1h, 6h or 1d.");
       }
 
@@ -2083,6 +2215,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       // Buckets by start, as text keys, per listed version.
       const series = new Map(listed.map((version) => [version, new Map<string, Acc>()]));
       const tallies = new Map<string, Map<string, { passed: number; checked: number }>>();
+      const ratings = new Map<string, Ratings>();
       for (const [start, hour] of hours) {
         const at = Math.floor(start / step) * step;
         for (const [key, acc] of hour.calls) {
@@ -2110,6 +2243,16 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
           total.checked += tally.checked;
           byVersion.set(version, total);
         }
+
+        for (const [key, { up, down }] of hour.ratings) {
+          const [named, version] = key.split(SEP) as [string, string];
+          if (named === name) {
+            const total = ratings.get(version) ?? { up: 0, down: 0 };
+            total.up += up;
+            total.down += down;
+            ratings.set(version, total);
+          }
+        }
       }
 
       return {
@@ -2135,6 +2278,10 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
               .sort(([a], [b]) => byText(a, b))
               .map(([version, tally]) => ({ version: version === "" ? null : version, ...tally })),
           })),
+        ratings: listed.flatMap((version): PromptRating[] => {
+          const total = ratings.get(version);
+          return total === undefined ? [] : [{ version: version === "" ? null : version, ...total }];
+        }),
       };
     },
 

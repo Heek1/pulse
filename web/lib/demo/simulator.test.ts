@@ -10,6 +10,7 @@ import {
   decodeSessionRef,
   decodeTraceId,
   DOWNGRADES,
+  feedbackOf,
   findTrace,
   guardedAt,
   HOUR_MS,
@@ -18,6 +19,7 @@ import {
   isBrief,
   maskedCounts,
   maskedTicket,
+  MAX_RATING_DELAY_MS,
   MINUTE_MS,
   PRICES,
   ratePerMinute,
@@ -373,6 +375,45 @@ describe("prompt versions", () => {
     expect(mean(brief.map(({ step }) => step.outputTokens!)) / mean(full.map(({ step }) => step.outputTokens!))).toBeCloseTo(0.62, 1);
     expect(mean(brief.map(({ step }) => step.durationMs)) / mean(full.map(({ step }) => step.durationMs))).toBeLessThan(0.85);
     expect(mean(brief.map(({ step }) => stepCost(step))) / mean(full.map(({ step }) => stepCost(step)))).toBeCloseTo(1, 1);
+  });
+});
+
+describe("customers' ratings", () => {
+  const day = plansIn(DAY, 1440);
+  const rated = day.flatMap((plan) => {
+    const feedback = feedbackOf(plan);
+    return feedback === null ? [] : [{ plan, feedback }];
+  });
+  const shareDown = (items: typeof rated) => items.filter(({ feedback }) => feedback.rating === "down").length / items.length;
+
+  it("come for a few of the answers customers read, minutes after them at most", () => {
+    const read = day.filter((plan) => plan.name === "answer_ticket" || plan.name === "refund_request");
+    expect(rated.length / read.length).toBeGreaterThan(0.03);
+    expect(rated.length / read.length).toBeLessThan(0.06);
+    for (const { plan, feedback } of rated) {
+      expect(read).toContain(plan);
+      const waited = feedback.ratedMs - plan.startMs - plan.durationMs;
+      expect(waited).toBeGreaterThanOrEqual(4_000);
+      expect(waited).toBeLessThanOrEqual(MAX_RATING_DELAY_MS);
+      expect(feedbackOf(plan)).toEqual(feedback);
+    }
+  });
+
+  it("are mostly good, and bad when there was no answer", () => {
+    const failed = rated.filter(({ plan }) => plan.steps[0]!.status === "error");
+    expect(failed.length).toBeGreaterThan(10);
+    expect(shareDown(failed)).toBeGreaterThan(0.8);
+    expect(shareDown(rated.filter(({ plan }) => plan.steps[0]!.status === "ok"))).toBeLessThan(0.35);
+  });
+
+  it("carry a comment now and then, with personal data masked", () => {
+    const comments = plansIn(DAY, 5 * 1440).flatMap((plan) => feedbackOf(plan)?.comment ?? []);
+    expect(comments.length).toBeGreaterThan(100);
+    expect(comments.some((comment) => /<phone:[a-p]{10}>/.test(comment))).toBe(true);
+    expect(comments.join("\n")).not.toMatch(/[{}]|@/);
+    for (const comment of comments) {
+      expect(comment.trim()).not.toBe("");
+    }
   });
 });
 

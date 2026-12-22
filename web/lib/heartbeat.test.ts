@@ -32,6 +32,7 @@ function trace(id: string, offsetMs: number, extra: Partial<Trace> = {}): Trace 
     outputTokens: 0,
     costUsd: 0,
     models: [],
+    feedback: null,
     ...extra,
   };
 }

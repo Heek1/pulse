@@ -55,6 +55,7 @@ function report(versions: PromptVersion[], overrides: Partial<PromptReport> = {}
     },
     series: versions.map((v) => ({ version: v.version, points: [] })),
     evals: [],
+    ratings: [],
     ...overrides,
   };
 }

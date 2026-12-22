@@ -3,8 +3,8 @@
  * triages and summarises them, translates replies and handles refunds, calling
  * models from three providers through multi-step flows. It has busy afternoons
  * and quiet nights, the odd slow call, two provider incidents a day (one with
- * errors, one slow) and personal data in its prompts, already masked by
- * Privacy Shield.
+ * errors, one slow), customers who rate an answer now and then, and personal
+ * data in its prompts, already masked by Privacy Shield.
  *
  * Everything is a pure function of time. The traces of a minute come from a
  * random generator seeded with that minute, so any window can be generated on
@@ -951,10 +951,14 @@ export function maskedTicket(plan: Pick<TracePlan, "minute" | "index" | "ticket"
   text: string;
   masked: Record<string, number>;
 } {
-  const ticket = TICKETS[plan.ticket]!;
+  return mask(plan, TICKETS[plan.ticket]!.text);
+}
+
+/** What a customer wrote, with `{kind}` in place of each personal value, as the SDK sends it. */
+function mask(plan: Pick<TracePlan, "minute" | "index" | "userRef">, written: string): { text: string; masked: Record<string, number> } {
   const user = Number.parseInt(plan.userRef.slice(5), 36); // the same person, the same placeholders
   const masked: Record<string, number> = {};
-  const text = ticket.text.replace(/\{(\w+)\}/g, (_, kind: string) => {
+  const text = written.replace(/\{(\w+)\}/g, (_, kind: string) => {
     if (kind === "order") {
       return orderOf(plan);
     }
@@ -963,6 +967,117 @@ export function maskedTicket(plan: Pick<TracePlan, "minute" | "index" | "ticket"
     return placeholder(kind, hash(user, kind.length, kind.charCodeAt(0)));
   });
   return { text, masked };
+}
+
+// --- Feedback ---------------------------------------------------------------------------
+// The shop's help page has a thumbs up and a thumbs down under each answer, and
+// sends the click to Pulse with the answer's trace id (docs/decisions/0051).
+
+/** What a customer thought of an answer. */
+export interface PlanFeedback {
+  rating: "up" | "down";
+  /** What they wrote with it, personal data masked; most write nothing. */
+  comment: string | null;
+  /** When they clicked, in epoch milliseconds: seconds to minutes after the answer. */
+  ratedMs: number;
+}
+
+/** No customer rates an answer later than this after it. */
+export const MAX_RATING_DELAY_MS = 4 * MINUTE_MS;
+
+/** The requests whose answer a customer reads; the others help the shop's own staff. */
+const RATED_FLOWS: ReadonlySet<string> = new Set<FlowName>(["answer_ticket", "refund_request"]);
+
+/** The share of answers that get rated at all; people who got none click more often. */
+const RATED_SHARE = 0.04;
+const RATED_SHARE_FAILED = 0.12;
+
+/** An answer that took longer than this annoys some of the people who waited for it. */
+const SLOW_ANSWER_MS = 10_000;
+
+interface Comments {
+  up: readonly string[];
+  /** About the full answer, then about the brief one. */
+  down: readonly string[];
+  briefDown: readonly string[];
+}
+
+const COMMENTS: Readonly<Record<string, Comments>> = {
+  billing: {
+    up: ["Sorted in a minute, thank you!", "Quick and clear. I expected a week of emails."],
+    down: ["Fine, but why was I charged twice in the first place?", "It happened last month too. Please fix the cause."],
+    briefDown: ["No word of apology for charging me twice.", "Which of the two payments? It does not say."],
+  },
+  account: {
+    up: ["The new link worked straight away.", "Finally signed in. Thanks."],
+    down: ["So it is my mailbox's fault? The reset email never came.", "The new link has not arrived either."],
+    briefDown: ["Reads as if I did something wrong.", "Bounced? What does that mean for me?"],
+  },
+  shipping: {
+    up: ["Exactly what I wanted to know.", "Good to have an exact time."],
+    down: ["Tomorrow was the answer yesterday as well.", "Nobody is home tomorrow. Please call me on {phone}."],
+    briefDown: ["Which carrier? That is the one thing I needed.", "No tracking number. Please call me on {phone}."],
+  },
+  bug: {
+    up: ["Good to know it is not just me.", "Chrome works, thanks for the tip."],
+    down: ["Telling me to use another browser is not a fix.", "The fix was promised for last Thursday too."],
+    briefDown: ["Thursday which week?", "Our company allows Firefox only, so this does not help."],
+  },
+  plan: {
+    up: ["That is all I needed. Switched.", "Clear answer, no small print."],
+    down: ["How much is the credit? It should say.", "The page shows the full price, not my discount."],
+    briefDown: ["How do I switch? It only says that I can.", "What does prorated mean?"],
+  },
+  privacy: {
+    up: ["Straightforward, thank you.", "Good that I will get an email when it is done."],
+    down: ["Why does it take 30 days?", "I asked for this last month already. My email is {email}."],
+    briefDown: ["Everything? Invoices as well?", "No reference number for my request."],
+  },
+  api: {
+    up: ["Deliveries are green again. Thanks!", "That was it, the old secret."],
+    down: ["Rotating a secret without telling us broke production.", "There was no notice in our inbox about this."],
+    briefDown: ["Why was it rotated? Were we affected?", "Where exactly in Settings? I had to search."],
+  },
+  refund: {
+    up: ["Painless. The label was in my inbox at once.", "Best refund I have ever had."],
+    down: ["When do I get the money back?", "I wanted a replacement, not a refund."],
+    briefDown: ["When do I get the money back?", "No label in my inbox yet."],
+  },
+};
+
+const FAILED_COMMENTS = ["I got an error instead of an answer.", "Nothing came back. I had to write again.", "It just stopped."];
+const SLOW_COMMENTS = ["The answer is fine, but it took ages.", "I nearly gave up waiting."];
+
+/**
+ * What the customer thought of a trace's answer, or null when they did not say,
+ * which is most of the time. Failed and slow answers do badly, and so do the
+ * brief versions of support_reply: they come sooner, and read as curt.
+ */
+export function feedbackOf(plan: TracePlan): PlanFeedback | null {
+  if (!RATED_FLOWS.has(plan.name)) {
+    return null;
+  }
+
+  const r = random(hash(plan.minute, plan.index, 43));
+  const failed = plan.steps[0]!.status === "error";
+  if (r() >= (failed ? RATED_SHARE_FAILED : RATED_SHARE)) {
+    return null;
+  }
+
+  const slow = plan.durationMs > SLOW_ANSWER_MS;
+  const brief = plan.steps.some((step) => isBrief(step.prompt));
+  const unhappy = failed ? 0.95 : 0.13 + (brief ? 0.11 : 0) + (slow ? 0.25 : 0);
+  const rating = r() < unhappy ? "down" : "up";
+  const written = r() < (rating === "down" ? 0.3 : 0.07);
+  const comments = COMMENTS[TICKETS[plan.ticket]!.intent]!;
+  const pool =
+    rating === "up" ? comments.up : failed ? FAILED_COMMENTS : slow && r() < 0.6 ? SLOW_COMMENTS : brief ? comments.briefDown : comments.down;
+  return {
+    rating,
+    comment: written ? mask(plan, pick(r, pool)).text : null,
+    // Most click soon after they have read the answer.
+    ratedMs: plan.startMs + plan.durationMs + int(r, 4_000, 4_000 + (MAX_RATING_DELAY_MS - 4_000) * r() ** 2),
+  };
 }
 
 const SYSTEM_PROMPT =

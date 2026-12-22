@@ -297,6 +297,8 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
       get(path`/v1/projects/${id}/metrics/models` + queryString({ ...query }), signal),
     privacyMetrics: (id, query: MetricsQuery, signal) =>
       get(path`/v1/projects/${id}/metrics/privacy` + queryString({ ...query }), signal),
+    feedbackMetrics: (id, query: MetricsQuery, signal) =>
+      get(path`/v1/projects/${id}/metrics/feedback` + queryString({ ...query }), signal),
     prompts: (id, query: PromptQuery, signal) => get(path`/v1/projects/${id}/prompts` + queryString({ ...query }), signal),
     promptVersions: (id, query: PromptVersionsQuery, signal) =>
       get(path`/v1/projects/${id}/prompts/versions` + queryString({ ...query }), signal),
