@@ -113,10 +113,13 @@ eval_results   (project_id, retention_days, day, evaluator_id, trace_id, span_id
                 span_name, model, started_at, passed, reason, evaluated_at,
                 prompt_name, prompt_version)
                PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
+trace_feedback (project_id, trace_id, retention_days, day, rating: up|down,
+                comment, rated_at)                                           -- decision 0051
 ```
 
 ### Decisions
 - **Retention classes × daily partitions** on `traces`, `spans` and `eval_results` ([decision 0008](decisions/0008-telemetry-storage-layout.md)): each allowed retention (1, 7, 30, 90 days) is a list partition, sub-partitioned by `day` — the UTC day a trace was first received, assigned once per trace so a trace and its spans share a partition. Retention is "drop old partitions", which is instant, instead of a slow `DELETE`, and it works per project. Queries are always time-bounded, so Postgres prunes partitions.
+- **User feedback** is one row per rated trace in a plain table. It carries the storage day and retention of its trace, so the hourly maintenance deletes the two together ([decision 0051](decisions/0051-user-feedback.md)).
 - **Indexes:** primary keys lead with `(project_id, trace_id)` for opening a trace, `(project_id, started_at DESC)` for lists, GIN on `tags`, BRIN on rollup buckets, and a partial index on the spans that name a prompt.
 - **Idempotency:** the primary key `(project_id, trace_id, span_id, day, retention_days)` plus `ON CONFLICT DO NOTHING` (via a staging table for `COPY`); trace and rollup increments are computed only from rows actually inserted, so SDK retries never create duplicates or double-count cost.
 - **Mergeable latency:** rollups keep a log-bucketed latency histogram per minute instead of p50/p95, because percentiles of separate batches cannot be combined; percentiles are computed when read.
@@ -305,6 +308,7 @@ pulse/
 - Prompt versions: the SDKs mark each model call with its prompt and version, and the Prompts page sets versions side by side, pass rates included ([decision 0048](decisions/0048-prompt-versions.md)).
 - Sessions: the traces that share a `session_ref` are listed as one, with totals and filters, and read as a conversation ([decision 0049](decisions/0049-sessions.md)).
 - Docs search: the docs site finds the section that answers a question, from an index written with the pages and searched in the browser ([decision 0050](decisions/0050-docs-search.md)).
+- User feedback: an app sends what a person thought of an answer, up or down with a comment, and Pulse keeps it with the trace ([decision 0051](decisions/0051-user-feedback.md)).
 
 ### Later
 - .NET SDK: traces, spans, the sender, Privacy Shield, recording model calls through `HttpClient` and Budget Guard are in ([decision 0045](decisions/0045-dotnet-sdk.md)), and so is its release workflow; version 0.1.0 goes to NuGet once the maintainer's nuget.org account is set up ([decision 0046](decisions/0046-publishing-the-dotnet-sdk.md)).
