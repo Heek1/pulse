@@ -268,7 +268,7 @@ internal static class Wire
             return masker is null ? copy : masker.MaskTree(copy, counts);
         }
 
-        var preview = masker is null ? Cut(encoded, PreviewChars) : MaskedPreview(encoded, masker, counts);
+        var preview = Cut(MaskedStart(encoded, PreviewChars, masker, counts), PreviewChars);
         return new JsonObject { ["pulseTruncated"] = true, ["originalBytes"] = size, ["preview"] = preview };
     }
 
@@ -277,24 +277,31 @@ internal static class Wire
         counts[name] = (counts.TryGetValue(name, out var count) && count is long current ? current : 0) + 1;
 
     /// <summary>
-    /// Masks only as much text as the preview needs. A value cut off at the end of the
-    /// masked window is not detected, so the window grows until that unmasked tail lies
-    /// beyond the preview, even after masking has shortened the text in front of it.
+    /// The start of <paramref name="text"/>, masked: at least its first <paramref name="length"/>
+    /// characters, or all of it. Only as much is masked as that needs, however long the text
+    /// is. A value cut off at the end of the masked window is not detected, so the window
+    /// grows until that unmasked tail lies beyond <paramref name="length"/>, even after
+    /// masking has shortened the text in front of it.
     /// </summary>
-    private static string MaskedPreview(string encoded, IMasker masker, IDictionary<string, object?> counts)
+    public static string MaskedStart(string text, int length, IMasker? masker, IDictionary<string, object?> counts)
     {
+        if (masker is null)
+        {
+            return text;
+        }
+
         for (var window = 16 * 1024; ; window *= 2)
         {
             var scratch = new Dictionary<string, object?>(StringComparer.Ordinal);
-            var masked = masker.Mask(Cut(encoded, window), scratch);
-            if (window >= encoded.Length || masked.Length - LongestMaskedValue >= PreviewChars)
+            var masked = masker.Mask(Cut(text, window), scratch);
+            if (window >= text.Length || masked.Length - LongestMaskedValue >= length)
             {
                 foreach (var (name, count) in scratch)
                 {
                     counts[name] = (counts.TryGetValue(name, out var current) && current is long known ? known : 0) + (count is long added ? added : 0);
                 }
 
-                return Cut(masked, PreviewChars);
+                return masked;
             }
         }
     }
