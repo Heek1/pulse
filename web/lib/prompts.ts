@@ -1,5 +1,7 @@
 import type { PromptList, PromptReport, PromptSummary, PromptVersion } from "@/lib/api/types";
 import { rateText } from "@/lib/evals";
+import { compareRatings, helpfulShare, MIN_RATINGS_TO_COMPARE, type Ratings } from "@/lib/feedback";
+import { formatWhole } from "@/lib/format";
 import { bucketStarts } from "@/lib/metrics";
 import { MODEL_PALETTE } from "@/lib/modelColor";
 import { PRIVACY_RANGES, privacyQuery, type PrivacyRange } from "@/lib/privacy";
@@ -135,6 +137,13 @@ export interface VersionComparison {
   p50: number | null;
   /** The evaluators that checked enough calls of both. */
   evals: EvalPair[];
+  /** What people thought of both, once each has enough ratings; null until then. */
+  ratings: { newer: Ratings; older: Ratings } | null;
+}
+
+/** The ratings of the traces that called a version, or null when nobody rated one. */
+export function ratingsOf(report: PromptReport, version: string | null): Ratings | null {
+  return report.ratings.find((r) => r.version === version) ?? null;
 }
 
 /**
@@ -157,12 +166,17 @@ export function compareLatest(report: PromptReport): VersionComparison | null {
     }
   }
 
+  const n = ratingsOf(report, newer.version);
+  const o = ratingsOf(report, older.version);
+  const enough = (r: Ratings | null) => r !== null && r.up + r.down >= MIN_RATINGS_TO_COMPARE;
+
   return {
     newer,
     older,
     costPerCall: relativeChange(older.costPerCallUsd, newer.costPerCallUsd),
     p50: relativeChange(older.p50Ms, newer.p50Ms),
     evals,
+    ratings: n !== null && o !== null && enough(n) && enough(o) ? { newer: n, older: o } : null,
   };
 }
 
@@ -202,8 +216,19 @@ function errorPart(newer: PromptVersion, older: PromptVersion): string {
   return `fails ${n > o ? "more" : "less"} often: ${share(n)} of calls against ${share(o)}`;
 }
 
-/** The comparison in sentences: one for cost, speed and errors, one per evaluator whose pass rate moved. */
-export function comparisonText(comparison: VersionComparison): { lede: string; evals: string[] } {
+function ratingsText({ newer, older }: { newer: Ratings; older: Ratings }): string {
+  const change = compareRatings(newer, older);
+  const often = change === "same" ? "about as often" : `${change} often`;
+  return `People found its answers helpful ${often}: ${helpfulShare(newer)} of ${formatWhole(newer.up + newer.down)} ratings against ${helpfulShare(
+    older,
+  )} of ${formatWhole(older.up + older.down)}.`;
+}
+
+/**
+ * The comparison in sentences: one for cost, speed and errors, one for what
+ * people thought, one per evaluator whose pass rate moved.
+ */
+export function comparisonText(comparison: VersionComparison): { lede: string; people: string | null; evals: string[] } {
   const { newer, older } = comparison;
   const lede = `Against ${versionName(older.version)}, ${versionName(newer.version)} ${costPart(comparison.costPerCall)}, ${speedPart(
     comparison.p50,
@@ -223,7 +248,7 @@ export function comparisonText(comparison: VersionComparison): { lede: string; e
     evals.push(comparison.evals.length === 1 ? "The evaluator passes both about equally." : "The evaluators pass both about equally.");
   }
 
-  return { lede, evals };
+  return { lede, people: comparison.ratings === null ? null : ratingsText(comparison.ratings), evals };
 }
 
 /** One evaluator's results, a cell per listed version in the report's order; null where it checked none. */
