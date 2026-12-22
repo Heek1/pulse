@@ -9,6 +9,7 @@ namespace Pulse.Llm;
 /// <summary>Where and how the exporter sends.</summary>
 internal sealed record ExporterOptions(
     Uri Url,
+    Uri FeedbackUrl,
     string ApiKey,
     TimeSpan FlushInterval,
     int MaxBatchSpans,
@@ -28,13 +29,15 @@ internal sealed record ExporterOptions(
 /// honouring <c>Retry-After</c>; other client errors (a bad key, an invalid batch) are
 /// logged and dropped, because retrying cannot fix them. When the queue is full the
 /// oldest spans are dropped and counted, so memory stays bounded even when Pulse is
-/// unreachable for a long time.
+/// unreachable for a long time. User feedback has a queue of its own and goes out
+/// between batches, one request each, with the same retries.
 /// </remarks>
 internal sealed class BatchExporter : ISpanSink, IDisposable
 {
+    private const int MaxQueuedFeedback = 1_000;
     private static readonly int[] Retryable = [408, 425, 429, 500, 502, 503, 504];
     private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(60);
-    private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    internal static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly ExporterOptions _options;
     private readonly HttpClient _http;
@@ -42,6 +45,7 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
     private readonly Func<double> _random;
     private readonly Lock _sync = new();
     private readonly Queue<WireSpan> _queue = new();
+    private readonly Queue<WireFeedback> _feedback = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly CancellationToken _stopping;
     private ITimer? _timer;
@@ -50,6 +54,7 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
     private bool _stopped;
     private long _dropped;
     private long _sent;
+    private long _droppedFeedback;
 
     public BatchExporter(ExporterOptions options, HttpMessageHandler? handler = null, TimeProvider? time = null, Func<double>? random = null)
     {
@@ -69,14 +74,17 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
     /// <summary>Spans Pulse accepted.</summary>
     public long Sent => Interlocked.Read(ref _sent);
 
-    /// <summary>Spans waiting to be sent.</summary>
+    /// <summary>Users' feedback dropped, for the same reasons as spans.</summary>
+    public long DroppedFeedback => Interlocked.Read(ref _droppedFeedback);
+
+    /// <summary>Spans and feedback waiting to be sent.</summary>
     public int Queued
     {
         get
         {
             lock (_sync)
             {
-                return _queue.Count;
+                return _queue.Count + _feedback.Count;
             }
         }
     }
@@ -99,15 +107,7 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
             }
 
             _queue.Enqueue(span);
-            if (_timer is null)
-            {
-                // The timer must not hold on to the application's context (its current span).
-                using (Detach())
-                {
-                    _timer = _time.CreateTimer(static state => ((BatchExporter)state!).DrainAsync(), this, _options.FlushInterval, _options.FlushInterval);
-                }
-            }
-
+            StartTimer();
             full = _queue.Count >= _options.MaxBatchSpans;
         }
 
@@ -117,12 +117,33 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
         }
     }
 
+    /// <summary>Adds one trace's feedback; returns at once.</summary>
+    public void EnqueueFeedback(WireFeedback feedback)
+    {
+        lock (_sync)
+        {
+            if (_stopped)
+            {
+                return;
+            }
+
+            if (_feedback.Count >= MaxQueuedFeedback)
+            {
+                _feedback.Dequeue();
+                Interlocked.Increment(ref _droppedFeedback);
+            }
+
+            _feedback.Enqueue(feedback);
+            StartTimer();
+        }
+    }
+
     /// <summary>Sends everything queued so far. Returns <see langword="false"/> if <paramref name="timeout"/> expired first.</summary>
     public async Task<bool> FlushAsync(TimeSpan? timeout = null)
     {
         lock (_sync)
         {
-            if (_queue.Count == 0 && _draining.IsCompleted)
+            if (_queue.Count == 0 && _feedback.Count == 0 && _draining.IsCompleted)
             {
                 return true;
             }
@@ -157,6 +178,7 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
     public void Dispose()
     {
         int left;
+        int feedbackLeft;
         lock (_sync)
         {
             if (_stopped)
@@ -169,6 +191,8 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
             _timer = null;
             left = _queue.Count;
             _queue.Clear();
+            feedbackLeft = _feedback.Count;
+            _feedback.Clear();
         }
 
         _stop.Cancel();
@@ -176,6 +200,12 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
         {
             Interlocked.Add(ref _dropped, left);
             Log.Warn($"dropped {left} spans that could not be sent before shutdown");
+        }
+
+        if (feedbackLeft > 0)
+        {
+            Interlocked.Add(ref _droppedFeedback, feedbackLeft);
+            Log.Warn($"dropped feedback on {feedbackLeft} answers that could not be sent before shutdown");
         }
 
         _http.Dispose();
@@ -219,7 +249,20 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
         return null;
     }
 
-    /// <summary>Sends queued batches one after another; concurrent calls share one run.</summary>
+    /// <summary>Starts the timer with the first thing queued. The caller holds the lock.</summary>
+    private void StartTimer()
+    {
+        if (_timer is null)
+        {
+            // The timer must not hold on to the application's context (its current span).
+            using (Detach())
+            {
+                _timer = _time.CreateTimer(static state => ((BatchExporter)state!).DrainAsync(), this, _options.FlushInterval, _options.FlushInterval);
+            }
+        }
+    }
+
+    /// <summary>Sends what is queued, one request after another; concurrent calls share one run.</summary>
     private Task DrainAsync()
     {
         lock (_sync)
@@ -254,12 +297,16 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
         while (true)
         {
             List<WireSpan> batch;
+            WireFeedback? feedback;
             lock (_sync)
             {
-                if (_queue.Count == 0 || _stopped)
+                if ((_queue.Count == 0 && _feedback.Count == 0) || _stopped)
                 {
                     return;
                 }
+
+                // Batches and feedback take turns, so neither waits for the other's queue to empty.
+                _feedback.TryDequeue(out feedback);
 
                 batch = new List<WireSpan>(Math.Min(_queue.Count, _options.MaxBatchSpans));
                 while (batch.Count < _options.MaxBatchSpans && _queue.TryDequeue(out var span))
@@ -268,15 +315,44 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
                 }
             }
 
-            try
+            if (batch.Count > 0)
             {
-                await SendAsync(batch).ConfigureAwait(false);
+                await SendSafelyAsync(batch).ConfigureAwait(false);
             }
-            catch (Exception error) when (error is not OutOfMemoryException)
+
+            if (feedback is not null)
             {
-                Interlocked.Add(ref _dropped, batch.Count);
-                Log.Warn($"dropped {batch.Count} spans after an unexpected error", error);
+                await SendSafelyAsync(feedback).ConfigureAwait(false);
             }
+        }
+    }
+
+    private async Task SendSafelyAsync(List<WireSpan> batch)
+    {
+        try
+        {
+            await SendAsync(batch).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Interlocked.Add(ref _dropped, batch.Count);
+            Log.Warn($"dropped {batch.Count} spans after an unexpected error", error);
+        }
+    }
+
+    private async Task SendSafelyAsync(WireFeedback feedback)
+    {
+        try
+        {
+            if (!await PostAsync(_options.FeedbackUrl, feedback.Body(), "a user's feedback").ConfigureAwait(false))
+            {
+                Interlocked.Increment(ref _droppedFeedback);
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Interlocked.Increment(ref _droppedFeedback);
+            Log.Warn("dropped a user's feedback after an unexpected error", error);
         }
     }
 
@@ -292,6 +368,13 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
             return;
         }
 
+        var delivered = await PostAsync(_options.Url, raw, $"{batch.Count} spans").ConfigureAwait(false);
+        Interlocked.Add(ref delivered ? ref _sent : ref _dropped, batch.Count);
+    }
+
+    /// <summary>Sends one body, with retries. <see langword="false"/> when it gave up: <paramref name="what"/> was not delivered.</summary>
+    private async Task<bool> PostAsync(Uri url, byte[] raw, string what)
+    {
         var body = Gzip(raw);
         var attempts = _options.MaxRetries + 1;
         for (var attempt = 0; attempt < attempts; attempt++)
@@ -299,23 +382,21 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
             TimeSpan? delay = null;
             try
             {
-                using var request = NewRequest(body);
+                using var request = NewRequest(url, body);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
                 timeout.CancelAfter(_options.RequestTimeout);
                 using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 var status = (int)response.StatusCode;
                 if (response.IsSuccessStatusCode)
                 {
-                    Interlocked.Add(ref _sent, batch.Count);
-                    return;
+                    return true;
                 }
 
                 if (!Retryable.Contains(status))
                 {
-                    Interlocked.Add(ref _dropped, batch.Count);
                     var hint = status is 401 or 403 ? " (check the API key)" : "";
-                    Log.Warn($"Pulse rejected {batch.Count} spans with HTTP {status}{hint}; not retrying");
-                    return;
+                    Log.Warn($"Pulse rejected {what} with HTTP {status}{hint}; not retrying");
+                    return false;
                 }
 
                 delay = RetryAfter(response.Headers.RetryAfter, _time.GetUtcNow());
@@ -341,16 +422,16 @@ internal sealed class BatchExporter : ISpanSink, IDisposable
             }
         }
 
-        Interlocked.Add(ref _dropped, batch.Count);
-        Log.Warn($"dropped {batch.Count} spans after {attempts} attempts");
+        Log.Warn($"dropped {what} after {attempts} attempts");
+        return false;
     }
 
-    private HttpRequestMessage NewRequest(byte[] body)
+    private HttpRequestMessage NewRequest(Uri url, byte[] body)
     {
         var content = new ByteArrayContent(body);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         content.Headers.ContentEncoding.Add("gzip");
-        var request = new HttpRequestMessage(HttpMethod.Post, _options.Url) { Content = content };
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue("pulse-llm-dotnet", PulseSdk.Version));
         return request;

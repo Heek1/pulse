@@ -10,6 +10,7 @@ namespace Pulse.Llm.Tests;
 public sealed class ExporterTests : IDisposable
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 16, 9, 0, 0, TimeSpan.Zero);
+    private static readonly string TraceId = Ids.NewTraceId();
     private readonly FakePulse _pulse = new();
     private readonly ListLogger _logger = new();
 
@@ -209,6 +210,76 @@ public sealed class ExporterTests : IDisposable
     }
 
     [Fact]
+    public async Task Feedback_is_retried_like_spans_and_then_dropped()
+    {
+        var time = new FakeTimeProvider(Start);
+        HttpStatusCode[] answers = [HttpStatusCode.ServiceUnavailable, HttpStatusCode.NoContent, HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable, HttpStatusCode.BadRequest];
+        _pulse.RespondToFeedback = attempt => new HttpResponseMessage(answers[attempt]);
+        using var exporter = Create(retries: 1, time: time);
+
+        foreach (var rating in new[] { "up", "down", "none" })
+        {
+            exporter.EnqueueFeedback(new WireFeedback(TraceId, rating, null));
+        }
+
+        var flushed = exporter.FlushAsync(TimeSpan.FromMinutes(5));
+        await AdvanceUntil(time, () => _pulse.FeedbackRequests.Count == 5);
+
+        (await flushed).ShouldBeTrue();
+        _pulse.FeedbackRequests.Select(request => request.Body["rating"]!.GetValue<string>()).ShouldBe(["up", "up", "down", "down", "none"]);
+        exporter.DroppedFeedback.ShouldBe(2); // one gave up, one was rejected
+        exporter.Dropped.ShouldBe(0);
+        _logger.Warnings.ShouldBe(["pulse: dropped a user's feedback after 2 attempts", "pulse: Pulse rejected a user's feedback with HTTP 400; not retrying"]);
+    }
+
+    [Fact]
+    public async Task Spans_and_feedback_take_turns()
+    {
+        List<string> order = [];
+        _pulse.Respond = _ =>
+        {
+            order.Add("spans");
+            return new HttpResponseMessage(HttpStatusCode.Accepted);
+        };
+        _pulse.RespondToFeedback = _ =>
+        {
+            order.Add("feedback");
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        };
+        using var exporter = Create(batch: 2, interval: TimeSpan.FromHours(1));
+
+        exporter.EnqueueFeedback(new WireFeedback(TraceId, "up", null));
+        exporter.EnqueueFeedback(new WireFeedback(TraceId, "up", null));
+        exporter.EnqueueFeedback(new WireFeedback(TraceId, "up", null));
+        exporter.Enqueue(Span("a"));
+        exporter.Queued.ShouldBe(4);
+        (await exporter.FlushAsync()).ShouldBeTrue();
+
+        order.ShouldBe(["spans", "feedback", "feedback", "feedback"]);
+    }
+
+    [Fact]
+    public async Task The_feedback_queue_is_bounded_and_dropped_at_shutdown()
+    {
+        var exporter = Create(interval: TimeSpan.FromHours(1));
+        for (var index = 0; index < 1_005; index++)
+        {
+            exporter.EnqueueFeedback(new WireFeedback(TraceId, "up", null));
+        }
+
+        exporter.Queued.ShouldBe(1_000);
+        exporter.DroppedFeedback.ShouldBe(5);
+
+        exporter.Dispose();
+        exporter.EnqueueFeedback(new WireFeedback(TraceId, "up", null));
+
+        exporter.Queued.ShouldBe(0);
+        exporter.DroppedFeedback.ShouldBe(1_005);
+        _logger.Warnings.ShouldBe(["pulse: dropped feedback on 1000 answers that could not be sent before shutdown"]);
+        (await exporter.FlushAsync()).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Flushing_nothing_finishes_at_once()
     {
         using var exporter = Create(time: new FakeTimeProvider(Start));
@@ -230,6 +301,7 @@ public sealed class ExporterTests : IDisposable
         new(
             new ExporterOptions(
                 new Uri("http://pulse.test/v1/spans"),
+                new Uri("http://pulse.test/v1/feedback"),
                 "pk_test_key",
                 interval ?? TimeSpan.FromSeconds(2),
                 batch,
