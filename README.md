@@ -212,9 +212,13 @@ Without `make` (on Windows, for example), start the same stack with
 ### Upgrading
 
 ```bash
-docker compose exec -T postgres pg_dump -U pulse -Fc pulse > pulse.dump  # a backup
-git fetch --tags && git switch --detach v1.1.0
-make up
+# A backup, copied out of the container
+docker compose exec postgres pg_dump -U pulse -Fc -f /tmp/pulse.dump pulse
+docker compose cp postgres:/tmp/pulse.dump pulse.dump
+
+git fetch --tags
+git switch --detach v1.1.0
+make up  # or: docker compose up -d --build --wait
 ```
 
 The database migrates before the API starts, and batches that were waiting in
