@@ -39,7 +39,8 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
     const base = `/projects/${encodeURIComponent(current.project.id)}`;
     const pages: [string, string, readonly string[]][] = [
       ["traces", "Traces", ["requests", "list", "waterfall", "live"]],
-      ["sessions", "Sessions", ["conversations", "chats", "threads", "turns", "user"]],
+      ["sessions", "Sessions", ["conversations", "chats", "threads", "turns"]],
+      ["users", "Users", ["customers", "people", "who", "cost per user", "top spenders", "accounts"]],
       ["models", "Models", ["cost", "spend", "latency", "charts"]],
       ["models/swap", "Model swap simulator", ["what if", "cheaper", "price", "compare", "switch model"]],
       ["prompts", "Prompts", ["prompt versions", "templates", "compare versions", "rollout", "a/b", "regression"]],
