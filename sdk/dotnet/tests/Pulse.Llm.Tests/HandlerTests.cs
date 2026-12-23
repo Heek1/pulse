@@ -116,6 +116,27 @@ public sealed class HandlerTests : IDisposable
         span["errorMessage"]!.GetValue<string>().ShouldBe("HttpRequestException: the connection was reset");
     }
 
+    [Theory]
+    [InlineData(OpenAiChatUrl, "Authorization", "Bearer provider-credential")]
+    [InlineData("https://api.anthropic.com/v1/messages", "x-api-key", "provider-credential")]
+    [InlineData("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=provider-credential", null, null)]
+    public async Task The_provider_key_is_sent_to_the_provider_but_never_recorded(string url, string? header, string? value)
+    {
+        _provider.Respond = _ => FakeProvider.Json("""{"error":{"message":"No access"}}""", HttpStatusCode.Forbidden);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = Body("""{"model":"any"}""") };
+        if (header is not null)
+        {
+            request.Headers.Add(header, value);
+        }
+
+        using var response = await _client.SendAsync(request, Token);
+
+        var sent = _provider.Requests.Single().Request;
+        $"{sent.RequestUri} {sent.Headers}".ShouldContain("provider-credential");
+        (await SentSpan())["status"]!.GetValue<string>().ShouldBe("error");
+        Encoding.UTF8.GetString(_pulse.Requests.Single().Json).ShouldNotContain("provider-credential");
+    }
+
     [Fact]
     public async Task Personal_data_is_masked_in_the_span_but_sent_to_the_provider_as_written()
     {
