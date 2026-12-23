@@ -195,6 +195,17 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(row.getByRole("cell", { name: "$0.012" })).toBeVisible();
   });
 
+  await test.step("the person behind them is listed with what they cost", async () => {
+    await project.getByRole("link", { name: "Users" }).click();
+    await expect(page.getByText("1 user in the last 24 hours")).toBeVisible();
+    const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: "user-42", exact: true }) });
+    await expect(row.getByRole("cell", { name: "$0.012" })).toBeVisible();
+    await expect(row.getByRole("cell", { name: "100%" })).toBeVisible();
+    await expect(row.getByText("1 answer rated not helpful").first()).toBeAttached();
+    await row.getByRole("link", { name: "user-42", exact: true }).click();
+    await expect(page.getByRole("link", { name: next, exact: true })).toBeVisible();
+  });
+
   await test.step("an owner adds a provider key for Replay", async () => {
     await project.getByRole("link", { name: "Settings" }).click();
     const keys = page.getByRole("region", { name: "Provider keys" });
