@@ -1135,7 +1135,7 @@ POST /v1/projects/0193…/ask
   "query": {
     "window": "7d", "status": "error", "provider": "openai", "model": "gpt-4.1-mini",
     "user": null, "session": null, "tags": [], "name": null,
-    "minDurationMs": null, "minCostUsd": null,
+    "minDurationMs": null, "minCostUsd": null, "feedback": null,
     "sort": "slowest", "answer": "list", "limit": 20
   },
   "unsupported": "by weekday",
