@@ -95,7 +95,10 @@ With the click on the trace, three questions get an answer:
 - People who are unhappy rate more often than people who are not. The share of
   helpful answers says how things change and which version does better, not how
   many users are happy. The dashboard always shows the number of ratings next
-  to a share, and compares two versions only when each has at least 20.
+  to a share, and compares two versions only when each has at least 20. It says
+  "more often" or "less often" only when the gap is wider than chance would
+  usually make it (1.96 standard errors of the difference), and "about as often"
+  otherwise.
 - Feedback for a mistyped trace id is accepted and never shows. Refusing it
   would refuse quick clicks as well.
 - Several people rating one trace, as in a group chat, replace each other's
