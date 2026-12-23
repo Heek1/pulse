@@ -25,7 +25,7 @@ public sealed record SessionSummary(
     long RatedDown);
 
 /// <summary>One page of sessions in the order asked for.</summary>
-public sealed record SessionPage(IReadOnlyList<SessionSummary> Items, SessionCursor? Next);
+public sealed record SessionPage(IReadOnlyList<SessionSummary> Items, ActivityCursor? Next);
 
 /// <summary>Totals over every session a filter matches.</summary>
 public sealed record SessionTotals(
@@ -51,26 +51,17 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
 
     private const int CommandTimeoutSeconds = 15;
 
-    /// <summary>
-    /// What a group of one session's rows in <c>traces t</c>, joined to their feedback <c>f</c>,
-    /// adds up to. A trace stored on two days counts once.
-    /// </summary>
+    /// <summary>What <see cref="ReadSession"/> reads after the session's ref.</summary>
     private const string Totals =
-        """
+        $"""
         (array_agg(t.user_ref ORDER BY t.started_at DESC) FILTER (WHERE t.user_ref IS NOT NULL))[1] AS user_ref,
         min(t.started_at) AS started_at,
         max(coalesce(t.ended_at, t.started_at)) AS ended_at,
-        count(DISTINCT t.trace_id) AS traces,
-        count(DISTINCT t.trace_id) FILTER (WHERE t.status = @error_status) AS error_traces,
-        sum(t.input_tokens)::bigint AS input_tokens,
-        sum(t.output_tokens)::bigint AS output_tokens,
-        sum(t.total_cost_usd) AS cost_usd,
-        count(DISTINCT t.trace_id) FILTER (WHERE f.rating = 1) AS rated_up,
-        count(DISTINCT t.trace_id) FILTER (WHERE f.rating = 0) AS rated_down
+        {TraceGroups.Totals}
         """;
 
     public async Task<SessionPage> ListAsync(
-        Guid projectId, SessionFilter filter, SessionOrder order, SessionCursor? after, int limit, CancellationToken cancellationToken)
+        Guid projectId, SessionFilter filter, SessionOrder order, ActivityCursor? after, int limit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
@@ -98,8 +89,8 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
         if (after is { } cursor)
         {
             sql.AppendLine("WHERE (ended_at, session_ref COLLATE \"C\") < (@after_ended, @after_ref)");
-            command.Parameters.Add(new NpgsqlParameter<DateTime>("after_ended", cursor.EndedAt.UtcDateTime));
-            command.Parameters.Add(new NpgsqlParameter<string>("after_ref", cursor.SessionRef));
+            command.Parameters.Add(new NpgsqlParameter<DateTime>("after_ended", cursor.At.UtcDateTime));
+            command.Parameters.Add(new NpgsqlParameter<string>("after_ref", cursor.Ref));
         }
 
         // A list by latest activity reads one extra row to say whether there is a next page.
@@ -124,7 +115,7 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
 
         items.RemoveAt(limit);
         var last = items[^1];
-        return new SessionPage(items, new SessionCursor(last.EndedAt, last.SessionRef));
+        return new SessionPage(items, new ActivityCursor(last.EndedAt, last.SessionRef));
     }
 
     /// <summary>Totals over every session the filter matches.</summary>
@@ -168,7 +159,7 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
             var sql = new StringBuilder($"SELECT t.session_ref, {Totals} FROM traces t {TraceReader.FeedbackJoin}\n");
             TraceReader.AppendWhere(sql, command, projectId, filter);
             sql.Append("GROUP BY t.session_ref");
-            command.Parameters.Add(new NpgsqlParameter<short>("error_status", (short)SpanStatus.Error));
+            TraceGroups.AddParameters(command);
             command.CommandText = sql.ToString();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (!await reader.ReadAsync(cancellationToken))
@@ -271,17 +262,8 @@ public sealed class SessionReader(NpgsqlDataSource dataSource)
         sql.AppendLine($"WITH sessions AS (SELECT t.session_ref, {Totals} FROM traces t {TraceReader.FeedbackJoin}");
         TraceReader.AppendWhere(sql, command, projectId, new TraceFilter { Window = filter.Window, UserRef = filter.UserRef });
         sql.AppendLine("      AND t.session_ref IS NOT NULL").AppendLine("    GROUP BY t.session_ref");
-        command.Parameters.Add(new NpgsqlParameter<short>("error_status", (short)SpanStatus.Error));
-        switch (filter.Status)
-        {
-            case SpanStatus.Error:
-                sql.AppendLine("    HAVING bool_or(t.status = @error_status)");
-                break;
-            case SpanStatus.Ok:
-                sql.AppendLine("    HAVING NOT bool_or(t.status = @error_status)");
-                break;
-        }
-
+        TraceGroups.AddParameters(command);
+        TraceGroups.AppendHaving(sql, filter.Status);
         sql.AppendLine(")");
     }
 

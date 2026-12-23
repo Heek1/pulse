@@ -5,27 +5,27 @@ using Pulse.Core.Query;
 
 namespace Pulse.UnitTests.Core;
 
-public sealed class SessionCursorTests
+public sealed class ActivityCursorTests
 {
     private static readonly DateTimeOffset Ended = new DateTimeOffset(2026, 12, 21, 11, 59, 50, TimeSpan.Zero).AddTicks(1_234_560);
 
     [Theory]
     [InlineData("s")]
     [InlineData("chat-42/день 🌧")]
-    public void Cursor_RoundTrips(string sessionRef)
+    public void Cursor_RoundTrips(string text)
     {
-        var cursor = new SessionCursor(Ended, sessionRef);
+        var cursor = new ActivityCursor(Ended, text);
 
-        SessionCursor.TryDecode(cursor.Encode(), out var decoded).ShouldBeTrue();
+        ActivityCursor.TryDecode(cursor.Encode(), out var decoded).ShouldBeTrue();
         decoded.ShouldBe(cursor);
     }
 
     [Fact]
     public void Cursor_TakesTheLongestRefThatCanBeStored()
     {
-        var cursor = new SessionCursor(Ended, new string('漢', 256));
+        var cursor = new ActivityCursor(Ended, new string('漢', 256));
 
-        SessionCursor.TryDecode(cursor.Encode(), out var decoded).ShouldBeTrue();
+        ActivityCursor.TryDecode(cursor.Encode(), out var decoded).ShouldBeTrue();
         decoded.ShouldBe(cursor);
     }
 
@@ -45,13 +45,13 @@ public sealed class SessionCursorTests
 
     [Theory]
     [MemberData(nameof(Forged))]
-    public void Cursor_RejectsAnythingElse(string? value) => SessionCursor.TryDecode(value, out _).ShouldBeFalse();
+    public void Cursor_RejectsAnythingElse(string? value) => ActivityCursor.TryDecode(value, out _).ShouldBeFalse();
 
-    private static string Encode(long microseconds, ReadOnlySpan<byte> sessionRef)
+    private static string Encode(long microseconds, ReadOnlySpan<byte> text)
     {
-        var bytes = new byte[8 + sessionRef.Length];
+        var bytes = new byte[8 + text.Length];
         BinaryPrimitives.WriteInt64BigEndian(bytes, microseconds);
-        sessionRef.CopyTo(bytes.AsSpan(8));
+        text.CopyTo(bytes.AsSpan(8));
         return Base64Url.EncodeToString(bytes);
     }
 }
