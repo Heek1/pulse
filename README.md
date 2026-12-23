@@ -39,6 +39,7 @@ There is nothing to sign up for.
 | **Budget Guard** | Daily and monthly budgets, with a cone of where spend is likely to end. Once a budget is used up the SDK does what the dashboard says: warns, switches to the cheaper model paired with the one asked for, or stops the call with `BudgetExceeded`. Each call it changed is marked on its trace. The SDK never waits for Pulse, and runs calls as asked when Pulse is down. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/budget/). | In the SDK and the dashboard |
 | **Alerts** | Rules on a project's error rate, p95 latency, cost or calls over a window of a minute to a day. When a rule starts or stops holding, the workers call your webhook with a JSON body signed with the rule's own secret, and keep trying for two hours if your endpoint is down. Webhooks go only to public HTTPS addresses, checked after the name is resolved. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/alerts/). | In the dashboard |
 | **Evals** | Rules that read the reply of each model call as Pulse stores it: it contains or avoids a text, matches a pattern, comes back as JSON or stays under a length. Judges grade a sample of calls against a criterion in plain words, with a model you pick and the project's own key, within a daily limit. Each call passes or fails with a reason, shown on its trace, and the Evals page shows pass rates by day and by model with the latest failures, and what each judge spent. Try a rule on the 20 most recent matching calls before saving it, then check the last 7 days with it. Patterns run in linear time, so no reply can stall the write path. Mark model calls with their prompt and version, and the Prompts page compares each evaluator's pass rate across versions. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/evals/). | In the SDK and the dashboard |
+| **User feedback** | Put a thumbs up and a thumbs down under your answers and send the click with one call of the SDK, with a comment if the person wrote one. Pulse shows it on the request and in its session, compares prompt versions by how helpful people found them, and charts the share of helpful answers day by day beside the latest comments. Two versions are compared only once each has 20 ratings, and called different only when chance would hardly explain the gap. Personal data in a comment is masked before it leaves your app. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/traces/?feedback=comment&range=7d). | In the SDK and the dashboard |
 | **Ask Pulse** | Ask about traces in plain words, from its page or the ⌘K command bar: "slowest Gemini calls from yesterday that failed", "how much did claude-sonnet-5-5 cost this week". The question becomes filters you can see and change before it runs, never SQL. Rules in your browser read it with no model key. With an Anthropic key set, Claude reads it on the server; it sees the question, never trace content, and its answer passes an allow-list before it runs. [Try it in the demo](https://heek1.github.io/pulse/projects/demo/ask/?q=slowest+Gemini+calls+from+yesterday+that+failed&window=yesterday&status=error&provider=google&sort=slowest). | In the dashboard |
 
 ### Privacy Shield
@@ -107,23 +108,24 @@ The body, the other headers and a Node.js version are in the
 <a href="https://heek1.github.io/pulse/projects/demo/traces/"><img src="docs/media/trace.gif" width="880" alt="Moving down the traces list with the J key, opening a request with Enter, and stepping through its waterfall: each step shows its duration, input and output."></a>
 
 - **Traces** lists requests as they arrive, filtered by time, status, model,
-  name, user, session or tag. A request opens as a waterfall of its steps, each
-  with its input, output, tokens and cost. **Export** downloads what the list
+  name, user, session, tag or what people thought of the answer. A request opens
+  as a waterfall of its steps, each with its input, output, tokens and cost. **Export** downloads what the list
   shows as JSON Lines, with or without prompts and outputs, and the audit log
   records who took it. Owners can **Replay** a model call on another model or
   with an edited prompt, using the project's own provider key.
 - **Sessions** puts the traces of one chat back together: how many there were,
-  how long the chat took, what it cost and whether any of them failed. A
-  session opens as a conversation, with what was asked and answered in each
-  trace. Give the traces of a conversation the same `session_ref`
+  how long the chat took, what it cost, whether any of them failed and how
+  people rated the answers. A session opens as a conversation, with what was
+  asked and answered in each trace. Give the traces of a conversation the same `session_ref`
   (`sessionRef` in TypeScript, `SessionRef` in .NET); traces sent over OTLP are
   grouped by their `session.id`.
   [Try it in the demo](https://heek1.github.io/pulse/projects/demo/sessions/).
 - **Models** shows what each model costs, how fast it answers (median and p95)
   and how often it fails, over the last hour, day, week or month.
 - **Prompts** sets the versions of a prompt template side by side: calls,
-  errors, cost and tokens per call, median and p95 latency, and each
-  evaluator's pass rate, with a sentence on what changed in the newest version.
+  errors, the share of answers people found helpful, cost and tokens per call,
+  median and p95 latency, and each evaluator's pass rate, with a sentence on
+  what changed in the newest version.
   The SDKs mark each model call made inside `pulse.prompt` (`PulseSdk.Prompt`
   in .NET) with its prompt and version, and each version opens its traces.
 - **Privacy Shield** shows what the SDK masked over the last day, week or
@@ -143,7 +145,8 @@ The body, the other headers and a Node.js version are in the
   with one, and turn them off. They add judges with a criterion, a model, a
   share of calls and a daily limit; a judge's card shows its calls and cost
   and why it last left a call ungraded. A request's waterfall marks each call
-  that failed a check.
+  that failed a check. Below them stands what people thought: the share of
+  rated answers that helped, day by day, and the latest comments.
 - **Keyboard first.** `Ctrl K` (`⌘K`) jumps to any page, project or pasted
   trace id, `/` searches, `J` and `K` move through requests or steps, `Enter`
   opens, `←` and `→` fold a step, and `Esc` goes back.
@@ -290,8 +293,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   [load test](docs/LOAD-TEST.md) (done).
 - **After 1.0:** Evals with rules and model judges, the .NET SDK (on NuGet once
   the maintainer's account is set up), a docs site built from this repository
-  and searched in the browser, prompt versions compared side by side, and
-  sessions read as conversations.
+  and searched in the browser, prompt versions compared side by side, sessions
+  read as conversations, and what users thought of the answers.
 
 ## Contributing
 
