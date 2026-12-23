@@ -90,7 +90,7 @@ flowchart LR
 | **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | ✅ Python SDK (M2), TypeScript SDK (M6), .NET SDK (after 1.0, decision 0045) |
 | **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background, never waits for it, and fails open unless `guard_on_error="closed"` (Python), `guardOnError: "closed"` (TypeScript) or `GuardOnError = GuardFailureMode.Closed` (.NET) | ✅ API and Python SDK (M5); TypeScript SDK (0.3.0, decision 0032); .NET SDK (after 1.0, decision 0045) |
 | **I** | The .NET SDK sits in the HTTP pipeline, where the provider's key passes by | `PulseHandler` records the request's and response's bodies, the model and the provider's name; headers and query strings, where the key travels, are never recorded, and requests that are not model calls pass through unread (decision 0045, `HandlerTests`) | ✅ after 1.0 |
-| **S** | Key embedded in client-side code (browser) | Every SDK README says keys belong on servers, and the TypeScript SDK targets Node.js, not browsers (decision 0032); a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else; a leaked key is revoked in the project's settings and stops at once (decision 0037) | ✅ M6 |
+| **S** | Key embedded in client-side code (browser) | Every SDK README says keys belong on servers, and the TypeScript SDK targets Node.js, not browsers (decision 0032); a key writes spans and feedback and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else; a leaked key is revoked in the project's settings and stops at once (decision 0037) | ✅ M6 |
 
 ### 4.2 Ingest API (`POST /v1/spans`, `POST /v1/traces`, `POST /v1/feedback`, `GET /v1/guard`, OTLP over gRPC)
 
@@ -220,7 +220,7 @@ flowchart LR
 | | Threat | Mitigation | Status |
 |---|---|---|---|
 | **T** | Markdown in the repository carries a script into the docs pages | The pages are built from `main` only, by a job that can read the repository and nothing else; Pulse's own reader turns Markdown into React elements, no HTML string is ever inserted and HTML in Markdown shows as text; only web and mail addresses become links, so `javascript:` stays text; search results are text too (decisions 0047, 0050, `markdown.test.ts`, `catalog.test.ts`) | ✅ after 1.0 |
-| **I** | The demo shows real data, or a visitor types a secret into it | Every trace is simulated in the browser from a fixed seed; the site has no API, no sign-in and no cookies, and what a visitor changes stays in their browser (decision 0021) | ✅ M4 |
+| **I** | The demo shows real data, or a visitor types a secret into it | Every trace is simulated in the browser, from a seed for each minute; the site has no API, no sign-in and no cookies, and what a visitor changes stays in their browser (decision 0021) | ✅ M4 |
 
 ## 5. Assumptions and out of scope
 
