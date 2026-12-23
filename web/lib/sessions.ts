@@ -1,61 +1,24 @@
-import type { SessionFilterQuery, SessionQuery, SessionSort, SessionTotals, SpanStatus } from "@/lib/api/types";
+import type { SessionFilterQuery, SessionQuery, SessionSort, SessionTotals } from "@/lib/api/types";
 import { formatCost, formatWhole } from "@/lib/format";
-import { DEFAULT_RANGE, RANGES, type TraceRange } from "@/lib/traceFilters";
+import { groupViewFromParams, groupViewToParams, shareText, type GroupView, type SortOption } from "@/lib/groupView";
+import { DEFAULT_RANGE } from "@/lib/traceFilters";
 
 /** The orders the Sessions page offers; only the first has further pages (docs/decisions/0049). */
-export const SESSION_SORTS: readonly { value: SessionSort; label: string }[] = [
+export const SESSION_SORTS: readonly SortOption<SessionSort>[] = [
   { value: "recent", label: "Latest activity" },
   { value: "busiest", label: "Most traces" },
   { value: "costliest", label: "Highest cost" },
 ];
 
-/** The longest user or session ref the API accepts. */
-export const MAX_REF = 256;
-
 export const SESSIONS_PAGE = 50;
 
-export interface SessionsView {
-  range: TraceRange;
-  sort: SessionSort;
-  status?: SpanStatus;
-  user?: string;
-}
+export type SessionsView = GroupView<SessionSort>;
 
 export const DEFAULT_SESSIONS_VIEW: SessionsView = { range: DEFAULT_RANGE, sort: "recent" };
 
-/** Reads the list's view from the page's query string; anything unknown is ignored. */
-export function sessionsViewFromParams(params: Pick<URLSearchParams, "get">): SessionsView {
-  const status = params.get("status");
-  const user = params.get("user")?.trim().slice(0, MAX_REF);
-  return {
-    range: RANGES.find((r) => r.value === params.get("range"))?.value ?? DEFAULT_RANGE,
-    sort: SESSION_SORTS.find((s) => s.value === params.get("sort"))?.value ?? "recent",
-    status: status === "ok" || status === "error" ? status : undefined,
-    user: user || undefined,
-  };
-}
+export const sessionsViewFromParams = (params: Pick<URLSearchParams, "get">): SessionsView => groupViewFromParams(params, SESSION_SORTS);
 
-/** The query string of a view, without defaults, so links stay short. */
-export function sessionsViewToParams(view: SessionsView): URLSearchParams {
-  const params = new URLSearchParams();
-  if (view.range !== DEFAULT_RANGE) {
-    params.set("range", view.range);
-  }
-
-  if (view.sort !== "recent") {
-    params.set("sort", view.sort);
-  }
-
-  if (view.status) {
-    params.set("status", view.status);
-  }
-
-  if (view.user) {
-    params.set("user", view.user);
-  }
-
-  return params;
-}
+export const sessionsViewToParams = (view: SessionsView): URLSearchParams => groupViewToParams(view, SESSION_SORTS);
 
 function href(projectId: string, params: URLSearchParams): string {
   const query = params.toString();
@@ -100,17 +63,12 @@ export function sessionsSummary(totals: SessionTotals, view: SessionsView): stri
     parts.push(
       totals.errorSessions === 0
         ? "None had a failed trace."
-        : `${formatWhole(totals.errorSessions)} had a failed trace (${share(totals.errorSessions / totals.sessions)}).`,
+        : `${formatWhole(totals.errorSessions)} had a failed trace (${shareText(totals.errorSessions / totals.sessions)}).`,
     );
   }
 
   parts.push(`${formatCost(totals.costUsd / totals.sessions)} a session, ${formatCost(totals.costUsd)} in all.`);
   return parts.join(" ");
-}
-
-function share(value: number): string {
-  const percent = value * 100;
-  return percent < 0.1 ? "<0.1%" : `${percent.toFixed(percent < 10 ? 1 : 0)}%`;
 }
 
 const MINUTE = 60_000;
