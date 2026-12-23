@@ -287,21 +287,21 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 
 ## Roadmap
 
-- **v0.1.0** (this release): the data path, the Python SDK with Privacy Shield,
-  the dashboard with Traces, Models and the Heartbeat, the traffic simulator and
-  the live demo.
-- **Since then:** the Privacy Shield page, the Model Swap Simulator, the audit
-  log, Budget Guard, Ask Pulse, live updates pushed over SignalR, and alerts
-  with signed webhooks.
-- **v1.0:** OTLP ingest with the GenAI semantic conventions (done), retention,
-  export and project deletion (done), a TypeScript SDK (done), Pulse observing
-  itself with OpenTelemetry (done), Replay (done), and a published
-  [load test](docs/LOAD-TEST.md) (done).
-- **After 1.0:** Evals with rules and model judges, the .NET SDK (on NuGet once
-  the maintainer's account is set up), a docs site built from this repository
-  and searched in the browser, prompt versions compared side by side, sessions
-  read as conversations, what users thought of the answers, and what each user
-  costs.
+Every version's notes are on the [releases page](https://github.com/Heek1/pulse/releases).
+
+- **v0.1.0:** the data path, the Python SDK with Privacy Shield, the dashboard
+  with Traces, Models and the Heartbeat, the traffic simulator and the live demo.
+- **v1.0.0:** the Privacy Shield page, the Model Swap Simulator, the audit log,
+  Budget Guard, Ask Pulse, Replay, live updates pushed over SignalR, alerts with
+  signed webhooks, OTLP ingest with the GenAI semantic conventions, export and
+  project deletion, a TypeScript SDK, Pulse observing itself with OpenTelemetry,
+  and a published [load test](docs/LOAD-TEST.md).
+- **v1.1.0:** Evals with rules and model judges, prompt versions compared side by
+  side, sessions read as conversations, what users thought of the answers, what
+  each user costs, what the prompt cache saved, failed batches an owner can
+  retry, OTLP over gRPC, a .NET SDK, and a docs site built from this repository
+  and searched in the browser.
+- **Next:** the .NET SDK on NuGet, once the maintainer's account is set up.
 
 ## Contributing
 
