@@ -15,7 +15,8 @@
 
 .barInner {
   display: grid;
-  grid-template-columns: auto minmax(0, auto) 1fr auto auto;
+  /* The pages keep their width, and a long project name gives way to them. */
+  grid-template-columns: auto minmax(0, auto) minmax(max-content, 1fr) auto auto;
   grid-template-areas: "brand switcher nav search user";
   align-items: center;
   gap: var(--space-4);
@@ -90,7 +91,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 32px;
-  padding: 0 var(--space-3);
+  padding: 0 10px;
   border-radius: var(--radius-pill);
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -350,7 +351,8 @@
  * about 1,300px. Below that the palette keeps its icon alone
  * (CommandPalette.module.css), and below 1,120px the pages get a row of their own.
  */
-@media (max-width: 1120px) {
+/* Eleven pages, a project and a search need this much for one row. */
+@media (max-width: 1240px) {
   .switcher:has(.switcherProject) {
     max-width: none;
   }
