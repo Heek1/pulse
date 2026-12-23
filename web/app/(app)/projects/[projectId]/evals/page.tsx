@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useId, useState, type FormEvent } from "react";
+import { loadRatings, RatingsSection } from "@/components/feedback/RatingsSection";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
 import { ModelName } from "@/components/traces/Labels";
@@ -74,7 +75,7 @@ export default function EvalsPage() {
     <>
       <PageHeader
         title="Evals"
-        description={`Checks that read the replies of model calls in ${project.name} as Pulse stores them, and mark each passed or failed.`}
+        description={`Checks that read the replies of model calls in ${project.name} as Pulse stores them, and what people thought of the answers.`}
       />
       <EvalsBody
         key={project.id}
@@ -114,7 +115,13 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
   const [busy, setBusy] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [resultsVersion, setResultsVersion] = useState(0);
+  // Loaded beside the evaluators, so a slow answer to one does not hold back the other.
+  const ratings = useQuery(`ratings:${projectId}:${days}`, useCallback((signal: AbortSignal) => loadRatings(api, projectId, days, signal), [api, projectId, days]));
   const { reload } = query;
+  const refresh = () => {
+    reload();
+    ratings.reload();
+  };
 
   // The window can change while a slow answer loads, so its controls are there from the start.
   const controls = (
@@ -126,7 +133,7 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
           </option>
         ))}
       </SelectField>
-      <Button size="sm" onClick={reload} busy={query.refreshing && !query.loading}>
+      <Button size="sm" onClick={refresh} busy={(query.refreshing && !query.loading) || (ratings.refreshing && !ratings.loading)}>
         Refresh
       </Button>
     </div>
@@ -274,6 +281,8 @@ function EvalsBody({ projectId, owner, organization }: { projectId: string; owne
         )}
         {!owner && data.evaluators.length > 0 && <p className={styles.hint}>Only owners of the organisation can change evaluators.</p>}
       </Section>
+
+      <RatingsSection projectId={projectId} days={days} query={ratings} />
 
       {shown !== null && (
         <ResultsSection key={`${shown.id}:${days}:${resultsVersion}`} projectId={projectId} evaluator={shown} days={days} />
