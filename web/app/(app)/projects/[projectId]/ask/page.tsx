@@ -42,6 +42,7 @@ const EXAMPLES = [
   "slowest Gemini calls from yesterday that failed",
   "how much did claude-sonnet-5-5 cost this week",
   "most expensive traces tagged billing in the last 7 days",
+  "answers people disliked this week",
   "failed calls over 2s in the last 3 hours",
   "how many traces named answer_ticket today",
 ];

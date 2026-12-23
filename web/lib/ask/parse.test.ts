@@ -83,6 +83,35 @@ describe("the rule-based Ask Pulse parser", () => {
     expectQuery("status:error provider:OpenAI sort:costliest", { status: "error", provider: "openai", sort: "costliest" });
   });
 
+  it("reads what people thought of the answers", () => {
+    expectQuery("answers people disliked this week", { feedback: "down", window: "this-week" });
+    expectQuery("traces rated not helpful yesterday", { feedback: "down", window: "yesterday" });
+    expectQuery("which answers weren't helpful?", { feedback: "down" });
+    expectQuery("thumbs-down on gpt-4.1 in the last 7 days", { feedback: "down", model: "gpt-4.1", window: "7d" });
+    expectQuery("what did users dislike", { feedback: "down" });
+    expectQuery("👎 today", { feedback: "down", window: "today" });
+    expectQuery("how many answers were rated as helpful by users", { feedback: "up", answer: "total" });
+    expectQuery("slowest traces with a thumbs up", { feedback: "up", sort: "slowest" });
+    expectQuery("answers customers like", { feedback: "up" });
+    expectQuery("👍", { feedback: "up" });
+    expectQuery("rated traces that failed", { feedback: "any", status: "error" });
+    expectQuery("traces with user feedback", { feedback: "any" });
+    expectQuery("latest comments", { feedback: "comment", sort: "newest" });
+    expectQuery("traces with a comment from yesterday", { feedback: "comment", window: "yesterday" });
+    expectQuery("feedback:down", { feedback: "down" });
+
+    // One value at a time, as the API filters: the rest is given back.
+    expectQuery("disliked with a comment", { feedback: "down" }, ["comment"]);
+    // No field says "nobody rated it", so nothing pretends to.
+    expect(ask("traces not rated yet").query.feedback).toBeUndefined();
+    expect(ask("traces without a comment").query.feedback).toBeUndefined();
+    expect(ask("traces without feedback").query.feedback).toBeUndefined();
+    // Names, users and rates are not opinions.
+    expectQuery("traces named feedback_form", { name: "feedback_form" });
+    expectQuery("user liked_42 errors", { user: "liked_42", status: "error" });
+    expect(ask("error rate up or down").query.feedback).toBeUndefined();
+  });
+
   it("reads the order, the count and the kind of answer", () => {
     expectQuery("10 most expensive traces", { limit: 10, sort: "costliest" });
     expectQuery("latest successful runs", { sort: "newest", status: "ok" });

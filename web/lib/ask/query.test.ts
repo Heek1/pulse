@@ -78,6 +78,7 @@ describe("the Ask Pulse schema", () => {
       provider: "open ai; --",
       minDurationMs: 1.5,
       minCostUsd: -1,
+      feedback: "maybe",
       limit: 101,
       tags: Array.from({ length: 11 }, (_, i) => `t${i}`),
       sort: "cheapest",
@@ -86,18 +87,19 @@ describe("the Ask Pulse schema", () => {
       model: 4,
     });
     expect(result.ok).toBe(false);
-    expect(result.ok ? [] : result.errors).toHaveLength(12);
+    expect(result.ok ? [] : result.errors).toHaveLength(13);
     expect(validateAskQuery(null).ok).toBe(false);
     expect(validateAskQuery(["window", "24h"]).ok).toBe(false);
     expect(validateAskQuery({ name: "a\u0000b" }).ok).toBe(false);
   });
 
   it("checks a query a model read again, with its nulls at their defaults", () => {
-    expect(askFromReading({ window: "7d", status: null, tags: ["a"], minCostUsd: 0.05, sort: "costliest", answer: "list", limit: 20 })).toEqual({
+    expect(askFromReading({ window: "7d", status: null, tags: ["a"], minCostUsd: 0.05, feedback: "down", sort: "costliest", answer: "list", limit: 20 })).toEqual({
       ...DEFAULT_ASK,
       window: "7d",
       tags: ["a"],
       minCostUsd: 0.05,
+      feedback: "down",
       sort: "costliest",
     });
     expect(askFromReading({ window: "7d", where: "1=1" })).toBeNull();
@@ -114,20 +116,21 @@ describe("Ask Pulse queries in the address", () => {
     tags: ["support", "beta"],
     minDurationMs: 2_000,
     minCostUsd: 0.05,
+    feedback: "down",
     sort: "slowest",
   };
 
   it("round-trips without defaults, the question first", () => {
     const params = askToParams(query, " slowest gemini ");
     expect(params.toString()).toBe(
-      "q=slowest+gemini&window=yesterday&status=error&provider=google&tag=support&tag=beta&minDurationMs=2000&minCostUsd=0.05&sort=slowest",
+      "q=slowest+gemini&window=yesterday&status=error&provider=google&tag=support&tag=beta&minDurationMs=2000&minCostUsd=0.05&feedback=down&sort=slowest",
     );
     expect(askFromParams(params)).toEqual(query);
     expect(askToParams(DEFAULT_ASK).toString()).toBe("");
   });
 
   it("leaves out what does not pass its check", () => {
-    const params = new URLSearchParams("window=1y&status=bad&minDurationMs=-5&minCostUsd=lots&limit=0&sort=cheapest&user=%20&model=gpt-5");
+    const params = new URLSearchParams("window=1y&status=bad&minDurationMs=-5&minCostUsd=lots&feedback=maybe&limit=0&sort=cheapest&user=%20&model=gpt-5");
     expect(askFromParams(params)).toEqual({ ...DEFAULT_ASK, tags: [], model: "gpt-5" });
   });
 
@@ -144,6 +147,7 @@ describe("Ask Pulse queries in the address", () => {
       tags: ["support", "beta"],
       minDurationMs: 2_000,
       minCostUsd: 0.05,
+      feedback: "down",
       sort: "slowest",
       limit: 20,
     });
@@ -153,7 +157,7 @@ describe("Ask Pulse queries in the address", () => {
 
 describe("Ask Pulse chips", () => {
   it("shows each filter, and each can be taken away", () => {
-    const query: AskQuery = { ...DEFAULT_ASK, status: "error", user: "u-1", tags: ["a", "b"], minDurationMs: 2_000, minCostUsd: 0.05 };
+    const query: AskQuery = { ...DEFAULT_ASK, status: "error", user: "u-1", tags: ["a", "b"], minDurationMs: 2_000, minCostUsd: 0.05, feedback: "down" };
     expect(askChips(query).map((chip) => chip.label)).toEqual([
       "Failed",
       "User: u-1",
@@ -161,10 +165,12 @@ describe("Ask Pulse chips", () => {
       "Tag: b",
       "Took 2.00 s or longer",
       "Cost $0.05 or more",
+      "Rated not helpful",
     ]);
     expect(withoutChip(query, "tag:a").tags).toEqual(["b"]);
     expect(withoutChip(query, "status").status).toBeUndefined();
     expect(withoutChip(query, "minCostUsd")).not.toHaveProperty("minCostUsd");
+    expect(withoutChip(query, "feedback").feedback).toBeUndefined();
     expect(askChips(DEFAULT_ASK)).toEqual([]);
   });
 });

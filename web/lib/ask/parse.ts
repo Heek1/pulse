@@ -2,10 +2,12 @@
  * The rule-based Ask Pulse parser (docs/decisions/0023). Common phrasings of a
  * question about traces become an AskQuery with no model and no network: time
  * ranges, failures, providers and models, "slowest" and "most expensive",
- * duration and cost thresholds, users, sessions, tags and names, and whether
- * the answer is a list or a total. The same question always gives the same
+ * duration and cost thresholds, users, sessions, tags and names, what people
+ * thought of an answer, and whether to list or to total. The same question always gives the same
  * query, and the words it did not use come back so the page can show them.
  */
+import type { FeedbackFilter } from "@/lib/api/types";
+import { feedbackFilter } from "@/lib/feedback";
 import {
   DEFAULT_ASK,
   MAX_COST_USD,
@@ -60,11 +62,38 @@ const SORT_WORDS: readonly (readonly [AskSort, RegExp])[] = [
 
 /** Words that carry no filter: they are dropped, not reported. */
 const STOP_WORDS = new Set(
-  `a about all an and any are as at be been by call calls can did do does during each every find for from get give
+  `a about all an and answer answers any are as at be been by call calls can did do does during each every find for from get give
    had has have how i in is it its last list llm me model models my of on ones only or our over past please previous
    recent recently request requests run runs show some that the their there these they this those to top trace traces
    us was we were what when where which who whose with within`.split(/\s+/),
 );
+
+/** What people thought of an answer, and who said so: "users disliked", "rated as helpful", "got a thumbs down". */
+const PEOPLE = "people|users?|customers?";
+const WHO = String.raw`(?:(?:that|which)\s+)?(?:(?:${PEOPLE})\s+)?(?:(?:were|was|are|got|get|have|has|had|found|find)\s+)?(?:a\s+)?`;
+const RATED = String.raw`(?:(?:rated|marked|voted)\s+(?:as\s+)?)`;
+const BY = String.raw`(?:\s+by\s+(?:${PEOPLE}))?`;
+const HELPFUL = "helpful|useful";
+/** Not after "not rated", "never liked" or "without a comment", which no field can express. */
+const NOT_DENIED = String.raw`(?<!\b(?:not|never|without)\s+(?:(?:a|any)\s+)?)`;
+const FEEDBACK_WORDS: readonly (readonly [FeedbackFilter, RegExp])[] = [
+  [
+    "down",
+    new RegExp(
+      String.raw`\b${WHO}(?:${RATED}?(?:(?:not|never|\w+n['’]t)\s+(?:very\s+|really\s+)?(?:${HELPFUL}|liked)|unhelpful|useless|thumbs?[\s-]?down|down-?vot(?:ed?|es)|dislik(?:ed?|es)|(?:bad|poor|negative)\s+(?:ratings?|feedback|reviews?))|${RATED}(?:down|badly|poorly))${BY}\b|👎`,
+      "i",
+    ),
+  ],
+  [
+    "up",
+    new RegExp(
+      String.raw`${NOT_DENIED}\b${WHO}(?:${RATED}?(?:${HELPFUL}|thumbs?[\s-]?up|up-?vot(?:ed?|es)|liked|(?:good|positive)\s+(?:ratings?|feedback|reviews?))|${RATED}(?:up|well)|(?<=\b(?:${PEOPLE})\s)like)${BY}\b|👍`,
+      "i",
+    ),
+  ],
+  ["comment", new RegExp(String.raw`${NOT_DENIED}\b(?:(?:with|left|leaving|wrote)\s+(?:(?:a|any|some)\s+)?)?(?:(?:${PEOPLE})\s+)?comment(?:s|ed)?${BY}\b`, "i")],
+  ["any", new RegExp(String.raw`${NOT_DENIED}\b(?:with\s+(?:a\s+|any\s+)?)?${WHO}(?:rated|ratings?|feedback)${BY}\b`, "i")],
+];
 
 const QUOTED = String.raw`(?:"([^"]+)"|“([^”]+)”|'([^']+)')`;
 const MORE = String.raw`(?:\b(?:over|above|more than|greater than|at least|exceeding)\b|>=?)`;
@@ -167,6 +196,10 @@ export function parseQuestion(question: string, models: readonly KnownModel[] = 
         return /^[a-z0-9][a-z0-9_.-]{0,63}$/i.test(trimmed) && set("provider", trimmed.toLowerCase());
       case "model":
         return fits(trimmed, 128) && set("model", trimmed);
+      case "feedback": {
+        const feedback = feedbackFilter(trimmed.toLowerCase());
+        return feedback !== undefined && set("feedback", feedback);
+      }
       case "sort": {
         const sort = trimmed.toLowerCase();
         return (sort === "newest" || sort === "slowest" || sort === "costliest") && set("sort", sort);
@@ -190,18 +223,23 @@ export function parseQuestion(question: string, models: readonly KnownModel[] = 
     .replace(/\.(?=\s|$)/g, " ")
     .replace(/(\w)['’]s\b/g, "$1");
 
-  rest.take(/\b(status|provider|model|user|session|tag|name|sort)\s*[:=]\s*([^\s"“']+)/i, (m) => assign(m[1]!, m[2]!));
+  rest.take(/\b(status|provider|model|user|session|tag|name|feedback|sort)\s*[:=]\s*([^\s"“']+)/i, (m) => assign(m[1]!, m[2]!));
 
   // Users, sessions, tags and names.
   rest.take(/(?:\buser\s+)?(?<![\w@.-])(user[-_][\w@.+-]*\w)(?![\w-])/i, (m) => assign("user", m[1]!));
   rest.take(/(?:\bsession\s+)?(?<![\w@.-])(sess(?:ion)?[-_][\w.+-]*\w)(?![\w-])/i, (m) => assign("session", m[1]!));
   rest.take(
-    /\b(user|session)\s+(?:id\s+|ref\s+)?(?!(?:who|that|which|with|in|on|and|or|calls?|traces?|id|ref)\b)([\w@.+-]*\w)/i,
+    /\b(user|session)\s+(?:id\s+|ref\s+)?(?!(?:who|that|which|with|in|on|and|or|calls?|traces?|id|ref|rated|ratings?|feedback|comments?|commented|liked?|dislik(?:ed?|es)|found)\b)([\w@.+-]*\w)/i,
     (m) => assign(m[1]!, m[2]!),
   );
   rest.take(/(?<![\w&])#(\w[\w.-]*\w|\w)/, (m) => addTag(m[1]!));
   rest.take(/\btag(?:ged)?(?:\s+(?:with|as))?\s+(\w[\w.-]*\w|\w)/i, (m) => addTag(m[1]!));
   rest.take(/\b(?:named|called|with (?:the )?name|name)\s+(\w[\w.-]*\w|\w)/i, (m) => assign("name", m[1]!));
+
+  // What people thought, before "failed" and "ok" are read: a disliked answer may be neither.
+  for (const [feedback, pattern] of FEEDBACK_WORDS) {
+    rest.take(pattern, () => set("feedback", feedback));
+  }
 
   // Models: the price list's names, longest first so "gpt-4.1-mini" wins over "gpt-4.1".
   for (const known of [...models].sort((a, b) => b.model.length - a.model.length)) {
