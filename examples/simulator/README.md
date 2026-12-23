@@ -3,8 +3,8 @@
 Sends the traffic of the [live demo](https://heek1.github.io/pulse/) to your own
 Pulse: a support assistant answering tickets in six flows. It uses six models
 from three providers and has a daily rhythm. It also produces retries, timeouts,
-failing tools, two provider incidents a day, masked personal data, and spend
-close to a budget. It is the same deterministic simulator the demo runs in the
+failing tools, two provider incidents a day, masked personal data, spend close
+to a budget, and customers who rate some of the answers. It is the same deterministic simulator the demo runs in the
 browser ([`web/lib/demo/simulator.ts`](../../web/lib/demo/simulator.ts),
 [decision 0021](../../docs/decisions/0021-static-demo.md)).
 
@@ -50,8 +50,11 @@ PULSE_API_KEY=pk_... node examples/simulator/main.ts --url http://localhost:8080
 
 ## Notes
 
-- Pulse stores each span once, so running the simulator again, or with more
-  hours, adds only what it has not sent before.
+- Pulse stores each span once and one rating per request, so running the
+  simulator again, or with more hours, adds only what it has not sent before.
+- Ratings go to [`POST /v1/feedback`](../../docs/api/ingest.md#user-feedback),
+  one request each. Pulse stamps them when they arrive, so those of past hours
+  show the time of the run; charts count them by when their request started.
 - Batches stay within the [ingest limits](../../docs/api/ingest.md) (500 spans,
   1 MiB). When Pulse answers `429` or `503`, the simulator waits as long as
   `Retry-After` says and tries again. Any other refusal stops it, with the
