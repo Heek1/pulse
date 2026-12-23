@@ -4,17 +4,25 @@ import { useState, type FormEvent } from "react";
 import styles from "@/components/traces/TraceFilters.module.css";
 import { Button } from "@/components/ui/Button";
 import { RangePicker, Select } from "@/components/ui/Controls";
-import { MAX_REF, SESSION_SORTS, type SessionsView } from "@/lib/sessions";
+import { MAX_REF, type GroupView, type SortOption } from "@/lib/groupView";
 
-interface SessionFiltersProps {
-  view: SessionsView;
-  onChange: (view: SessionsView) => void;
+interface GroupFiltersProps<S extends string> {
+  view: GroupView<S>;
+  onChange: (view: GroupView<S>) => void;
+  /** The orders to choose from, the default first. */
+  sorts: readonly SortOption<S>[];
+  /** What the user search is for, to screen readers. */
+  searchLabel: string;
   refreshing: boolean;
   onRefresh: () => void;
 }
 
 /** A user ref matches exactly, so it is applied with Enter rather than while it is typed. */
-function UserSearch({ view, onChange }: Pick<SessionFiltersProps, "view" | "onChange">) {
+function UserSearch<S extends string>({
+  view,
+  onChange,
+  label,
+}: Pick<GroupFiltersProps<S>, "view" | "onChange"> & { label: string }) {
   const [draft, setDraft] = useState(view.user ?? "");
   const [seen, setSeen] = useState(view.user);
 
@@ -47,7 +55,7 @@ function UserSearch({ view, onChange }: Pick<SessionFiltersProps, "view" | "onCh
       <input
         type="search"
         className={styles.searchInput}
-        aria-label="Only this user's sessions"
+        aria-label={label}
         placeholder="User, exactly"
         value={draft}
         maxLength={MAX_REF}
@@ -63,11 +71,19 @@ function UserSearch({ view, onChange }: Pick<SessionFiltersProps, "view" | "onCh
   );
 }
 
-export function SessionFilters({ view, onChange, refreshing, onRefresh }: SessionFiltersProps) {
+/** The filters of a list of grouped traces: the Sessions and the Users page. */
+export function GroupFilters<S extends string>({
+  view,
+  onChange,
+  sorts,
+  searchLabel,
+  refreshing,
+  onRefresh,
+}: GroupFiltersProps<S>) {
   return (
     <div className={styles.bar}>
       <div className={styles.row}>
-        <UserSearch view={view} onChange={onChange} />
+        <UserSearch view={view} onChange={onChange} label={searchLabel} />
         <RangePicker value={view.range} onChange={(range) => onChange({ ...view, range })} />
         <Select
           className={styles.grow}
@@ -86,9 +102,9 @@ export function SessionFilters({ view, onChange, refreshing, onRefresh }: Sessio
           className={styles.grow}
           aria-label="Order"
           value={view.sort}
-          onChange={(event) => onChange({ ...view, sort: SESSION_SORTS.find((s) => s.value === event.target.value)?.value ?? "recent" })}
+          onChange={(event) => onChange({ ...view, sort: (sorts.find((s) => s.value === event.target.value) ?? sorts[0]!).value })}
         >
-          {SESSION_SORTS.map((sort) => (
+          {sorts.map((sort) => (
             <option key={sort.value} value={sort.value}>
               {sort.label}
             </option>

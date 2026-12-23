@@ -4,9 +4,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { useApi } from "@/components/providers/ApiProvider";
 import { useCurrentProject } from "@/components/providers/MeProvider";
-import { SessionFilters } from "@/components/sessions/SessionFilters";
 import { SessionTable } from "@/components/sessions/SessionTable";
 import { SessionView } from "@/components/sessions/SessionView";
+import { GroupFilters } from "@/components/traces/GroupFilters";
 import { Button } from "@/components/ui/Button";
 import { CodeBlock } from "@/components/ui/Copy";
 import { PageHeader } from "@/components/ui/Page";
@@ -16,6 +16,7 @@ import type { SessionList, SessionTotals } from "@/lib/api/types";
 import { formatWhole, plural } from "@/lib/format";
 import {
   DEFAULT_SESSIONS_VIEW,
+  SESSION_SORTS,
   sessionFilterQuery,
   sessionQuery,
   sessionsCounted,
@@ -127,9 +128,11 @@ function Sessions({ projectId, name, query }: { projectId: string; name: string;
   return (
     <>
       <PageHeader title="Sessions" description={`The traces of ${name} that belong together, such as one chat, read as a conversation.`} />
-      <SessionFilters
+      <GroupFilters
         view={view}
         onChange={setView}
+        sorts={SESSION_SORTS}
+        searchLabel="Only this user's sessions"
         refreshing={(list.refreshing && !list.loading) || (totals.refreshing && !totals.loading)}
         onRefresh={() => {
           list.reload();
