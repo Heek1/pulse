@@ -10,7 +10,7 @@ of every mitigation — lives in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md).
 Security fixes land on `main` and go out in the next
 [release](https://github.com/Heek1/pulse/releases) of Pulse, and of the SDKs when
 they are affected. Older releases do not get fixes of their own;
-[upgrading](README.md#upgrading) takes three commands.
+[upgrading](README.md#upgrading) takes a few commands.
 
 | Version | Supported |
 |---|---|
