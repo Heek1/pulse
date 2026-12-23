@@ -64,12 +64,19 @@ import type {
   SessionTurnsQuery,
   Span,
   SpanContent,
+  SpanStatus,
   Trace,
   TraceDetail,
   TraceExport,
   TraceFilterQuery,
   TraceList,
   TraceTotals,
+  User,
+  UserFilterQuery,
+  UserList,
+  UserQuery,
+  UserSort,
+  UserTotals,
 } from "../api/types";
 import { EVAL_RULES } from "../api/types";
 import {
@@ -515,32 +522,43 @@ const MAX_TURN_TEXT = 2_000;
 
 const MAX_REF = 256;
 
-/** The totals of traces that share a session. In the demo they share a user too. */
-function groupSession(sessionRef: string, traces: readonly Trace[]): Session {
+/** What some traces of one user add up to: those of a session, or a user's outside any. */
+type Activity = Omit<Session, "sessionRef">;
+
+/** What starts within one stretch of a demo day. */
+interface Stretch {
+  sessions: Session[];
+  /** The traces that name no session, added up for each user. */
+  alone: Activity[];
+}
+
+/** The totals of traces that share a user, as those of a demo session do. */
+function addUp(traces: readonly Trace[]): Activity {
   let startMs = Infinity;
   let endMs = 0;
-  const session = { traces: traces.length, errorTraces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, ratedUp: 0, ratedDown: 0 };
+  const totals = { traces: traces.length, errorTraces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, ratedUp: 0, ratedDown: 0 };
   for (const trace of traces) {
     startMs = Math.min(startMs, Date.parse(trace.startedAt));
     endMs = Math.max(endMs, Date.parse(trace.endedAt ?? trace.startedAt));
-    session.errorTraces += trace.status === "error" ? 1 : 0;
-    session.inputTokens += trace.inputTokens;
-    session.outputTokens += trace.outputTokens;
-    session.costUsd += trace.costUsd;
-    session.ratedUp += trace.feedback?.rating === "up" ? 1 : 0;
-    session.ratedDown += trace.feedback?.rating === "down" ? 1 : 0;
+    totals.errorTraces += trace.status === "error" ? 1 : 0;
+    totals.inputTokens += trace.inputTokens;
+    totals.outputTokens += trace.outputTokens;
+    totals.costUsd += trace.costUsd;
+    totals.ratedUp += trace.feedback?.rating === "up" ? 1 : 0;
+    totals.ratedDown += trace.feedback?.rating === "down" ? 1 : 0;
   }
 
   return {
-    sessionRef,
     userRef: traces[0]!.userRef,
     startedAt: iso(startMs),
     endedAt: iso(endMs),
     durationMs: endMs - startMs,
-    ...session,
-    costUsd: round(session.costUsd, 8),
+    ...totals,
+    costUsd: round(totals.costUsd, 8),
   };
 }
+
+const groupSession = (sessionRef: string, traces: readonly Trace[]): Session => ({ sessionRef, ...addUp(traces) });
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -551,7 +569,8 @@ function latestFirst(a: SessionPlace, b: SessionPlace): number {
   return Date.parse(b.endedAt) - Date.parse(a.endedAt) || compareText(b.sessionRef, a.sessionRef);
 }
 
-function sessionMatcher(query: SessionFilterQuery): (session: Session) => boolean {
+/** The filters that the lists of sessions and of users share, once they are valid. */
+function groupFilter(query: SessionFilterQuery | UserFilterQuery): { status: SpanStatus | undefined; user: string | undefined } {
   const status = nonEmpty(query.status);
   if (status !== undefined && status !== "ok" && status !== "error") {
     invalid("status", "Use ok or error.");
@@ -562,23 +581,87 @@ function sessionMatcher(query: SessionFilterQuery): (session: Session) => boolea
     invalid("user", `At most ${MAX_REF} characters, without control characters.`);
   }
 
+  return { status, user };
+}
+
+function sessionMatcher(query: SessionFilterQuery): (session: Session) => boolean {
+  const { status, user } = groupFilter(query);
+
   // A session has one user here, so its traces match a user when it does.
   return (session) =>
     (user === undefined || session.userRef === user) &&
     (status === undefined || (session.errorTraces > 0) === (status === "error"));
 }
 
-function sessionCursorOf(session: Session): string {
-  return `${Date.parse(session.endedAt).toString(36)}-${session.sessionRef}`;
+/** Where a list of sessions or users goes on: the last activity and the ref of the last one shown. */
+function activityCursorOf(at: string, ref: string): string {
+  return `${Date.parse(at).toString(36)}-${ref}`;
 }
 
-function parseSessionCursor(cursor: string): SessionPlace {
-  const match = /^([0-9a-z]{1,9})-(sess_[0-9a-z]{7})$/.exec(cursor);
+function parseActivityCursor(cursor: string): { at: string; ref: string } {
+  const match = /^([0-9a-z]{1,9})-([a-z]{4}_[0-9a-z]{1,12})$/.exec(cursor);
   if (match === null) {
     invalid("cursor", "Use the nextCursor of the previous page.");
   }
 
-  return { endedAt: iso(Number.parseInt(match[1]!, 36)), sessionRef: match[2]! };
+  return { at: iso(Number.parseInt(match[1]!, 36)), ref: match[2]! };
+}
+
+function parseSessionCursor(cursor: string): SessionPlace {
+  const { at, ref } = parseActivityCursor(cursor);
+  return { endedAt: at, sessionRef: ref };
+}
+
+type UserPlace = Pick<User, "lastSeenAt" | "userRef">;
+
+/** Last seen first, then by ref, as the API orders them. */
+function lastSeenFirst(a: UserPlace, b: UserPlace): number {
+  return Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || compareText(b.userRef, a.userRef);
+}
+
+/** The orders of the user list, each settled by the latest activity. */
+const USER_ORDERS: Readonly<Record<UserSort, (a: User, b: User) => number>> = {
+  costliest: (a, b) => b.costUsd - a.costUsd || lastSeenFirst(a, b),
+  busiest: (a, b) => b.traces - a.traces || lastSeenFirst(a, b),
+  failing: (a, b) => b.errorTraces - a.errorTraces || lastSeenFirst(a, b),
+  recent: lastSeenFirst,
+};
+
+/** Adds to its user what a session, or their traces outside any, add up to. */
+function addToUser(users: Map<string, User>, activity: Activity, sessions: number): void {
+  if (activity.userRef === null) {
+    return;
+  }
+
+  const user = users.get(activity.userRef);
+  if (user === undefined) {
+    const { userRef, startedAt, endedAt, traces, errorTraces, inputTokens, outputTokens, costUsd, ratedUp, ratedDown } = activity;
+    users.set(userRef, {
+      userRef,
+      firstSeenAt: startedAt,
+      lastSeenAt: endedAt,
+      sessions,
+      traces,
+      errorTraces,
+      inputTokens,
+      outputTokens,
+      costUsd,
+      ratedUp,
+      ratedDown,
+    });
+    return;
+  }
+
+  user.firstSeenAt = Date.parse(activity.startedAt) < Date.parse(user.firstSeenAt) ? activity.startedAt : user.firstSeenAt;
+  user.lastSeenAt = Date.parse(activity.endedAt) > Date.parse(user.lastSeenAt) ? activity.endedAt : user.lastSeenAt;
+  user.sessions += sessions;
+  user.traces += activity.traces;
+  user.errorTraces += activity.errorTraces;
+  user.inputTokens += activity.inputTokens;
+  user.outputTokens += activity.outputTokens;
+  user.costUsd += activity.costUsd;
+  user.ratedUp += activity.ratedUp;
+  user.ratedDown += activity.ratedDown;
 }
 
 function shorten(text: string | null): string | null {
@@ -1365,7 +1448,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   // The ratings of answers given in hours that nobody rates any more.
   const ratedHours = new Map<number, Ratings & { comments: number }>();
   /** The sessions of each settled stretch, by its start. */
-  const stretches = new Map<number, Session[]>();
+  const stretches = new Map<number, Stretch>();
   // The alert firings of days whose incidents are over, evaluated once.
   const alertDays = new Map<number, AlertEvent[]>();
   // The evaluators' tallies and the judges' usage of days that are over.
@@ -1421,41 +1504,76 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     return read;
   }
 
-  /** The sessions of the traces that started in the window, a stretch at a time, newest first, until `visit` returns false. */
+  /** Adds up the traces that started in [from, to), by session, or by user when they name none. */
+  async function stretchOf(from: number, to: number, now: number, tick: () => Promise<void>): Promise<Stretch> {
+    const bySession = new Map<string, Trace[]>();
+    const byUser = new Map<string, Trace[]>();
+    await eachTrace(from, to, now, tick, (_, trace) => {
+      const groups = trace.sessionRef === null ? byUser : bySession;
+      const ref = trace.sessionRef ?? trace.userRef;
+      if (ref !== null) {
+        const traces = groups.get(ref);
+        if (traces === undefined) {
+          groups.set(ref, [trace]);
+        } else {
+          traces.push(trace);
+        }
+      }
+    });
+    return {
+      sessions: [...bySession].map(([sessionRef, traces]) => groupSession(sessionRef, traces)),
+      alone: [...byUser.values()].map(addUp),
+    };
+  }
+
+  /** Visits the stretches of the window, newest first, until `visit` returns false; settled ones are added up once. */
   async function eachStretch(
     window: { from: number; to: number },
     now: number,
     tick: () => Promise<void>,
-    visit: (sessions: readonly Session[], start: number) => boolean,
+    visit: (stretch: Stretch, start: number) => boolean,
   ): Promise<void> {
     const from = Math.max(window.from, now - RETENTION_MS);
     const to = Math.min(window.to, now);
     for (let start = Math.floor((to - 1) / STRETCH_MS) * STRETCH_MS; start + STRETCH_MS > from; start -= STRETCH_MS) {
       await tick();
       const whole = start >= from && start + STRETCH_MS <= to && start + STRETCH_MS + SETTLE_MS <= now;
-      let sessions = whole ? stretches.get(start) : undefined;
-      if (sessions === undefined) {
-        const byRef = new Map<string, Trace[]>();
-        await eachTrace(Math.max(from, start), Math.min(to, start + STRETCH_MS), now, tick, (_, trace) => {
-          if (trace.sessionRef !== null) {
-            const traces = byRef.get(trace.sessionRef);
-            if (traces === undefined) {
-              byRef.set(trace.sessionRef, [trace]);
-            } else {
-              traces.push(trace);
-            }
-          }
-        });
-        sessions = [...byRef].map(([sessionRef, traces]) => groupSession(sessionRef, traces));
+      let stretch = whole ? stretches.get(start) : undefined;
+      if (stretch === undefined) {
+        stretch = await stretchOf(Math.max(from, start), Math.min(to, start + STRETCH_MS), now, tick);
         if (whole) {
-          stretches.set(start, sessions);
+          stretches.set(start, stretch);
         }
       }
 
-      if (!visit(sessions, start)) {
+      if (!visit(stretch, start)) {
         return;
       }
     }
+  }
+
+  /** The users of the window's traces that match, each added up over the whole window. */
+  async function usersIn(query: UserFilterQuery, now: number, signal?: AbortSignal): Promise<User[]> {
+    const { status, user } = groupFilter(query);
+    const users = new Map<string, User>();
+    await eachStretch(windowOf(query, now), now, slicer(signal), ({ sessions, alone }) => {
+      for (const session of sessions) {
+        if (user === undefined || session.userRef === user) {
+          addToUser(users, session, 1);
+        }
+      }
+
+      for (const activity of alone) {
+        if (user === undefined || activity.userRef === user) {
+          addToUser(users, activity, 0);
+        }
+      }
+
+      return true;
+    });
+    return [...users.values()]
+      .filter((u) => status === undefined || (u.errorTraces > 0) === (status === "error"))
+      .map((u) => ({ ...u, costUsd: round(u.costUsd, 8) }));
   }
 
   /** Model calls per minute over the minutes [first, last]. */
@@ -1806,7 +1924,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
           ? latestFirst
           : (a: Session, b: Session) => (sort === "busiest" ? b.traces - a.traces : b.costUsd - a.costUsd) || latestFirst(a, b);
       let found: Session[] = [];
-      await eachStretch(window, now, slicer(signal), (sessions, start) => {
+      await eachStretch(window, now, slicer(signal), ({ sessions }, start) => {
         found.push(...sessions.filter((session) => matches(session) && (after === null || latestFirst(session, after) > 0)));
         found = found.sort(order).slice(0, limit + 1);
         // Older stretches cannot reach the page once it is full of sessions that ended after all of theirs.
@@ -1814,7 +1932,11 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       });
 
       const items = found.slice(0, limit);
-      return { items, nextCursor: sort === "recent" && found.length > limit ? sessionCursorOf(items[limit - 1]!) : null };
+      const last = items.at(-1);
+      return {
+        items,
+        nextCursor: sort === "recent" && found.length > limit && last ? activityCursorOf(last.endedAt, last.sessionRef) : null,
+      };
     },
 
     async sessionTotals(projectId, query, signal): Promise<SessionTotals> {
@@ -1823,7 +1945,7 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       const window = windowOf(query, now);
       const matches = sessionMatcher(query);
       const totals = { sessions: 0, errorSessions: 0, traces: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-      await eachStretch(window, now, slicer(signal), (sessions) => {
+      await eachStretch(window, now, slicer(signal), ({ sessions }) => {
         for (const session of sessions) {
           if (matches(session)) {
             totals.sessions += 1;
@@ -1838,6 +1960,58 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
         return true;
       });
       return { from: iso(window.from), to: iso(window.to), ...totals, costUsd: round(totals.costUsd, 8) };
+    },
+
+    async users(projectId, query: UserQuery, signal): Promise<UserList> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const limit = query.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        invalid("limit", "Use a whole number from 1 to 100.");
+      }
+
+      const sort = nonEmpty(query.sort) ?? "costliest";
+      if (!Object.hasOwn(USER_ORDERS, sort)) {
+        invalid("sort", "Use costliest, busiest, failing or recent.");
+      }
+
+      if (sort !== "recent" && query.cursor) {
+        invalid("cursor", "Only the recent order has further pages; the others are the top of their window.");
+      }
+
+      const cursor = query.cursor ? parseActivityCursor(query.cursor) : null;
+      const after = cursor === null ? null : { lastSeenAt: cursor.at, userRef: cursor.ref };
+      const found = (await usersIn(query, now, signal))
+        .filter((user) => after === null || lastSeenFirst(user, after) > 0)
+        .sort(USER_ORDERS[sort as UserSort]);
+      const items = found.slice(0, limit);
+      const last = items.at(-1);
+      return {
+        items,
+        nextCursor: sort === "recent" && found.length > limit && last ? activityCursorOf(last.lastSeenAt, last.userRef) : null,
+      };
+    },
+
+    async userTotals(projectId, query, signal): Promise<UserTotals> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const users = (await usersIn(query, now, signal)).sort(USER_ORDERS.costliest);
+      const sum = (of: (user: User) => number, over: readonly User[] = users) => over.reduce((total, user) => total + of(user), 0);
+      const topUsers = Math.ceil(users.length / 10);
+      return {
+        from: iso(window.from),
+        to: iso(window.to),
+        users: users.length,
+        errorUsers: users.filter((u) => u.errorTraces > 0).length,
+        traces: sum((u) => u.traces),
+        inputTokens: sum((u) => u.inputTokens),
+        outputTokens: sum((u) => u.outputTokens),
+        costUsd: round(sum((u) => u.costUsd), 8),
+        topUsers,
+        topCostUsd: round(sum((u) => u.costUsd, users.slice(0, topUsers)), 8),
+        unnamedTraces: 0,
+      };
     },
 
     async sessionTurns(projectId, query: SessionTurnsQuery, signal): Promise<SessionTurns> {
