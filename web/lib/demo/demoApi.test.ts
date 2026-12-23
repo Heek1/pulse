@@ -816,7 +816,7 @@ describe("prompt versions", () => {
     expect(report.ratings.map((r) => r.version)).toEqual(["10", "9"]);
     const share = ({ up, down }: { up: number; down: number }) => up / (up + down);
     expect(share(report.ratings[0]!)).toBeLessThan(share(report.ratings[1]!));
-    const used = await allPages({ ...week, prompt: "support_reply", promptVersion: "10", feedback: "any", limit: 100 });
+    const used = await allPages({ from: iso(v10), to: week.to, prompt: "support_reply", promptVersion: "10", feedback: "any", limit: 100 });
     expect(report.ratings[0]!.up + report.ratings[0]!.down).toBe(used.length);
 
     const daily = await api.promptVersions(P, { name: "support_reply", interval: "1d" });
