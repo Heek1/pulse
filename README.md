@@ -109,16 +109,17 @@ The body, the other headers and a Node.js version are in the
 
 - **Traces** lists requests as they arrive, filtered by time, status, model,
   name, user, session, tag or what people thought of the answer. A request opens
-  as a waterfall of its steps, each with its input, output, tokens and cost. **Export** downloads what the list
-  shows as JSON Lines, with or without prompts and outputs, and the audit log
-  records who took it. Owners can **Replay** a model call on another model or
-  with an edited prompt, using the project's own provider key.
+  as a waterfall of its steps, each with its input, output, tokens and cost.
+  **Export** downloads what the list shows as JSON Lines, with or without
+  prompts and outputs, and the audit log records who took it. Owners can
+  **Replay** a model call on another model or with an edited prompt, using the
+  project's own provider key.
 - **Sessions** puts the traces of one chat back together: how many there were,
   how long the chat took, what it cost, whether any of them failed and how
   people rated the answers. A session opens as a conversation, with what was
-  asked and answered in each trace. Give the traces of a conversation the same `session_ref`
-  (`sessionRef` in TypeScript, `SessionRef` in .NET); traces sent over OTLP are
-  grouped by their `session.id`.
+  asked and answered in each trace. Give the traces of a conversation the same
+  `session_ref` (`sessionRef` in TypeScript, `SessionRef` in .NET); traces sent
+  over OTLP are grouped by their `session.id`.
   [Try it in the demo](https://heek1.github.io/pulse/projects/demo/sessions/).
 - **Models** shows what each model costs, how fast it answers (median and p95)
   and how often it fails, over the last hour, day, week or month.
