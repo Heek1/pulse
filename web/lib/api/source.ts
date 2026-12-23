@@ -57,6 +57,10 @@ import type {
   TraceList,
   TraceQuery,
   TraceTotals,
+  UserFilterQuery,
+  UserList,
+  UserQuery,
+  UserTotals,
 } from "./types";
 
 /**
@@ -107,6 +111,9 @@ export interface PulseApi {
   sessionTotals(projectId: string, query: SessionFilterQuery, signal?: AbortSignal): Promise<SessionTotals>;
   /** One session as a conversation, 50 turns at a time. */
   sessionTurns(projectId: string, query: SessionTurnsQuery, signal?: AbortSignal): Promise<SessionTurns>;
+  /** The people named on the traces of a window, the costliest first unless asked otherwise. */
+  users(projectId: string, query: UserQuery, signal?: AbortSignal): Promise<UserList>;
+  userTotals(projectId: string, query: UserFilterQuery, signal?: AbortSignal): Promise<UserTotals>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
   privacyMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<PrivacyMetrics>;
   /** How people rated the answers: totals and a series by the hour or longer (docs/decisions/0051). */

@@ -12,6 +12,8 @@ import type {
   TraceExport,
   TraceFilterQuery,
   TraceQuery,
+  UserFilterQuery,
+  UserQuery,
 } from "./types";
 
 /** A failed API call, from the API's problem document (docs/api/dashboard.md, "Errors"). */
@@ -293,6 +295,8 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
       get(path`/v1/projects/${id}/sessions/summary` + queryString({ ...query }), signal),
     sessionTurns: (id, query: SessionTurnsQuery, signal) =>
       get(path`/v1/projects/${id}/sessions/turns` + queryString({ ...query }), signal),
+    users: (id, query: UserQuery, signal) => get(path`/v1/projects/${id}/users` + queryString({ ...query }), signal),
+    userTotals: (id, query: UserFilterQuery, signal) => get(path`/v1/projects/${id}/users/summary` + queryString({ ...query }), signal),
     modelMetrics: (id, query: MetricsQuery, signal) =>
       get(path`/v1/projects/${id}/metrics/models` + queryString({ ...query }), signal),
     privacyMetrics: (id, query: MetricsQuery, signal) =>

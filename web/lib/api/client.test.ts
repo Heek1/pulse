@@ -194,6 +194,19 @@ describe("createHttpApi", () => {
     ]);
   });
 
+  it("reads users and their totals", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const api = createHttpApi({ fetch });
+
+    await api.users("p/1", { status: "error", user: "user 42", sort: "failing", limit: 50 });
+    await api.userTotals("p1", { from: "2026-12-06T00:00:00Z" });
+
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["GET", "/v1/projects/p%2F1/users?status=error&user=user+42&sort=failing&limit=50"],
+      ["GET", "/v1/projects/p1/users/summary?from=2026-12-06T00%3A00%3A00Z"],
+    ]);
+  });
+
   it("passes the trace start to narrow the lookup", async () => {
     const { fetch, calls } = fakeFetch(() => json(200, {}));
     const api = createHttpApi({ fetch });

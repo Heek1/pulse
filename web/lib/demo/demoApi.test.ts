@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import type { CallStats, Session, Trace } from "../api/types";
+import type { CallStats, Session, Trace, User } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID, defaultInterval } from "./demoApi";
 import { DEMO_RULES } from "./alerts";
 import { DAY_MS, DOWNGRADES, HOUR_MS, incidentsOn, MINUTE_MS, PRICES } from "./simulator";
@@ -331,6 +331,85 @@ describe("one trace", () => {
 
     const [item] = (await api.traces(P, { limit: 1 })).items;
     expect((await failure(api.spanContent(P, item!.traceId, "0000000000000001"))).code).toBe("not_found");
+  });
+});
+
+describe("users", () => {
+  const window = { from: iso(NOW - 3 * HOUR_MS), to: iso(NOW) };
+
+  /** Every user of the window, page after page. */
+  async function allUsers(query: Parameters<typeof api.users>[1]): Promise<User[]> {
+    const items: User[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await api.users(P, { ...query, sort: "recent", cursor });
+      items.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    return items;
+  }
+
+  it("add up the window's traces that name them, last seen first", async () => {
+    const users = await allUsers({ ...window, limit: 100 });
+    const traces = await allPages({ ...window, limit: 100 });
+
+    expect(new Set(users.map((u) => u.userRef))).toEqual(new Set(traces.map((t) => t.userRef)));
+    expect(users.length).toBe(new Set(users.map((u) => u.userRef)).size);
+    expect(users.length).toBeGreaterThan(100);
+    expect(users.map((u) => Date.parse(u.lastSeenAt))).toEqual(users.map((u) => Date.parse(u.lastSeenAt)).sort((a, b) => b - a));
+    const busy = users.reduce((a, b) => (b.traces > a.traces ? b : a));
+    const own = traces.filter((t) => t.userRef === busy.userRef);
+    expect(busy).toEqual({
+      userRef: own[0]!.userRef,
+      firstSeenAt: own.at(-1)!.startedAt,
+      lastSeenAt: iso(Math.max(...own.map((t) => Date.parse(t.endedAt!)))),
+      sessions: new Set(own.flatMap((t) => t.sessionRef ?? [])).size,
+      traces: own.length,
+      errorTraces: own.filter((t) => t.status === "error").length,
+      inputTokens: own.reduce((sum, t) => sum + t.inputTokens, 0),
+      outputTokens: own.reduce((sum, t) => sum + t.outputTokens, 0),
+      costUsd: expect.closeTo(own.reduce((sum, t) => sum + t.costUsd, 0), 7),
+      ratedUp: own.filter((t) => t.feedback?.rating === "up").length,
+      ratedDown: own.filter((t) => t.feedback?.rating === "down").length,
+    });
+    expect(busy.sessions).toBeGreaterThan(1);
+    expect(users.reduce((sum, u) => sum + u.traces, 0)).toBe(traces.length);
+  });
+
+  it("sort, filter and total like the API", async () => {
+    const all = await allUsers({ ...window, limit: 37 });
+    const failed = all.filter((u) => u.errorTraces > 0);
+    const costs = all.map((u) => u.costUsd).sort((a, b) => b - a);
+
+    const costliest = await api.users(P, { ...window, limit: 5 });
+    expect(costliest.nextCursor).toBeNull();
+    expect(costliest.items.map((u) => u.costUsd)).toEqual(costs.slice(0, 5));
+    const failing = await api.users(P, { ...window, sort: "failing", limit: 5 });
+    expect(failing.items.map((u) => u.errorTraces)).toEqual(all.map((u) => u.errorTraces).sort((a, b) => b - a).slice(0, 5));
+    expect(await allUsers({ ...window, status: "error" })).toEqual(failed);
+    expect(await allUsers({ ...window, user: all[3]!.userRef })).toEqual([all[3]]);
+
+    const top = Math.ceil(all.length / 10);
+    expect(await api.userTotals(P, window)).toEqual({
+      ...window,
+      users: all.length,
+      errorUsers: failed.length,
+      traces: all.reduce((sum, u) => sum + u.traces, 0),
+      inputTokens: all.reduce((sum, u) => sum + u.inputTokens, 0),
+      outputTokens: all.reduce((sum, u) => sum + u.outputTokens, 0),
+      costUsd: expect.closeTo(costs.reduce((sum, c) => sum + c, 0), 6),
+      topUsers: top,
+      topCostUsd: expect.closeTo(costs.slice(0, top).reduce((sum, c) => sum + c, 0), 6),
+      unnamedTraces: 0,
+    });
+  });
+
+  it("refuse what the API refuses", async () => {
+    await expect(api.users(P, { sort: "newest" as "recent" })).rejects.toMatchObject({ status: 400 });
+    await expect(api.users(P, { cursor: "1-user_a" })).rejects.toMatchObject({ status: 400 });
+    await expect(api.users(P, { sort: "recent", cursor: "nonsense" })).rejects.toMatchObject({ status: 400 });
+    await expect(api.users(P, { limit: 101 })).rejects.toMatchObject({ status: 400 });
+    await expect(api.userTotals("other", window)).rejects.toMatchObject({ status: 404 });
   });
 });
 

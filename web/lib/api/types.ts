@@ -304,6 +304,64 @@ export interface SessionTurnsQuery {
   cursor?: string;
 }
 
+/** A person the app names on its traces: what those that started in the window asked for add up to. */
+export interface User {
+  userRef: string;
+  /** When the first of these traces started, and the last one ended. */
+  firstSeenAt: string;
+  lastSeenAt: string;
+  /** How many sessions these traces name. */
+  sessions: number;
+  traces: number;
+  errorTraces: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  /** How many of these traces' answers the person rated helpful, and not helpful. */
+  ratedUp: number;
+  ratedDown: number;
+}
+
+export interface UserList {
+  items: User[];
+  nextCursor: string | null;
+}
+
+/** Only `recent` has further pages; the others are the top of the window. */
+export type UserSort = "costliest" | "busiest" | "failing" | "recent";
+
+/** Which users to read; the same filters total them. */
+export interface UserFilterQuery {
+  from?: string;
+  to?: string;
+  /** `error` for users with a failed trace, `ok` for those without one. */
+  status?: SpanStatus;
+  user?: string;
+}
+
+export interface UserQuery extends UserFilterQuery {
+  sort?: UserSort;
+  limit?: number;
+  cursor?: string;
+}
+
+/** Totals over the users a filter matches. */
+export interface UserTotals {
+  from: string;
+  to: string;
+  users: number;
+  errorUsers: number;
+  traces: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  /** A tenth of the users, rounded up, and what the costliest that many cost together. */
+  topUsers: number;
+  topCostUsd: number;
+  /** The window's traces that name no user, whatever the filters. */
+  unnamedTraces: number;
+}
+
 export interface Span {
   spanId: string;
   parentSpanId: string | null;
