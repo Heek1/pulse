@@ -347,11 +347,10 @@
 }
 
 /*
- * Eight project pages beside the switcher and the palette's full button need
- * about 1,300px. Below that the palette keeps its icon alone
- * (CommandPalette.module.css), and below 1,120px the pages get a row of their own.
+ * Eleven project pages beside the switcher and the palette's button with its
+ * shortcut need about 1,300px. Below that the palette keeps its icon alone
+ * (CommandPalette.module.css), and below 1,240px the pages get a row of their own.
  */
-/* Eleven pages, a project and a search need this much for one row. */
 @media (max-width: 1240px) {
   .switcher:has(.switcherProject) {
     max-width: none;
