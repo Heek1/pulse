@@ -1,0 +1,51 @@
+/* Refs are the app's own ids, so they read as data. */
+.ref {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* Beside the time when there is room, under it when there is not. */
+.meta {
+  flex-wrap: wrap;
+}
+
+.failed {
+  text-decoration: none;
+}
+
+.failed:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.count {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.count:hover {
+  text-decoration-color: currentColor;
+}
+
+/* The bar compares rows, the number says what part of the whole cost it is. */
+.share {
+  display: grid;
+  grid-template-columns: minmax(48px, 1fr) 5ch;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 140px;
+}
+
+.track {
+  height: 4px;
+}
+
+.bar {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--text-muted);
+}
