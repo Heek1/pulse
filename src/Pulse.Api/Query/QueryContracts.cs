@@ -542,7 +542,7 @@ internal sealed record ModelSwapRequest(TimeWindow Window, string TargetProvider
 internal sealed record TraceListRequest(TraceFilter Filter, TraceOrder Order, TraceCursor? After, int Limit);
 
 /// <summary>A valid session list request.</summary>
-internal sealed record SessionListRequest(SessionFilter Filter, SessionOrder Order, SessionCursor? After, int Limit);
+internal sealed record SessionListRequest(SessionFilter Filter, SessionOrder Order, ActivityCursor? After, int Limit);
 
 /// <summary>A valid request for one session's turns.</summary>
 internal sealed record SessionTurnsRequest(string SessionRef, TimeWindow Window, TraceCursor? After);
@@ -717,25 +717,9 @@ internal static class QueryInput
             return limitError;
         }
 
-        if (Single(query, "cursor", out var text) is { } cursorError)
+        if (ActivityCursorOf(query, order == SessionOrder.Recent, out var after) is { } cursorError)
         {
             return cursorError;
-        }
-
-        SessionCursor? after = null;
-        if (text is not null)
-        {
-            if (!SessionCursor.TryDecode(text, out var cursor))
-            {
-                return Invalid("cursor", "Use the nextCursor of a previous page.");
-            }
-
-            if (order != SessionOrder.Recent)
-            {
-                return Invalid("cursor", "Only the most recent first order has further pages; a sorted list is the top of its window.");
-            }
-
-            after = cursor;
         }
 
         request = new SessionListRequest(filter, order, after, limit);
@@ -1098,6 +1082,34 @@ internal static class QueryInput
             default:
                 return Invalid("sort", "Use recent, busiest or costliest.");
         }
+    }
+
+    /// <summary>Where a list of sessions or users goes on, when it is ordered by latest activity.</summary>
+    private static IResult? ActivityCursorOf(IQueryCollection query, bool paged, out ActivityCursor? after)
+    {
+        after = null;
+        if (Single(query, "cursor", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!ActivityCursor.TryDecode(text, out var cursor))
+        {
+            return Invalid("cursor", "Use the nextCursor of a previous page.");
+        }
+
+        if (!paged)
+        {
+            return Invalid("cursor", "Only the most recent first order has further pages; a sorted list is the top of its window.");
+        }
+
+        after = cursor;
+        return null;
     }
 
     private static IResult? MinDuration(IQueryCollection query, out TimeSpan? minDuration)

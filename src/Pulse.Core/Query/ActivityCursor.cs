@@ -7,12 +7,12 @@ using Pulse.Core.Ingest;
 namespace Pulse.Core.Query;
 
 /// <summary>
-/// Position in a session list ordered by <c>(last activity, session_ref)</c>
+/// Position in a list of sessions or users ordered by <c>(last activity, ref)</c>
 /// descending: the last row of the previous page. Opaque to clients (8 bytes of
 /// time and the ref in UTF-8, base64url). Like <see cref="TraceCursor"/> it only
 /// moves a position, so a forged one reveals nothing.
 /// </summary>
-public readonly record struct SessionCursor(DateTimeOffset EndedAt, string SessionRef)
+public readonly record struct ActivityCursor(DateTimeOffset At, string Ref)
 {
     private const int TimeSize = 8;
     private const int MaxSize = TimeSize + (IngestLimits.MaxRefLength * 3); // a UTF-16 unit is at most 3 bytes of UTF-8
@@ -22,13 +22,13 @@ public readonly record struct SessionCursor(DateTimeOffset EndedAt, string Sessi
 
     public string Encode()
     {
-        var bytes = new byte[TimeSize + Encoding.UTF8.GetByteCount(SessionRef)];
-        BinaryPrimitives.WriteInt64BigEndian(bytes, (EndedAt.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMicrosecond);
-        Encoding.UTF8.GetBytes(SessionRef, bytes.AsSpan(TimeSize));
+        var bytes = new byte[TimeSize + Encoding.UTF8.GetByteCount(Ref)];
+        BinaryPrimitives.WriteInt64BigEndian(bytes, (At.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMicrosecond);
+        Encoding.UTF8.GetBytes(Ref, bytes.AsSpan(TimeSize));
         return Base64Url.EncodeToString(bytes);
     }
 
-    public static bool TryDecode(string? value, out SessionCursor cursor)
+    public static bool TryDecode(string? value, out ActivityCursor cursor)
     {
         cursor = default;
         if (value is null || value.Length > Base64Url.GetEncodedLength(MaxSize))
@@ -51,10 +51,10 @@ public readonly record struct SessionCursor(DateTimeOffset EndedAt, string Sessi
             return false;
         }
 
-        string sessionRef;
+        string text;
         try
         {
-            sessionRef = Utf8.GetString(bytes, TimeSize, written - TimeSize);
+            text = Utf8.GetString(bytes, TimeSize, written - TimeSize);
         }
         catch (DecoderFallbackException)
         {
@@ -62,12 +62,12 @@ public readonly record struct SessionCursor(DateTimeOffset EndedAt, string Sessi
         }
 
         // PostgreSQL text cannot hold NUL, and no stored ref has control characters.
-        if (sessionRef.Length > IngestLimits.MaxRefLength || sessionRef.Any(char.IsControl))
+        if (text.Length > IngestLimits.MaxRefLength || text.Any(char.IsControl))
         {
             return false;
         }
 
-        cursor = new SessionCursor(DateTimeOffset.UnixEpoch.AddTicks(microseconds * TimeSpan.TicksPerMicrosecond), sessionRef);
+        cursor = new ActivityCursor(DateTimeOffset.UnixEpoch.AddTicks(microseconds * TimeSpan.TicksPerMicrosecond), text);
         return true;
     }
 }
