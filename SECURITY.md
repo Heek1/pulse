@@ -7,13 +7,15 @@ of every mitigation — lives in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md).
 
 ## Supported versions
 
-Pulse is in early development. Until `v1.0.0`, only the latest commit on `main`
-receives security fixes.
+Security fixes land on `main` and go out in the next
+[release](https://github.com/Heek1/pulse/releases) of Pulse, and of the SDKs when
+they are affected. Older releases do not get fixes of their own: upgrading is
+one `git pull` and `make up`.
 
 | Version | Supported |
 |---|---|
-| `main` | Yes |
-| Older commits and pre-releases | No |
+| The latest release and `main` | Yes |
+| Older releases and commits | No |
 
 ## Reporting a vulnerability
 
