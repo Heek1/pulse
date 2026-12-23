@@ -80,15 +80,16 @@ flowchart LR
 
 ## 4. STRIDE by component
 
-### 4.1 SDKs (Python, TypeScript)
+### 4.1 SDKs (Python, TypeScript, .NET)
 
 | | Threat | Mitigation | Status |
 |---|---|---|---|
-| **I** | Sensitive prompt content leaves the customer's app | Privacy Shield masks emails, phones, IBANs, Luhn-valid cards, API keys, JWTs and custom patterns *before* sending, on by default (decision 0014); `capture_content=False` sends metadata only | ✅ Python SDK (M2), TypeScript SDK (M6) |
+| **I** | Sensitive prompt content leaves the customer's app | Privacy Shield masks emails, phones, IBANs, Luhn-valid cards, API keys, JWTs and custom patterns *before* sending, on by default (decision 0014); `capture_content=False` sends metadata only | ✅ Python SDK (M2), TypeScript SDK (M6), .NET SDK (after 1.0, decision 0045) |
 | **I** | Masked values become unlinkable, making debugging impossible — pressure to disable masking | Deterministic HMAC placeholders (same email → same token) under a key that never leaves the app, so placeholders cannot be brute-forced from stored traces | ✅ M2 |
-| **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | ✅ Python SDK (M2), TypeScript SDK (M6) |
-| **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background, never waits for it, and fails open unless `guard_on_error="closed"` (Python) or `guardOnError: "closed"` (TypeScript) | ✅ API and Python SDK (M5); TypeScript SDK (0.3.0, decision 0032) |
-| **S** | Key embedded in client-side code (browser) | Both SDK READMEs say keys belong on servers, and the TypeScript SDK targets Node.js, not browsers (decision 0032); a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else; a leaked key is revoked in the project's settings and stops at once (decision 0037) | ✅ M6 |
+| **D** | Pulse outage or slowness breaks or slows the customer's app | Background sender, bounded queue, never blocks the caller, every SDK error caught; fail-open by default | ✅ Python SDK (M2), TypeScript SDK (M6), .NET SDK (after 1.0, decision 0045) |
+| **T** | Budget Guard state fetched from Pulse is tampered with to block traffic | Fetched over HTTPS with the project key from `GET /v1/guard`, which serves only what the worker evaluated for that key's project; only owners change budgets, and every change is audited (decision 0026); the SDK fetches in the background, never waits for it, and fails open unless `guard_on_error="closed"` (Python), `guardOnError: "closed"` (TypeScript) or `GuardOnError = GuardFailureMode.Closed` (.NET) | ✅ API and Python SDK (M5); TypeScript SDK (0.3.0, decision 0032); .NET SDK (after 1.0, decision 0045) |
+| **I** | The .NET SDK sits in the HTTP pipeline, where the provider's key passes by | `PulseHandler` records the request's and response's bodies, the model and the provider's name; headers and query strings, where the key travels, are never recorded, and requests that are not model calls pass through unread (decision 0045, `HandlerTests`) | ✅ after 1.0 |
+| **S** | Key embedded in client-side code (browser) | Every SDK README says keys belong on servers, and the TypeScript SDK targets Node.js, not browsers (decision 0032); a key writes spans and reads its project's guard state (state, policy, and the deciding period's spend and limit), nothing else; a leaked key is revoked in the project's settings and stops at once (decision 0037) | ✅ M6 |
 
 ### 4.2 Ingest API (`POST /v1/spans`, `POST /v1/traces`, `GET /v1/guard`, OTLP over gRPC)
 
@@ -198,7 +199,7 @@ flowchart LR
 | **I** | Secrets committed to the repository | gitleaks over full history on every PR and push; GitHub secret scanning with push protection | ✅ M0 |
 | **T** | Tampered tool binaries in CI | gitleaks and actionlint downloaded with SHA-256 verification | ✅ M0 |
 | **E** | Container breakout or privilege escalation | Distroless chiseled images, non-root UID, read-only root filesystem, all capabilities dropped, `no-new-privileges`; asserted in CI | ✅ M0 |
-| **T** | Malicious SDK release | Publishing only from a release tag through `publish-sdks.yml`: the build job runs with read-only permissions, and the publish job alone can mint an OIDC token, in an environment that accepts only that SDK's release tags (on PyPI it also waits for the maintainer's approval); trusted publishing with PyPI attestations and npm provenance, no registry token stored (decision 0033). On npm the workflow can only stage a version, which goes live after a maintainer approves it with 2FA, and the package refuses tokens (decision 0040) | ✅ workflow and trusted publishers on PyPI and npm (M6) |
+| **T** | Malicious SDK release | Publishing only from a release tag through `publish-sdks.yml`: the build job runs with read-only permissions, and the publish job alone can mint an OIDC token, in an environment that accepts only that SDK's release tags (on PyPI it also waits for the maintainer's approval); trusted publishing with PyPI attestations and npm provenance, no registry token stored (decision 0033). On npm the workflow can only stage a version, which goes live after a maintainer approves it with 2FA, and the package refuses tokens (decision 0040). On NuGet the token is exchanged for a key that lasts an hour, the job waits for the maintainer's approval, and nothing is pushed before GitHub has signed where the assembly was built (decision 0046) | ✅ workflow and trusted publishers on PyPI and npm (M6); NuGet workflow ready, nothing published yet |
 
 ### 4.10 Pulse's own telemetry
 
