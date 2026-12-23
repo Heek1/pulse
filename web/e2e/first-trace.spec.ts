@@ -6,9 +6,10 @@ import { signIn } from "./sign-in";
 /**
  * The first five minutes of Pulse: sign in with GitHub, create an API key,
  * send a trace with it and find that trace in the dashboard, export it, open it,
- * open Replay on its model call, read its session as a conversation, add a
- * provider key, price it on another model, ask about it in plain words, see
- * what the SDK masked in it, set a budget and add an alert rule.
+ * open Replay on its model call, see what a person thought of its answer, read
+ * its session as a conversation, add a provider key, price it on another model,
+ * ask about it in plain words, see what the SDK masked in it, set a budget and
+ * add an alert rule.
  */
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -161,6 +162,18 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(replay).toBeHidden();
   });
 
+  const comment = "It does not say which day.";
+  await test.step("a person's rating and comment show on the trace", async () => {
+    const response = await request.post("/v1/feedback", {
+      headers: { Authorization: `Bearer ${key}` },
+      data: { traceId, rating: "down", comment },
+    });
+    expect(response.status()).toBe(204);
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByText("Rated not helpful")).toBeVisible();
+    await expect(page.getByText(comment)).toBeVisible();
+  });
+
   await test.step("the two traces read as one session", async () => {
     await page.getByRole("link", { name: chat, exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name: chat })).toBeVisible();
@@ -171,6 +184,8 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await expect(turns.first()).toContainText("Where is my order?");
     await expect(turns.first()).toContainText("It ships tomorrow.");
     await expect(turns.first()).not.toContainText("Answer in one sentence.");
+    await expect(turns.first()).toContainText(comment);
+    await expect(turns.last()).not.toContainText("Rated");
     await expect(turns.last().getByRole("link", { name: next, exact: true })).toBeVisible();
 
     await project.getByRole("link", { name: "Sessions" }).click();
@@ -215,6 +230,14 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await answer.getByRole("button", { name: "List these traces" }).click();
     await expect(answer.getByRole("status")).toHaveText("1 trace in the last hour, newest first.");
     await expect(answer.getByRole("link", { name, exact: true })).toBeVisible();
+  });
+
+  await test.step("Evals shows what people thought of the answers", async () => {
+    await project.getByRole("link", { name: "Evals" }).click();
+    const ratings = page.getByRole("region", { name: "What people thought" });
+    await expect(ratings.getByText("People rated 1 answer of the last 7 days and found 0% helpful. 1 rating came with a comment.")).toBeVisible();
+    await expect(ratings.getByText(comment)).toBeVisible();
+    await expect(ratings.getByRole("link", { name })).toBeVisible();
   });
 
   await test.step("Privacy Shield counts what was masked, by kind and span name", async () => {
