@@ -638,6 +638,8 @@ trace ids are 32 and span ids 16 lowercase hex characters, as in the
 | `GET /v1/projects/{id}/sessions` | The sessions of a window: latest activity first a page at a time, or the busiest or costliest |
 | `GET /v1/projects/{id}/sessions/summary` | Totals over the sessions a filter matches |
 | `GET /v1/projects/{id}/sessions/turns?session=` | One session as a conversation: its traces, oldest first, with what was asked and answered |
+| `GET /v1/projects/{id}/users` | The users of a window: the costliest, the busiest or those with the most failures, or latest activity first a page at a time |
+| `GET /v1/projects/{id}/users/summary` | Totals over the users a filter matches, and how uneven their cost is |
 | `GET /v1/projects/{id}/metrics/models` | Calls, errors, tokens, cost and latency per model, with time series |
 | `GET /v1/projects/{id}/metrics/privacy` | What the SDK's Privacy Shield masked, by kind, over time and by span name: counts only |
 | `GET /v1/projects/{id}/metrics/feedback` | How people rated the window's answers: totals and a time series |
@@ -836,6 +838,54 @@ GET /v1/projects/0193…/sessions/turns?session=chat-1
   last model call; a last call that failed answered nothing.
 - Both are at most 2,000 characters, and `null` when no content was captured,
   it was stored cut short, or it holds no plain text.
+
+### App users
+
+A user is the traces that share a `userRef`, the person your app says they were
+for ([decision 0052](../decisions/0052-users.md)). These are your app's users,
+not the people who sign in to Pulse. Traces without one are not here.
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | Window on the trace start, as for the traces list. A user's numbers count only their traces in the window. |
+| `status` | `error` for users with a failed trace, `ok` for those without one |
+| `user` | Only this `userRef`, exactly |
+| `sort` | `costliest` (default), `busiest` (most traces), `failing` (most failed traces) or `recent` (latest activity first) |
+| `limit` | 1–100, default 50 |
+| `cursor` | `nextCursor` of the previous page, with the same other parameters; `recent` only |
+
+```json
+GET /v1/projects/0193…/users?limit=1
+{
+  "items": [{
+    "userRef": "user-42",
+    "firstSeenAt": "2026-12-02T11:30:00Z", "lastSeenAt": "2026-12-02T11:51:03Z",
+    "sessions": 2, "traces": 4, "errorTraces": 1,
+    "inputTokens": 4000, "outputTokens": 2000, "costUsd": 0.024,
+    "ratedUp": 1, "ratedDown": 0
+  }],
+  "nextCursor": null
+}
+```
+
+`firstSeenAt` and `lastSeenAt` are when the first of their traces in the window
+started and the last one ended. `sessions` counts the sessions those traces
+name.
+
+`GET /v1/projects/{id}/users/summary` takes `from`, `to`, `status` and `user`:
+
+```json
+GET /v1/projects/0193…/users/summary
+{
+  "from": "2026-12-01T12:00:00Z", "to": "2026-12-02T12:00:00Z",
+  "users": 11, "errorUsers": 1, "traces": 11, "inputTokens": 11000, "outputTokens": 10000, "costUsd": 0.102,
+  "topUsers": 2, "topCostUsd": 0.048, "unnamedTraces": 2
+}
+```
+
+`topUsers` is a tenth of the users, rounded up, and `topCostUsd` what the
+costliest that many cost together. `unnamedTraces` counts the traces of the
+window that name no user, whatever the other parameters.
 
 ### Model metrics
 

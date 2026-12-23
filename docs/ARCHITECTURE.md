@@ -205,6 +205,7 @@ Same visual language as heek1.github.io: dark background, green accent, dot-matr
 | **Live** | The signature view: requests stream across a dot field as they happen, coloured by model, red when they fail. Click a dot to open the trace. |
 | **Traces** | Filterable table; opening a trace shows a **waterfall** of spans, with prompts, outputs, tokens and cost for each step. |
 | **Sessions** | The traces of one conversation as one row: length, failures, tokens and cost; opening a session shows what was asked and answered, trace by trace. |
+| **Users** | What each person's traces add up to: cost, failures, sessions and ratings, the costliest first; a row opens the user's traces. |
 | **Models** | Cost and latency per provider and model over time, p50/p95, error rate, cost per user or session. |
 | **Alerts** | Rules such as "cost per hour > $5" or "error rate > 3 % for 10 min", and their history. |
 | **Settings** | Projects, API keys (shown once), retention, members. |
@@ -309,6 +310,8 @@ pulse/
 - Sessions: the traces that share a `session_ref` are listed as one, with totals and filters, and read as a conversation ([decision 0049](decisions/0049-sessions.md)).
 - Docs search: the docs site finds the section that answers a question, from an index written with the pages and searched in the browser ([decision 0050](decisions/0050-docs-search.md)).
 - User feedback: an app sends what a person thought of an answer, up or down with a comment, and Pulse keeps it with the trace ([decision 0051](decisions/0051-user-feedback.md)).
+
+- Users: the traces that share a `user_ref` are listed as one, the costliest first, with totals that say how uneven the bill is ([decision 0052](decisions/0052-users.md)).
 
 ### Later
 - .NET SDK: traces, spans, the sender, Privacy Shield, recording model calls through `HttpClient` and Budget Guard are in ([decision 0045](decisions/0045-dotnet-sdk.md)), and so is its release workflow; version 0.1.0 goes to NuGet once the maintainer's nuget.org account is set up ([decision 0046](decisions/0046-publishing-the-dotnet-sdk.md)).
