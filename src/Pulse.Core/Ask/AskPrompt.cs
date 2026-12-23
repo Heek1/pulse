@@ -31,6 +31,7 @@ public static class AskPrompt
         - name: part of a trace name the question names, such as answer_ticket.
         - minDurationMs: only traces that took at least this many milliseconds.
         - minCostUsd: only traces that cost at least this many US dollars.
+        - feedback: what the application's users thought of the answer: "up" for traces rated helpful (a thumbs up), "down" for not helpful, "comment" for those rated with a comment, "any" for all rated ones.
         - sort: newest (the default), slowest or costliest.
         - answer: "list" to list traces (the default), or "total" when the question asks how many traces there were, what they cost or how long they took altogether.
         - limit: how many traces to list, from 1 to 100 (the default is 20).
@@ -145,6 +146,7 @@ public static class AskPrompt
                 ["name"] = Text("Part of a trace name"),
                 ["minDurationMs"] = new Dictionary<string, object> { ["type"] = "integer" },
                 ["minCostUsd"] = new Dictionary<string, object> { ["type"] = "number" },
+                ["feedback"] = OneOf(AskRules.FeedbackFilters),
                 ["sort"] = OneOf(AskRules.Sorts),
                 ["answer"] = OneOf(AskRules.Answers),
                 ["limit"] = new Dictionary<string, object> { ["type"] = "integer" },

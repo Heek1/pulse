@@ -21,6 +21,7 @@ public sealed record AskQuery(
     string? Name,
     long? MinDurationMs,
     double? MinCostUsd,
+    string? Feedback,
     string Sort,
     string Answer,
     int Limit);
@@ -57,14 +58,17 @@ public static partial class AskRules
 
     public static IReadOnlyList<string> Statuses { get; } = ["ok", "error"];
 
+    /// <summary>What people thought of an answer, as the traces API filters it (docs/decisions/0051).</summary>
+    public static IReadOnlyList<string> FeedbackFilters { get; } = ["up", "down", "any", "comment"];
+
     public static IReadOnlyList<string> CalendarWindows { get; } = ["today", "yesterday", "this-week", "last-week"];
 
     /// <summary>The fields a query may have, in the order the dashboard lists them.</summary>
     public static IReadOnlyList<string> Fields { get; } =
-        ["window", "status", "provider", "model", "user", "session", "tags", "name", "minDurationMs", "minCostUsd", "sort", "answer", "limit"];
+        ["window", "status", "provider", "model", "user", "session", "tags", "name", "minDurationMs", "minCostUsd", "feedback", "sort", "answer", "limit"];
 
     public static AskQuery Default { get; } =
-        new(DefaultWindow, null, null, null, null, null, [], null, null, null, "newest", "list", DefaultLimit);
+        new(DefaultWindow, null, null, null, null, null, [], null, null, null, null, "newest", "list", DefaultLimit);
 
     /// <summary>
     /// True for "90m", "24h" or "7d" back from now, up to 92 days, and for the
@@ -159,6 +163,10 @@ public static partial class AskRules
                 case "minCostUsd":
                     (problem, var cost) = Dollars(property.Value);
                     query = query with { MinCostUsd = cost ?? query.MinCostUsd };
+                    break;
+                case "feedback":
+                    (problem, var feedback) = OneOf(property.Value, FeedbackFilters);
+                    query = query with { Feedback = feedback ?? query.Feedback };
                     break;
                 case "sort":
                     (problem, var sort) = OneOf(property.Value, Sorts);

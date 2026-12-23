@@ -28,14 +28,15 @@ public sealed class AskRulesTests
             {
               "window": "7d", "status": "error", "provider": " OpenAI ", "model": "gpt-4.1-mini",
               "user": "user-42", "session": "s-1", "tags": ["beta", " beta", "eu"], "name": "answer_ticket",
-              "minDurationMs": 2000.0, "minCostUsd": 0.05, "sort": "slowest", "answer": "total", "limit": 5
+              "minDurationMs": 2000.0, "minCostUsd": 0.05, "feedback": "down",
+              "sort": "slowest", "answer": "total", "limit": 5
             }
             """));
 
         var query = result.Query.ShouldNotBeNull();
         query.Tags.ShouldBe(["beta", "eu"]);
         (query with { Tags = [] }).ShouldBe(new AskQuery(
-            "7d", "error", "openai", "gpt-4.1-mini", "user-42", "s-1", [], "answer_ticket", 2000, 0.05, "slowest", "total", 5));
+            "7d", "error", "openai", "gpt-4.1-mini", "user-42", "s-1", [], "answer_ticket", 2000, 0.05, "down", "slowest", "total", 5));
     }
 
     [Fact]
@@ -64,6 +65,7 @@ public sealed class AskRulesTests
     [InlineData("""{ "minDurationMs": 1.5 }""", "\"minDurationMs\" must be a whole number from 0 to 7948800000.")]
     [InlineData("""{ "minCostUsd": -0.01 }""", "\"minCostUsd\" must be a number of US dollars from 0 to 1000000.")]
     [InlineData("""{ "minCostUsd": "1" }""", "\"minCostUsd\" must be a number of US dollars from 0 to 1000000.")]
+    [InlineData("""{ "feedback": "thumbs up" }""", "\"feedback\" must be one of up, down, any, comment.")]
     [InlineData("""{ "sort": "cheapest" }""", "\"sort\" must be one of newest, slowest, costliest.")]
     [InlineData("""{ "answer": "chart" }""", "\"answer\" must be one of list, total.")]
     [InlineData("""{ "limit": 0 }""", "\"limit\" must be a whole number from 1 to 100.")]
