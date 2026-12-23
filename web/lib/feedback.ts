@@ -1,5 +1,9 @@
-import type { FeedbackFilter, Rating } from "@/lib/api/types";
+import type { FeedbackFilter, FeedbackMetrics, Rating } from "@/lib/api/types";
 import { rateText } from "@/lib/evals";
+import { plural } from "@/lib/format";
+import { bucketStarts } from "@/lib/metrics";
+
+const DAY_MS = 86_400_000;
 
 /** What a thumb says about an answer (docs/decisions/0051). */
 export function ratingLabel(rating: Rating): string {
@@ -48,4 +52,36 @@ export function compareRatings(newer: Ratings, older: Ratings): "more" | "less" 
   const pooled = (newer.up + older.up) / (n + o);
   const error = Math.sqrt(pooled * (1 - pooled) * (1 / n + 1 / o));
   return Math.abs(gap) <= 1.96 * error ? "same" : gap > 0 ? "more" : "less";
+}
+
+/** The last `days` days in UTC, today included, as the evaluators' results are counted. */
+export function ratingsWindow(days: number, now: number): { from: string; to: string; interval: "1d" } {
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  return { from: new Date(today - (days - 1) * DAY_MS).toISOString(), to: new Date(now).toISOString(), interval: "1d" };
+}
+
+/** What people thought, in a sentence, always with how many of them said so. */
+export function ratingsText(metrics: Ratings & { comments: number }, days: number): string {
+  const rated = metrics.up + metrics.down;
+  const comments = metrics.comments === 0 ? "" : ` ${plural(metrics.comments, "rating")} came with a comment.`;
+  return `People rated ${plural(rated, "answer")} of the last ${days} days and found ${helpfulShare(metrics)} helpful.${comments}`;
+}
+
+export interface RatedDays {
+  times: number[];
+  /** The share of the day's rated answers that helped, or null when nobody rated one. */
+  shares: (number | null)[];
+  counts: number[];
+}
+
+/** The window's days, each with its share and the number of ratings behind it. */
+export function ratedDays(metrics: FeedbackMetrics): RatedDays {
+  const byStart = new Map(metrics.series.map((point) => [Date.parse(point.at), point]));
+  const times = bucketStarts(metrics.from, metrics.to, metrics.interval);
+  const points = times.map((at) => byStart.get(at) ?? { up: 0, down: 0 });
+  return {
+    times,
+    shares: points.map(({ up, down }) => (up + down === 0 ? null : up / (up + down))),
+    counts: points.map(({ up, down }) => up + down),
+  };
 }
