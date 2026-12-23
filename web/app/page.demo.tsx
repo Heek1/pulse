@@ -86,6 +86,16 @@ const MORE = [
     text: "The requests of one chat, read as a conversation: what was asked, what was answered, and what the whole chat took and cost.",
   },
   {
+    title: "Users",
+    href: "/projects/demo/users",
+    text: "What each person's requests add up to: who costs the most, whose requests fail, and how much of the bill the costliest tenth make up.",
+  },
+  {
+    title: "User feedback",
+    href: "/projects/demo/evals",
+    text: "People rate an answer with a thumb and a comment, sent by the SDKs. The ratings show on the request, in its session and for each prompt version.",
+  },
+  {
     title: "Replay",
     href: DEMO_HREF,
     text: "Run a recorded model call again on another model or with an edited prompt, and compare both answers word by word. Open a request and press Replay on a model call.",
