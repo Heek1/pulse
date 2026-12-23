@@ -101,8 +101,8 @@ export const SECTIONS: readonly DocsSection[] = [
       {
         slug: "releasing",
         file: "docs/RELEASING.md",
-        title: "Releasing the SDKs",
-        summary: "Publishing to PyPI, npm and NuGet with trusted publishing, and what to do when a release fails.",
+        title: "Releasing Pulse and its SDKs",
+        summary: "Publishing to PyPI, npm and NuGet with trusted publishing, what to do when a release fails, and how Pulse itself is released.",
       },
     ],
   },
