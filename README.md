@@ -121,6 +121,11 @@ The body, the other headers and a Node.js version are in the
   `session_ref` (`sessionRef` in TypeScript, `SessionRef` in .NET); traces sent
   over OTLP are grouped by their `session.id`.
   [Try it in the demo](https://heek1.github.io/pulse/projects/demo/sessions/).
+- **Users** adds up what each person's requests cost, how many failed and how the
+  answers were rated, the costliest first, and says how much of the bill the
+  costliest tenth make up. Name the person with `user_ref` (`userRef` in
+  TypeScript, `UserRef` in .NET): your own id for them, never an email address.
+  [Try it in the demo](https://heek1.github.io/pulse/projects/demo/users/).
 - **Models** shows what each model costs, how fast it answers (median and p95)
   and how often it fails, over the last hour, day, week or month.
 - **Prompts** sets the versions of a prompt template side by side: calls,
@@ -295,7 +300,8 @@ status. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - **After 1.0:** Evals with rules and model judges, the .NET SDK (on NuGet once
   the maintainer's account is set up), a docs site built from this repository
   and searched in the browser, prompt versions compared side by side, sessions
-  read as conversations, and what users thought of the answers.
+  read as conversations, what users thought of the answers, and what each user
+  costs.
 
 ## Contributing
 
