@@ -64,3 +64,6 @@ desktop.ini
 
 # Load test output (tests/load/run.sh)
 tests/load/results/
+
+# Database backups (README.md, Upgrading): they hold everything Pulse stored
+*.dump
