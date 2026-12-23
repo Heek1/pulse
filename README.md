@@ -209,6 +209,20 @@ make up FAKE_GITHUB=1
 Without `make` (on Windows, for example), start the same stack with
 `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml up -d --build --wait`.
 
+### Upgrading
+
+```bash
+docker compose exec -T postgres pg_dump -U pulse -Fc pulse > pulse.dump  # a backup
+git fetch --tags && git switch --detach v1.1.0
+make up
+```
+
+The database migrates before the API starts, and batches that were waiting in
+the queue are stored by the new version. Migrations only go forward: to return
+to an older version, restore the backup with `pg_restore`. The
+[release notes](https://github.com/Heek1/pulse/releases) say what else changes,
+such as new ports.
+
 ## How it works
 
 ```mermaid
