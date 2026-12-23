@@ -11,8 +11,8 @@ using Pulse.Data.Query;
 namespace Pulse.Api.Query;
 
 /// <summary>
-/// Read endpoints for traces and their totals, sessions, model, prompt, feedback and Privacy Shield metrics, and the Model Swap Simulator
-/// (docs/api/dashboard.md). Every member of the project's organisation may
+/// Read endpoints for traces and their totals, sessions, users, model, prompt, feedback and Privacy Shield metrics, and the
+/// Model Swap Simulator (docs/api/dashboard.md). Every member of the project's organisation may
 /// read; anyone else gets <c>404 not_found</c> before any parameter is looked at.
 /// The price list is the same for every signed-in user.
 /// </summary>
@@ -27,6 +27,8 @@ internal static class QueryEndpoints
         v1.MapGet("/projects/{projectId:guid}/sessions", ListSessionsAsync);
         v1.MapGet("/projects/{projectId:guid}/sessions/summary", SummarizeSessionsAsync);
         v1.MapGet("/projects/{projectId:guid}/sessions/turns", SessionTurnsAsync);
+        v1.MapGet("/projects/{projectId:guid}/users", ListUsersAsync);
+        v1.MapGet("/projects/{projectId:guid}/users/summary", SummarizeUsersAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/models", ModelMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/privacy", PrivacyMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/feedback", FeedbackMetricsAsync);
@@ -222,6 +224,52 @@ internal static class QueryEndpoints
 
         var session = await sessions.ReadAsync(projectId, turns.SessionRef, turns.Window, turns.After, cancellationToken);
         return session is null ? NotFound() : TypedResults.Ok(SessionTurnsView.Create(session));
+    }
+
+    private static async Task<IResult> ListUsersAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        UserReader users,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.UserList(request.Query, time.GetUtcNow(), out var list) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var page = await users.ListAsync(projectId, list.Filter, list.Order, list.After, list.Limit, cancellationToken);
+        return TypedResults.Ok(new UserListView([.. page.Items.Select(UserView.From)], page.Next?.Encode()));
+    }
+
+    private static async Task<IResult> SummarizeUsersAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        UserReader users,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (QueryInput.Users(request.Query, time.GetUtcNow(), out var filter) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var totals = await users.SummarizeAsync(projectId, filter, cancellationToken);
+        return TypedResults.Ok(UserTotalsView.Create(filter.Window, totals));
     }
 
     private static async Task<IResult> ModelMetricsAsync(

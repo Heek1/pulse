@@ -114,6 +114,64 @@ internal sealed record SessionTotalsView(
         totals.CostUsd);
 }
 
+/// <summary>A user in a list (docs/decisions/0052).</summary>
+internal sealed record UserView(
+    string UserRef,
+    DateTimeOffset FirstSeenAt,
+    DateTimeOffset LastSeenAt,
+    long Sessions,
+    long Traces,
+    long ErrorTraces,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd,
+    long RatedUp,
+    long RatedDown)
+{
+    public static UserView From(UserSummary user) => new(
+        user.UserRef,
+        user.FirstSeenAt,
+        user.LastSeenAt,
+        user.Sessions,
+        user.Traces,
+        user.ErrorTraces,
+        user.InputTokens,
+        user.OutputTokens,
+        user.CostUsd,
+        user.RatedUp,
+        user.RatedDown);
+}
+
+internal sealed record UserListView(IReadOnlyList<UserView> Items, string? NextCursor);
+
+/// <summary>Totals over the users a filter matches.</summary>
+internal sealed record UserTotalsView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    long Users,
+    long ErrorUsers,
+    long Traces,
+    long InputTokens,
+    long OutputTokens,
+    decimal CostUsd,
+    long TopUsers,
+    decimal TopCostUsd,
+    long UnnamedTraces)
+{
+    public static UserTotalsView Create(TimeWindow window, UserTotals totals) => new(
+        window.From,
+        window.To,
+        totals.Users,
+        totals.ErrorUsers,
+        totals.Traces,
+        totals.InputTokens,
+        totals.OutputTokens,
+        totals.CostUsd,
+        totals.TopUsers,
+        totals.TopCostUsd,
+        totals.UnnamedTraces);
+}
+
 /// <summary>One trace of a session, with what was asked and answered in it.</summary>
 internal sealed record SessionTurnView(TraceView Trace, string? Asked, string? Answered);
 
@@ -544,6 +602,9 @@ internal sealed record TraceListRequest(TraceFilter Filter, TraceOrder Order, Tr
 /// <summary>A valid session list request.</summary>
 internal sealed record SessionListRequest(SessionFilter Filter, SessionOrder Order, ActivityCursor? After, int Limit);
 
+/// <summary>A valid user list request.</summary>
+internal sealed record UserListRequest(UserFilter Filter, UserOrder Order, ActivityCursor? After, int Limit);
+
 /// <summary>A valid request for one session's turns.</summary>
 internal sealed record SessionTurnsRequest(string SessionRef, TimeWindow Window, TraceCursor? After);
 
@@ -746,6 +807,46 @@ internal static class QueryInput
         }
 
         filter = new SessionFilter { Window = window, Status = status, UserRef = userRef };
+        return null;
+    }
+
+    public static IResult? UserList(IQueryCollection query, DateTimeOffset now, out UserListRequest request)
+    {
+        request = null!;
+        if (Users(query, now, out var filter) is { } filterError)
+        {
+            return filterError;
+        }
+
+        if (UserSort(query, out var order) is { } orderError)
+        {
+            return orderError;
+        }
+
+        if (Limit(query, out var limit) is { } limitError)
+        {
+            return limitError;
+        }
+
+        if (ActivityCursorOf(query, order == UserOrder.Recent, out var after) is { } cursorError)
+        {
+            return cursorError;
+        }
+
+        request = new UserListRequest(filter, order, after, limit);
+        return null;
+    }
+
+    /// <summary>The filter parameters that the user list and the user totals share, which are those of sessions.</summary>
+    public static IResult? Users(IQueryCollection query, DateTimeOffset now, out UserFilter filter)
+    {
+        filter = null!;
+        if (Sessions(query, now, out var shared) is { } error)
+        {
+            return error;
+        }
+
+        filter = new UserFilter { Window = shared.Window, Status = shared.Status, UserRef = shared.UserRef };
         return null;
     }
 
@@ -1081,6 +1182,32 @@ internal static class QueryInput
                 return null;
             default:
                 return Invalid("sort", "Use recent, busiest or costliest.");
+        }
+    }
+
+    private static IResult? UserSort(IQueryCollection query, out UserOrder order)
+    {
+        order = UserOrder.Costliest;
+        if (Single(query, "sort", out var text) is { } error)
+        {
+            return error;
+        }
+
+        switch (text)
+        {
+            case null or "costliest":
+                return null;
+            case "busiest":
+                order = UserOrder.Busiest;
+                return null;
+            case "failing":
+                order = UserOrder.Failing;
+                return null;
+            case "recent":
+                order = UserOrder.Recent;
+                return null;
+            default:
+                return Invalid("sort", "Use costliest, busiest, failing or recent.");
         }
     }
 
