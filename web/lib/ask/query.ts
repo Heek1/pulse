@@ -5,7 +5,8 @@
  * becomes SQL. Queries come from the rule-based parser, from the address and
  * from the chips on the page, and each passes the same checks.
  */
-import type { SpanStatus, TraceFilterQuery, TraceQuery } from "@/lib/api/types";
+import type { FeedbackFilter, SpanStatus, TraceFilterQuery, TraceQuery } from "@/lib/api/types";
+import { FEEDBACK_FILTERS } from "@/lib/feedback";
 import { formatCost, formatDuration } from "@/lib/format";
 
 export type AskSort = "newest" | "slowest" | "costliest";
@@ -24,6 +25,8 @@ export interface AskQuery {
   name?: string;
   minDurationMs?: number;
   minCostUsd?: number;
+  /** Traces whose answer people rated (docs/decisions/0051). */
+  feedback?: FeedbackFilter;
   sort: AskSort;
   answer: AskAnswer;
   /** How many traces a list shows. */
@@ -238,6 +241,7 @@ const CHECKS = {
     typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_COST_USD
       ? value
       : new Invalid(`must be a number of US dollars from 0 to ${MAX_COST_USD}`),
+  feedback: oneOf(FEEDBACK_FILTERS.map((filter) => filter.value)),
   sort: oneOf(ASK_SORTS),
   answer: oneOf(ASK_ANSWERS),
   limit: wholeNumber(1, MAX_LIMIT),
@@ -357,6 +361,7 @@ export function askFilterQuery(query: AskQuery, range: { from: string; to: strin
     tags: query.tags.length > 0 ? query.tags : undefined,
     minDurationMs: query.minDurationMs,
     minCostUsd: query.minCostUsd,
+    feedback: query.feedback,
   };
 }
 
@@ -366,6 +371,13 @@ export function askTraceQuery(query: AskQuery, range: { from: string; to: string
 }
 
 // --- Chips -----------------------------------------------------------------------------
+
+const FEEDBACK_CHIPS: Readonly<Record<FeedbackFilter, string>> = {
+  up: "Rated helpful",
+  down: "Rated not helpful",
+  any: "Rated",
+  comment: "Rated with a comment",
+};
 
 /** One part of a query, as the page shows it. */
 export interface AskChip {
@@ -413,6 +425,10 @@ export function askChips(query: AskQuery): AskChip[] {
     chips.push({ key: "minCostUsd", label: `Cost ${formatCost(query.minCostUsd)} or more` });
   }
 
+  if (query.feedback) {
+    chips.push({ key: "feedback", label: FEEDBACK_CHIPS[query.feedback] });
+  }
+
   return chips;
 }
 
@@ -433,6 +449,7 @@ export function withoutChip(query: AskQuery, key: string): AskQuery {
     case "name":
     case "minDurationMs":
     case "minCostUsd":
+    case "feedback":
       delete next[key];
       break;
   }
