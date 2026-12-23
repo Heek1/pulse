@@ -1,4 +1,4 @@
-# Releasing the SDKs
+# Releasing Pulse and its SDKs
 
 The Python and TypeScript SDKs are published as `pulse-llm`: on PyPI (imported
 as `pulse`) and on npm. The .NET SDK is published as `Pulse.Llm` on NuGet.
@@ -9,6 +9,9 @@ publishing, so there are no registry tokens to create or store
 [decision 0046](decisions/0046-publishing-the-dotnet-sdk.md)). On npm the
 workflow only stages a release: it goes live when a maintainer approves it
 with 2FA ([decision 0040](decisions/0040-staged-npm-releases.md)).
+
+Pulse itself is released as a tag and its notes on GitHub, because everyone
+builds it from the source: see [the last section](#releasing-pulse-itself).
 
 ## One-time setup
 
@@ -124,3 +127,22 @@ on nuget.org with the job:
 
 A NuGet job that failed after its push can be re-run safely: the push skips a
 version nuget.org already has.
+
+## Releasing Pulse itself
+
+1. Read the [threat model](THREAT-MODEL.md) row by row against the code, and
+   update its version. Update the roadmap in the [README](../README.md#roadmap).
+2. Upgrade a copy of the last release, not a fresh install:
+   - Start the last release in a Compose project of its own
+     (`docker compose -p pulse-upgrade`, with its own ports), sign in, and send
+     it the simulator's traffic.
+   - Stop its worker and send more, so batches wait in the queue.
+   - Start the new version on the same volumes. The totals of a past window,
+     the audit log's check and the settings must be what they were, and the
+     queue must empty.
+3. When CI is green on `main`, tag it and write the release notes: what is new,
+   how to upgrade, and what is not in it.
+   ```bash
+   git tag v1.1.0 && git push origin v1.1.0
+   gh release create v1.1.0 --verify-tag --title "Pulse v1.1.0" --notes-file notes.md
+   ```
