@@ -25,3 +25,4 @@ deploy/
 **/*.key
 **/*.pem
 **/appsettings.Development.json
+**/*.dump
