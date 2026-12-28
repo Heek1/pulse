@@ -126,8 +126,14 @@ The body, the other headers and a Node.js version are in the
   costliest tenth make up. Name the person with `user_ref` (`userRef` in
   TypeScript, `UserRef` in .NET): your own id for them, never an email address.
   [Try it in the demo](https://heek1.github.io/pulse/projects/demo/users/).
-- **Models** shows what each model costs, how fast it answers (median and p95)
-  and how often it fails, over the last hour, day, week or month.
+- **Errors** gathers failures that are the same into one, whatever order number
+  or id their messages carry: how often it happened, when it was first seen,
+  whom it hit, and whether it is new. An error opens on its last traces, each at
+  the step where it started.
+  [Try it in the demo](https://heek1.github.io/pulse/projects/demo/errors/).
+- **Models** shows what each model costs, how fast it answers (median and p95),
+  how soon the first token of a streamed answer arrives and how often it fails,
+  over the last hour, day, week or month.
 - **Prompts** sets the versions of a prompt template side by side: calls,
   errors, the share of answers people found helpful, cost and tokens per call,
   median and p95 latency, and each evaluator's pass rate, with a sentence on
