@@ -83,7 +83,8 @@ spans   (project_id, retention_days, day, trace_id uuid, span_id bigint,
          input jsonb, output jsonb, attributes jsonb,
          cache_read_tokens, cache_write_tokens, cache_saved_usd,              -- decision 0042
          prompt_name, prompt_version,                                         -- decision 0048
-         first_token_ms)                                                      -- decision 0054
+         first_token_ms,                                                      -- decision 0054
+         error_fingerprint)                                                   -- decision 0055
          PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
 
 model_prices   (provider, model, valid_from, input_per_mtok, output_per_mtok,

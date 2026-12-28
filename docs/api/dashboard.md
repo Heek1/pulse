@@ -892,6 +892,68 @@ GET /v1/projects/0193…/users/summary
 costliest that many cost together. `unnamedTraces` counts the traces of the
 window that name no user, whatever the other parameters.
 
+### Errors
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | As for traces; the window applies to when each failed step started |
+| `interval` | As for [model metrics](#model-metrics); the step of `series` |
+| `kind` | `llm`, `tool`, `retrieval`, `chain` or `agent`: only failures of this kind of step |
+| `model` | Only failed calls to this model, exactly |
+| `sort` | `frequent` (default), `newest` by first time, or `recent` by last time |
+| `limit` | 1 to 100, default 50 |
+
+```json
+GET /v1/projects/0193…/errors?from=2026-12-27T12:00:00Z&to=2026-12-28T12:00:00Z
+{
+  "from": "2026-12-27T12:00:00Z", "to": "2026-12-28T12:00:00Z", "interval": "15m",
+  "totals": { "errors": 214, "groups": 6, "newGroups": 1, "traces": 198, "users": 143 },
+  "series": [ { "at": "2026-12-27T12:00:00Z", "errors": 2 } ],
+  "items": [
+    { "id": "10aa3e501b1853315f1dc94dc14929a0", "kind": "tool", "name": "lookup_order",
+      "message": "OrderServiceError: 503 Service Unavailable",
+      "errors": 121, "traces": 121, "users": 96,
+      "firstSeenAt": "2026-12-14T08:12:40Z", "lastSeenAt": "2026-12-28T11:58:03Z", "isNew": false,
+      "models": [], "trend": [0, 0, 3, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 41, 58, 12, 1, 0, 1],
+      "latest": { "traceId": "4bf9…4736", "spanId": "0000000000000003", "startedAt": "2026-12-28T11:58:03Z" } }
+  ]
+}
+```
+
+Failures of the same step with the same message are one error, whatever ids,
+amounts and dates the message has in it
+([decision 0055](../decisions/0055-errors.md)). `message` is the latest one. A
+failure is counted where it started: a step that failed because a step inside
+it did is left out.
+
+`totals` cover every error the filters match, and `items` the top of them.
+`users` counts the different users whose traces failed this way. `trend` splits
+the window into 24 equal parts, and `models` names at most 5. Only steps of
+`series` with errors are listed.
+
+`firstSeenAt` is the first time still stored, which can be long before the
+window; `isNew` is `true` when it is inside the window. `isNew` and `newGroups`
+are `null` when the window starts before the project's retention, because then
+nothing older is left to compare with. Failures stored by a version of Pulse
+without this endpoint are not counted.
+
+```json
+GET /v1/projects/0193…/errors/10aa3e501b1853315f1dc94dc14929a0?from=…&to=…&interval=…
+{
+  "from": "…", "to": "…", "interval": "15m",
+  "error": { "id": "10aa3e501b1853315f1dc94dc14929a0", "…": "as in the list" },
+  "series": [ … ],
+  "occurrences": [
+    { "traceId": "4bf9…4736", "spanId": "0000000000000003", "startedAt": "2026-12-28T11:58:03Z",
+      "message": "OrderServiceError: 503 Service Unavailable", "model": null,
+      "traceName": "answer_ticket", "userRef": "user-42" }
+  ]
+}
+```
+
+`occurrences` are the 50 latest in the window. An error that did not happen in
+it is `404 not_found`.
+
 ### Model metrics
 
 | Parameter | Meaning |
