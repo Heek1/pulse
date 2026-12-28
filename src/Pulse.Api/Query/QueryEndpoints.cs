@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using Pulse.Api.Auth;
 using Pulse.Api.Management;
 using Pulse.Core.Ingest;
+using Pulse.Core.Query;
 using Pulse.Core.Simulation;
 using Pulse.Data;
 using Pulse.Data.Evals;
@@ -11,8 +13,8 @@ using Pulse.Data.Query;
 namespace Pulse.Api.Query;
 
 /// <summary>
-/// Read endpoints for traces and their totals, sessions, users, model, prompt, feedback and Privacy Shield metrics, and the
-/// Model Swap Simulator (docs/api/dashboard.md). Every member of the project's organisation may
+/// Read endpoints for traces and their totals, sessions, users, errors, model, prompt, feedback and Privacy Shield
+/// metrics, and the Model Swap Simulator (docs/api/dashboard.md). Every member of the project's organisation may
 /// read; anyone else gets <c>404 not_found</c> before any parameter is looked at.
 /// The price list is the same for every signed-in user.
 /// </summary>
@@ -29,6 +31,8 @@ internal static class QueryEndpoints
         v1.MapGet("/projects/{projectId:guid}/sessions/turns", SessionTurnsAsync);
         v1.MapGet("/projects/{projectId:guid}/users", ListUsersAsync);
         v1.MapGet("/projects/{projectId:guid}/users/summary", SummarizeUsersAsync);
+        v1.MapGet("/projects/{projectId:guid}/errors", ListErrorsAsync);
+        v1.MapGet("/projects/{projectId:guid}/errors/{errorId}", GetErrorAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/models", ModelMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/privacy", PrivacyMetricsAsync);
         v1.MapGet("/projects/{projectId:guid}/metrics/feedback", FeedbackMetricsAsync);
@@ -270,6 +274,80 @@ internal static class QueryEndpoints
 
         var totals = await users.SummarizeAsync(projectId, filter, cancellationToken);
         return TypedResults.Ok(UserTotalsView.Create(filter.Window, totals));
+    }
+
+    private static async Task<IResult> ListErrorsAsync(
+        Guid projectId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        ErrorReader errors,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        var now = time.GetUtcNow();
+        if (QueryInput.ErrorList(request.Query, now, out var list) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var report = await errors.ReadAsync(projectId, list.Filter, list.Order, list.Interval, list.Limit, cancellationToken);
+        return TypedResults.Ok(ErrorListView.Create(report, await KnowsNewAsync(db, projectId, list.Filter.Window, now, cancellationToken)));
+    }
+
+    /// <summary>One error in a window, with the latest times it happened; <c>404</c> when it did not happen in it.</summary>
+    private static async Task<IResult> GetErrorAsync(
+        Guid projectId,
+        string errorId,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        PulseDbContext db,
+        ErrorReader errors,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (await DenyAsync(db, principal, projectId, cancellationToken) is { } denied)
+        {
+            return denied;
+        }
+
+        if (!Guid.TryParseExact(errorId, "N", out var fingerprint))
+        {
+            return NotFound();
+        }
+
+        var now = time.GetUtcNow();
+        if (QueryInput.Metrics(request.Query, now, out var window, out var interval) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var filter = new ErrorFilter { Window = window, Fingerprint = fingerprint };
+        var report = await errors.ReadAsync(projectId, filter, ErrorOrder.Frequent, interval, 1, cancellationToken);
+        if (report.Items.Count == 0)
+        {
+            return NotFound();
+        }
+
+        var occurrences = await errors.OccurrencesAsync(projectId, filter, QueryInput.DefaultPageSize, cancellationToken);
+        return TypedResults.Ok(ErrorDetailView.Create(
+            report, occurrences, await KnowsNewAsync(db, projectId, window, now, cancellationToken)));
+    }
+
+    /// <summary>
+    /// Whether the project keeps traces from before the window, so that an error not
+    /// among them is known to be new.
+    /// </summary>
+    private static async Task<bool> KnowsNewAsync(
+        PulseDbContext db, Guid projectId, TimeWindow window, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var days = await db.Projects.Where(p => p.Id == projectId).Select(p => p.RetentionDays).SingleOrDefaultAsync(cancellationToken);
+        return window.From > now.AddDays(-days);
     }
 
     private static async Task<IResult> ModelMetricsAsync(
