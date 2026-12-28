@@ -8,8 +8,8 @@ import { signIn } from "./sign-in";
  * send a trace with it and find that trace in the dashboard, export it, open it,
  * open Replay on its model call, see what a person thought of its answer, read
  * its session as a conversation, add a provider key, price it on another model,
- * ask about it in plain words, see what the SDK masked in it, set a budget and
- * add an alert rule.
+ * ask about it in plain words, see what the SDK masked in it, set a budget, add
+ * an alert rule and follow an error to the step that failed.
  */
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -59,6 +59,27 @@ function traceBody(name: string, sessionRef: string) {
         },
       ],
     },
+  };
+}
+
+/** A trace whose tool failed, and so its agent did too, as an exception leaves them. */
+function failedBody(order: number) {
+  const traceId = hex(16);
+  const root = hex(8);
+  const end = new Date();
+  const start = new Date(end.getTime() - 400);
+  const span = {
+    traceId,
+    startedAt: start.toISOString(),
+    endedAt: end.toISOString(),
+    status: "error",
+    errorMessage: `OrderError: order ${order} was not found`,
+  };
+  return {
+    spans: [
+      { ...span, spanId: root, kind: "agent", name: "track_order", trace: { name: "track_order", userRef: "user-42" } },
+      { ...span, spanId: hex(8), parentSpanId: root, kind: "tool", name: "lookup_order" },
+    ],
   };
 }
 
@@ -294,6 +315,34 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
     await rule.getByRole("button", { name: "Send a test" }).click();
     await expect(page.getByText(/^A test for Checkout errors is queued\./)).toBeVisible();
     await expect(page.getByRole("cell", { name: "Test", exact: true })).toBeVisible();
+  });
+
+  await test.step("two failures of one kind are one error, which opens at the step that failed", async () => {
+    for (const order of [88_213, 90_417]) {
+      const response = await request.post("/v1/spans", {
+        headers: { Authorization: `Bearer ${key}` },
+        data: failedBody(order),
+      });
+      expect(response.status()).toBe(202);
+    }
+
+    await project.getByRole("link", { name: "Errors" }).click();
+    await expect(async () => {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await expect(page.getByText("It is new. It happened 2 times, in 2 traces of 1 user.")).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+
+    await page.getByRole("link", { name: /^OrderError: order \d+ was not found$/ }).click();
+    const heading = page.getByRole("heading", { level: 1, name: /^OrderError: order \d+ was not found$/ });
+    await expect(heading).toBeVisible();
+    const traces = page.getByRole("region", { name: "Traces with this error" });
+    await expect(traces.getByRole("link", { name: "track_order" })).toHaveCount(2);
+    await traces.getByRole("link", { name: "track_order" }).first().click();
+
+    // The tool is selected, not the agent around it, and it knows its error.
+    await expect(page.getByRole("heading", { level: 2, name: "lookup_order" })).toBeVisible();
+    await page.getByRole("link", { name: "How often this happens" }).click();
+    await expect(heading).toBeVisible();
   });
 
   await test.step("an owner deletes a project by typing its slug", async () => {
