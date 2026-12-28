@@ -55,6 +55,8 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "BLE", "A", "C4", "SIM", "PT", "RE
 ignore = ["PLR0913", "PLR2004", "ANN401"]
 
 [tool.ruff.lint.per-file-ignores]
+# Callback signatures are LangChain's.
+"src/pulse/langchain.py" = ["ARG002"]
 "tests/**" = ["S101", "ANN", "PLR2004", "ARG", "S105", "S106", "PLR0915", "BLE001"]
 
 [tool.mypy]
@@ -62,3 +64,11 @@ strict = true
 python_version = "3.11"
 warn_unreachable = true
 files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["langchain_core.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pulse.langchain"]
+disallow_subclassing_any = false # LangChain's handler class, when it is not installed
