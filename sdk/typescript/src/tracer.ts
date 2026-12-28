@@ -6,6 +6,7 @@ import { newSpanId, newTraceId } from "./ids.js";
 import { log } from "./log.js";
 import type { Masker } from "./privacy.js";
 import { currentPrompt, NAME_ATTRIBUTE, VERSION_ATTRIBUTE } from "./prompt.js";
+import { shared } from "./shared.js";
 import { Span, type SpanKind, type TraceInfo, type WireSpan } from "./span.js";
 
 /** Receives finished spans. */
@@ -13,7 +14,7 @@ export interface SpanSink {
   enqueue(span: WireSpan): void;
 }
 
-const storage = new AsyncLocalStorage<Span>();
+const storage = shared("span", () => new AsyncLocalStorage<Span>());
 
 // The API accepts spans that started within the last 7 days; an hour of margin covers clock skew.
 const MAX_AGE_MS = (7 * 24 - 1) * 60 * 60 * 1000;

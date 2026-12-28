@@ -66,6 +66,11 @@ export class BudgetExceeded extends Error {
   /** True when Pulse could not be reached and `guardOnError` is "closed". */
   readonly unreachable: boolean;
 
+  /** `instanceof` also knows the errors of another copy of this package (see `shared.ts`). */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return value instanceof Error && value.name === "BudgetExceeded" && "unreachable" in value;
+  }
+
   constructor(details: BudgetExceededDetails) {
     const target = details.model ? `${details.provider}/${details.model}` : details.provider;
     let reason: string;
