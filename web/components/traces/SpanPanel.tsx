@@ -157,6 +157,12 @@ export function SpanPanel({ projectId, traceId, at, span, checks, traceStartMs, 
           <dt>Duration</dt>
           <dd className="num">{formatDuration(span.durationMs)}</dd>
         </div>
+        {typeof span.firstTokenMs === "number" && (
+          <div>
+            <dt>First token</dt>
+            <dd className="num">after {formatDuration(span.firstTokenMs)}</dd>
+          </div>
+        )}
         <div>
           <dt>Starts at</dt>
           <dd className="num">+{formatDuration(Math.max(startsAt, 0))}</dd>

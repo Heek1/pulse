@@ -189,6 +189,7 @@ function Models({
   const selected = selectedModel(charted, view);
   const totals = selected?.totals ?? data.totals;
   const cache = cacheUse(totals);
+  const streamed = totals.streamedCalls ?? 0;
   const grid = bucketGrid(data.from, data.to, data.interval, selected?.series ?? data.series);
   const times = grid.map((b) => b.at);
   const step = INTERVAL_MS[data.interval];
@@ -234,6 +235,12 @@ function Models({
           <dt>p95 latency</dt>
           <dd className="num">{totals.p95Ms === null ? "–" : formatDuration(totals.p95Ms)}</dd>
         </div>
+        {streamed > 0 && (
+          <div>
+            <dt>Median first token</dt>
+            <dd className="num">{formatDuration(totals.firstTokenP50Ms ?? 0)}</dd>
+          </div>
+        )}
         <div>
           <dt>Tokens in / out</dt>
           <dd className="num">
@@ -289,6 +296,32 @@ function Models({
           stale={stale}
         />
       </Section>
+
+      {streamed > 0 && (
+        <Section
+          title="Time to first token"
+          description={`How long people waited before an answer started to appear, per ${per}. ${formatCount(streamed)} of ${plural(totals.calls, "call")} streamed.`}
+          labelledBy="first-token-title"
+        >
+          <TimeChart
+            label={`Time to first token per ${per}`}
+            kind="lines"
+            times={times}
+            step={step}
+            series={[
+              { key: "p95", label: "p95", color: ink, values: grid.map((b) => b.stats?.firstTokenP95Ms ?? null) },
+              { key: "p50", label: "Median", color: "var(--chart-ink-dim)", values: grid.map((b) => b.stats?.firstTokenP50Ms ?? null) },
+            ]}
+            format={formatDuration}
+            formatAxis={formatDurationTick}
+            details={(i) => {
+              const count = grid[i]?.stats?.streamedCalls ?? 0;
+              return count > 0 ? `${plural(count, "streamed call")}` : "No streamed calls";
+            }}
+            stale={stale}
+          />
+        </Section>
+      )}
 
       <Section
         title="By model"

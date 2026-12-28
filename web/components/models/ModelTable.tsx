@@ -34,9 +34,12 @@ function LatencyRange({ p50, p95, top, color }: { p50: number; p95: number; top:
 
 /**
  * Every model of the window, costliest first: calls, errors, tokens, its share
- * of the cost and its latency. A model's name opens its traces.
+ * of the cost, its latency and how fast its streamed answers start. A model's
+ * name opens its traces.
  */
 export function ModelTable({ projectId, models, totals, range, stale = false }: ModelTableProps) {
+  // A project that never streams has no first tokens to compare.
+  const streams = (totals.streamedCalls ?? 0) > 0;
   const latencyTop = niceTicks(Math.max(0, ...models.map((m) => m.totals.p95Ms ?? 0))).at(-1)!;
 
   return (
@@ -56,6 +59,11 @@ export function ModelTable({ projectId, models, totals, range, stale = false }: 
             </th>
             <th scope="col">Cost</th>
             <th scope="col">Latency, median to p95</th>
+            {streams && (
+              <th scope="col" className={styles.right}>
+                First token, median
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -108,6 +116,15 @@ export function ModelTable({ projectId, models, totals, range, stale = false }: 
                     <span className="muted">Not measured</span>
                   )}
                 </td>
+                {streams && (
+                  <td className={`num ${styles.right}`}>
+                    {typeof m.totals.firstTokenP50Ms === "number" ? (
+                      formatDuration(m.totals.firstTokenP50Ms)
+                    ) : (
+                      <span className="muted">Not streamed</span>
+                    )}
+                  </td>
+                )}
               </tr>
             );
           })}
