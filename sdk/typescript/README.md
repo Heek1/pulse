@@ -106,6 +106,94 @@ finish reason, and (with content capture on) the prompt and the answer.
 
 Design notes: [decision 0032](../../docs/decisions/0032-typescript-sdk.md).
 
+## Vercel AI SDK
+
+With the [AI SDK](https://ai-sdk.dev) 7 or later, two lines record every
+`generateText`, `streamText`, object and embedding call in the process (since
+0.6.0):
+
+```ts
+import { registerTelemetry } from "ai";
+import * as pulse from "pulse-llm";
+import { pulseTelemetry } from "pulse-llm/ai-sdk";
+
+pulse.init({ apiKey: "pk_..." });
+registerTelemetry(pulseTelemetry());
+
+await generateText({ model, prompt, tools, telemetry: { functionId: "answer_ticket" } });
+```
+
+A call becomes an `agent` span named by its `functionId`, with its model calls
+and tools under it. To record some calls only, pass the integration to them
+instead: `telemetry: { integrations: pulseTelemetry() }`.
+
+- **The rest of the SDK works as usual.** Prompts and answers go through Privacy
+  Shield, a call inside `pulse.trace` joins that trace, `pulse.prompt` marks the
+  model calls inside it, and what a tool does is nested under the tool.
+- **`recordInputs: false` and `recordOutputs: false`** keep the content of a call
+  out of Pulse. Request headers and embedding vectors are never recorded.
+- **User and session** come from the call's runtime context, when you include
+  them: `runtimeContext: { userId, chatId }` with
+  `telemetry: { includeRuntimeContext: { userId: true, chatId: true } }`.
+  `sessionId`, `conversationId` and `threadId` work like `chatId`.
+- **Stopped streams** (`abortSignal`) are marked `pulse.stream.incomplete`. The
+  AI SDK reports no end for a stream nobody reads to its end, so its `agent`
+  span is missing; pass an `abortSignal` or call `result.consumeStream()`.
+
+In Next.js, put it in `instrumentation.ts`:
+
+```ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { registerTelemetry } = await import("ai");
+    const pulse = await import("pulse-llm");
+    const { pulseTelemetry } = await import("pulse-llm/ai-sdk");
+    pulse.init(); // reads PULSE_API_KEY
+    registerTelemetry(pulseTelemetry());
+  }
+}
+```
+
+Where the process stops after a request, as on serverless platforms, send the
+spans before it does: `after(() => pulse.flush())` with `after` from
+`next/server`.
+
+Versions 4 to 6 of the AI SDK report through OpenTelemetry only:
+[send those spans to Pulse](../../docs/api/ingest.md#opentelemetry-otlp). They are not masked
+on the way.
+
+## LangChain and LangGraph
+
+Pass the handler in `callbacks` (since 0.6.0):
+
+```ts
+import { langchainHandler } from "pulse-llm/langchain";
+
+pulse.init({ apiKey: "pk_..." });
+await graph.invoke(input, { callbacks: [langchainHandler()], runName: "answer_ticket" });
+```
+
+`chain.withConfig({ callbacks: [langchainHandler()] })` does it once for every
+call. A run becomes a trace with its model calls, tools, retrievers, graph nodes
+and named chains; a graph is an `agent`. Prompt templates, output parsers and
+unnamed sequences are left out.
+
+- **The rest of the SDK works as usual**, as with the AI SDK. A `pulse.span` or
+  a wrapped client used in a tool or a node is nested under it.
+- **The run's config describes the trace:** `runName` is its name, `tags` its
+  tags, and in `metadata` the keys `sessionId` (or `conversationId`, `threadId`)
+  and `userId` its session and user.
+- A graph that waits for a person (`interrupt`) is not a failure; its node
+  carries `langgraph.interrupted`.
+
+`pulse-llm` installs neither framework. The handler works with `@langchain/core`
+0.3 and 1.x.
+
+**Budget Guard does not stop the calls of either framework.** A listener cannot
+change a call before it is made. What they cost still counts towards the budget
+and its alerts. Design notes:
+[decision 0056](../../docs/decisions/0056-frameworks.md).
+
 ## Prompt versions
 
 Run the calls that use a prompt template inside `pulse.prompt`, and the
