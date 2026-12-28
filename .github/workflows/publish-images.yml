@@ -47,18 +47,15 @@ jobs:
     permissions: {}
     outputs:
       version: ${{ steps.read.outputs.version }}
-      ref: ${{ steps.read.outputs.ref }}
     steps:
       - name: Read the version
         id: read
         env:
           EVENT: ${{ github.event_name }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-          SHA: ${{ github.sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             echo "version=0.0.0-pr" >> "$GITHUB_OUTPUT"
-            echo "ref=$SHA" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -66,7 +63,6 @@ jobs:
             exit 1
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "ref=refs/tags/$TAG" >> "$GITHUB_OUTPUT"
 
   # Each processor type builds on a machine of its own type: nothing is
   # emulated, and the images start here the way they start for people.
@@ -87,6 +83,8 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
+      # What the images are built from: the release, or a pull request's own files.
+      SOURCE: ${{ github.event_name == 'pull_request' && '.' || 'source' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,15 +92,16 @@ jobs:
           persist-credentials: false
 
       - name: Checkout the release's source
+        if: github.event_name != 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.ref }}
+          ref: refs/tags/v${{ needs.version.outputs.version }}
           path: source
           persist-credentials: false
 
       - name: Build the images
         run: |
-          revision=$(git -C source rev-parse HEAD)
+          revision=$(git -C "$SOURCE" rev-parse HEAD)
           build() { # name, title, then docker build's own arguments
             local name=$1 title=$2
             shift 2
@@ -115,9 +114,9 @@ jobs:
               --label "org.opencontainers.image.licenses=MIT" \
               "$@"
           }
-          build pulse-api "Pulse API" --build-arg PROJECT=Pulse.Api source
-          build pulse-worker "Pulse worker" --build-arg PROJECT=Pulse.Worker source
-          build pulse-web "Pulse dashboard" source/web
+          build pulse-api "Pulse API" --build-arg PROJECT=Pulse.Api "$SOURCE"
+          build pulse-worker "Pulse worker" --build-arg PROJECT=Pulse.Worker "$SOURCE"
+          build pulse-web "Pulse dashboard" "$SOURCE/web"
 
       # --no-build and --pull never: these images and no others.
       - name: Start Pulse from the images
