@@ -1,0 +1,248 @@
+name: Publish images
+
+# Publishes Pulse's container images to the GitHub Container Registry when a
+# release tag is pushed (docs/decisions/0053):
+#
+#   v1.2.0 → ghcr.io/heek1/pulse-api, pulse-worker and pulse-web,
+#            tagged 1.2.0, 1.2 and latest, for amd64 and arm64
+#
+# The images are built and started in a job that cannot publish. Only the
+# publish job may write packages, and it runs no project code: it pushes the
+# files the build job made. Run the workflow by hand, with a tag, to publish a
+# release that has no images yet. On a pull request that changes how the images
+# are built, only the build runs.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag to publish images for, such as v1.1.0"
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/publish-images.yml
+      - Dockerfile
+      - .dockerignore
+      - web/Dockerfile
+      - web/.dockerignore
+
+permissions: {}
+
+concurrency:
+  group: publish-images-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io/heek1
+
+jobs:
+  version:
+    name: Read the version from the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      ref: ${{ steps.read.outputs.ref }}
+    steps:
+      - name: Read the version
+        id: read
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "version=0.0.0-pr" >> "$GITHUB_OUTPUT"
+            echo "ref=$SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not a release tag such as v1.1.0."
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "ref=refs/tags/$TAG" >> "$GITHUB_OUTPUT"
+
+  # Each processor type builds on a machine of its own type: nothing is
+  # emulated, and the images start here the way they start for people.
+  build:
+    name: Build and start the images (${{ matrix.arch }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout the release's source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          path: source
+          persist-credentials: false
+
+      - name: Build the images
+        run: |
+          revision=$(git -C source rev-parse HEAD)
+          build() { # name, title, then docker build's own arguments
+            local name=$1 title=$2
+            shift 2
+            docker build --tag "$REGISTRY/$name:$VERSION" \
+              --label "org.opencontainers.image.title=$title" \
+              --label "org.opencontainers.image.description=Open-source observability for LLM applications: $title" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$revision" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --label "org.opencontainers.image.licenses=MIT" \
+              "$@"
+          }
+          build pulse-api "Pulse API" --build-arg PROJECT=Pulse.Api source
+          build pulse-worker "Pulse worker" --build-arg PROJECT=Pulse.Worker source
+          build pulse-web "Pulse dashboard" source/web
+
+      # --no-build and --pull never: these images and no others.
+      - name: Start Pulse from the images
+        env:
+          PULSE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker compose up --no-build --detach --wait --wait-timeout 240 postgres redis
+          docker compose up --no-build --pull never --detach --wait --wait-timeout 240
+          for service in api worker web; do
+            image=$(docker inspect --format '{{.Config.Image}}' "$(docker compose ps --quiet "$service")")
+            test "$image" = "$REGISTRY/pulse-$service:$VERSION"
+          done
+          curl -fsS http://127.0.0.1:8080/readyz
+          curl -fsS http://127.0.0.1:8081/readyz
+          curl -fsS http://127.0.0.1:3000/sign-in | grep -q 'Sign in to Pulse'
+
+      - name: Service logs
+        if: failure()
+        env:
+          PULSE_VERSION: ${{ needs.version.outputs.version }}
+        run: docker compose logs --no-color
+
+      - name: Pack the images for the publish job
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p "$RUNNER_TEMP/images"
+          for name in pulse-api pulse-worker pulse-web; do
+            docker tag "$REGISTRY/$name:$VERSION" "$REGISTRY/$name:$VERSION-$ARCH"
+          done
+          docker save "$REGISTRY/pulse-api:$VERSION-$ARCH" "$REGISTRY/pulse-worker:$VERSION-$ARCH" \
+            "$REGISTRY/pulse-web:$VERSION-$ARCH" | gzip > "$RUNNER_TEMP/images/$ARCH.tar.gz"
+          ls -lh "$RUNNER_TEMP/images"
+
+      - name: Keep the images for the publish job
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/images/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish the images
+    if: github.event_name != 'pull_request'
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # reads the release tags, to tell the newest
+      packages: write # pushes to ghcr.io
+      id-token: write # signs the attestations
+      attestations: write # keeps them with the repository
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download the images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: images-*
+          path: images/
+          merge-multiple: true
+
+      - name: Sign in to the registry
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+
+      - name: Push each image for both processor types
+        id: push
+        run: |
+          docker load --input images/amd64.tar.gz
+          docker load --input images/arm64.tar.gz
+          for service in api worker web; do
+            image=$REGISTRY/pulse-$service
+            docker push --quiet "$image:$VERSION-amd64"
+            docker push --quiet "$image:$VERSION-arm64"
+            docker buildx imagetools create --tag "$image:$VERSION" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+            digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+            [[ "$digest" == sha256:* ]]
+            echo "$service=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+      # Checked with: gh attestation verify oci://ghcr.io/heek1/pulse-api:1.2.0 --repo Heek1/pulse
+      - name: Attest where the API's image was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/pulse-api
+          subject-digest: ${{ steps.push.outputs.api }}
+          push-to-registry: true
+
+      - name: Attest where the worker's image was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/pulse-worker
+          subject-digest: ${{ steps.push.outputs.worker }}
+          push-to-registry: true
+
+      - name: Attest where the dashboard's image was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/pulse-web
+          subject-digest: ${{ steps.push.outputs.web }}
+          push-to-registry: true
+
+      # `latest` and `1.2` move last, once every image is pushed and signed, and
+      # only forwards: publishing an older release leaves them where they are.
+      - name: Move the latest tags
+        env:
+          API: ${{ steps.push.outputs.api }}
+          WORKER: ${{ steps.push.outputs.worker }}
+          WEB: ${{ steps.push.outputs.web }}
+        run: |
+          minor=${VERSION%.*}
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' \
+            | sed -n 's#^refs/tags/v\([0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | sort --version-sort)
+          tags=()
+          [ "$(tail -n 1 <<< "$releases")" = "$VERSION" ] && tags+=(latest)
+          [ "$(grep "^${minor//./\\.}\." <<< "$releases" | tail -n 1)" = "$VERSION" ] && tags+=("$minor")
+          echo "Moving: ${tags[*]:-nothing}"
+          move() { # image, digest
+            for tag in "${tags[@]}"; do
+              docker buildx imagetools create --tag "$1:$tag" "$1@$2"
+            done
+          }
+          move "$REGISTRY/pulse-api" "$API"
+          move "$REGISTRY/pulse-worker" "$WORKER"
+          move "$REGISTRY/pulse-web" "$WEB"
