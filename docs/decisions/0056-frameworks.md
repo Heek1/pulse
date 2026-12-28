@@ -43,6 +43,10 @@ AI SDK before version 7 uses names of its own for most of what matters.
   wrapped client is recorded under the tool's span. LangChain keeps the running
   step in a context of its own, so the SDK reads it there. Setting Pulse's own
   context from a callback would leak: some callbacks run in a copy of it.
+- **One Pulse per process.** Next.js bundles `instrumentation.ts` apart from the
+  routes, so an app there holds two copies of the TypeScript SDK, and `init` in
+  one did not count in the other. The active client, the current span and prompt,
+  and the logger now live on `globalThis`, by the SDK's version.
 - **LangChain's plumbing is left out.** Prompt templates, output parsers and
   unnamed sequences are runs of their own in LangChain. Pulse records the root,
   model calls, tools, retrievers, graph nodes and chains with a name, and hangs
@@ -58,6 +62,9 @@ AI SDK before version 7 uses names of its own for most of what matters.
 - **Budget Guard does not act on these calls.** It has to change or stop a call
   before it is made, and a listener can do neither. What the calls cost still
   counts towards the budget, and its alerts still fire. The guides say so.
+- The AI SDK reports no end for a stream that is left without an abort signal, so
+  its agent span is missing and its model call stands alone. The README says how
+  to avoid it.
 - In TypeScript the frameworks are test dependencies, so a new major version of
   one shows up as a failing Dependabot pull request. In Python they cannot be:
   LangChain installs MPL-2.0 packages, which the licence policy excludes
