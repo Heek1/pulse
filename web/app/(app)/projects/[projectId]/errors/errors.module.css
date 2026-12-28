@@ -1,0 +1,30 @@
+/* The count beside its chart: how many, and when. */
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--space-5) var(--space-6);
+  margin-bottom: var(--space-5);
+}
+
+.chart {
+  min-width: 0;
+  margin: var(--space-5) 0 0;
+}
+
+.caption {
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 900px) {
+  .top {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .chart {
+    margin-top: 0;
+  }
+}

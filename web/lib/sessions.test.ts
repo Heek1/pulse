@@ -11,7 +11,7 @@ import {
   sessionsViewFromParams,
   sessionsViewToParams,
 } from "./sessions";
-import { isSessionHref } from "./traceFilters";
+import { listNameOf } from "./traceFilters";
 
 const view = (query: string) => sessionsViewFromParams(new URLSearchParams(query));
 
@@ -63,9 +63,9 @@ describe("links", () => {
   });
 
   it("tell a session apart from a traces list", () => {
-    expect(isSessionHref(sessionHref("p1", "chat-1"))).toBe(true);
-    expect(isSessionHref("/projects/p1/traces?session=chat-1")).toBe(false);
-    expect(isSessionHref("/projects/sessions?/traces")).toBe(false);
+    expect(listNameOf(sessionHref("p1", "chat-1"))).toBe("Session");
+    expect(listNameOf("/projects/p1/traces?session=chat-1")).toBe("Traces");
+    expect(listNameOf("/projects/sessions?/traces")).toBe("Traces");
   });
 });
 

@@ -91,10 +91,11 @@
   display: inline-flex;
   align-items: center;
   min-height: 32px;
-  padding: 0 10px;
+  /* A little tighter than elsewhere, so that every page and the project's name fit in one row. */
+  padding: 0 8px;
   border-radius: var(--radius-pill);
   color: var(--text-muted);
-  font-size: var(--text-sm);
+  font-size: 0.875rem;
   font-weight: 600;
   text-decoration: none;
   transition:
@@ -351,7 +352,7 @@
  * shortcut need about 1,300px. Below that the palette keeps its icon alone
  * (CommandPalette.module.css), and below 1,240px the pages get a row of their own.
  */
-@media (max-width: 1240px) {
+@media (max-width: 1300px) {
   .switcher:has(.switcherProject) {
     max-width: none;
   }
@@ -374,6 +375,11 @@
 
   .pills {
     width: max-content;
+  }
+
+  .pill {
+    padding: 0 10px;
+    font-size: var(--text-sm);
   }
 }
 

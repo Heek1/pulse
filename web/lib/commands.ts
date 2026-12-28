@@ -41,6 +41,7 @@ export function buildCommands(me: Me, current: ProjectContext | null, pathname =
       ["traces", "Traces", ["requests", "list", "waterfall", "live"]],
       ["sessions", "Sessions", ["conversations", "chats", "threads", "turns"]],
       ["users", "Users", ["customers", "people", "who", "cost per user", "top spenders", "accounts"]],
+      ["errors", "Errors", ["failures", "exceptions", "bugs", "crashes", "issues", "what broke", "new errors"]],
       ["models", "Models", ["cost", "spend", "latency", "charts"]],
       ["models/swap", "Model swap simulator", ["what if", "cheaper", "price", "compare", "switch model"]],
       ["prompts", "Prompts", ["prompt versions", "templates", "compare versions", "rollout", "a/b", "regression"]],
