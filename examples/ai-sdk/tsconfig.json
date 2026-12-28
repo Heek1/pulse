@@ -1,0 +1,25 @@
+{
+  // Type-checks the example against the SDK in this repository. CI runs `tsc -p`
+  // from sdk/typescript, which has the AI SDK installed.
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2024",
+    "lib": ["es2024", "dom"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "pulse-llm": ["../../sdk/typescript/src/index.ts"],
+      "pulse-llm/ai-sdk": ["../../sdk/typescript/src/ai-sdk.ts"],
+      "ai": ["../../sdk/typescript/node_modules/ai/dist/index.d.ts"],
+      "ai/test": ["../../sdk/typescript/node_modules/ai/dist/test/index.d.ts"],
+      "zod": ["../../sdk/typescript/node_modules/zod/index.d.ts"]
+    },
+    "typeRoots": ["../../sdk/typescript/node_modules/@types"],
+    "types": ["node"]
+  },
+  "files": ["main.ts"]
+}
