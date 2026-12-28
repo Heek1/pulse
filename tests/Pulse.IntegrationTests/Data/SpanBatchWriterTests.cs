@@ -183,6 +183,31 @@ public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) :
     }
 
     [Fact]
+    public async Task TheFirstTokenOfAStreamedCall_IsKept_AndAddedToItsMinute_Once()
+    {
+        var spans = AgentTrace();
+        using var streamed = JsonDocument.Parse("""{"pulse.time_to_first_token_ms": 300}""");
+        using var impossible = JsonDocument.Parse("""{"pulse.time_to_first_token_ms": 86400000}""");
+        spans[0] = spans[0] with { Attributes = streamed.RootElement.Clone() }; // the agent's own span is no model call
+        spans[1] = spans[1] with { Attributes = streamed.RootElement.Clone() };
+        spans[2] = spans[2] with { Attributes = impossible.RootElement.Clone() };
+
+        await Writer.WriteAsync([Envelope(spans)], Ct);
+        await Writer.WriteAsync([Envelope(spans)], Ct);
+
+        (await ScalarAsync<long>("SELECT count(*) FROM spans WHERE first_token_ms IS NOT NULL")).ShouldBe(1);
+        (await ScalarAsync<double>("SELECT first_token_ms FROM spans WHERE span_id = 2")).ShouldBe(300);
+        var histogram = await ScalarAsync<int[]>("SELECT pulse_sum_histograms(first_token_histogram) FROM rollups_minute");
+        histogram.Sum().ShouldBe(1);
+        histogram[LatencyHistogram.BucketOf(300)].ShouldBe(1);
+
+        // A later batch of the same minute adds to it, and one without streaming leaves it as it is.
+        await Writer.WriteAsync([Envelope([spans[1] with { SpanId = 12 }])], Ct);
+        await Writer.WriteAsync([Envelope([spans[1] with { SpanId = 13, Attributes = null }])], Ct);
+        (await ScalarAsync<int[]>("SELECT pulse_sum_histograms(first_token_histogram) FROM rollups_minute"))[LatencyHistogram.BucketOf(300)].ShouldBe(2);
+    }
+
+    [Fact]
     public async Task UnknownModels_AreStoredWithoutACost()
     {
         var span = AgentTrace()[1] with { Model = "experimental-model" };

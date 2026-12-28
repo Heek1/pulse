@@ -5,6 +5,7 @@ using Npgsql;
 using NpgsqlTypes;
 using Pulse.Core.Evals;
 using Pulse.Core.Ingest;
+using Pulse.Core.Metrics;
 using Pulse.Core.Pricing;
 using Pulse.Core.Prompts;
 using Pulse.Core.Replay;
@@ -38,7 +39,7 @@ public sealed partial class SpanBatchWriter(
     private const string SpanColumns =
         "project_id, retention_days, day, trace_id, span_id, parent_span_id, kind, name, started_at, ended_at, " +
         "duration_ms, status, error_message, provider, model, input_tokens, output_tokens, cost_usd, input, output, attributes, " +
-        "cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version";
+        "cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version, first_token_ms";
 
     public async Task<SpanWriteResult> WriteAsync(IReadOnlyList<IngestEnvelope> envelopes, CancellationToken cancellationToken)
     {
@@ -77,7 +78,12 @@ public sealed partial class SpanBatchWriter(
                 var cache = CacheUsage.From(span.Attributes, span.InputTokens);
                 var price = book.Price(span.Provider, span.Model, span.InputTokens, span.OutputTokens, cache, span.StartedAt);
                 // So does the prompt the call ran with (docs/decisions/0048); a malformed one is left out.
-                rows.Add(new SpanRow(key, span, price?.Cost, cache, cache.IsEmpty ? null : price?.CacheSaved, PromptRef.From(span.Attributes)));
+                // And how long a streamed call took to its first token (docs/decisions/0054).
+                var firstToken = span.Kind == SpanKind.Llm
+                    ? FirstToken.From(span.Attributes, (span.EndedAt - span.StartedAt).TotalMilliseconds)
+                    : null;
+                rows.Add(new SpanRow(
+                    key, span, price?.Cost, cache, cache.IsEmpty ? null : price?.CacheSaved, PromptRef.From(span.Attributes), firstToken));
                 if (span.Trace is { } trace)
                 {
                     traceInfo[key] = traceInfo.TryGetValue(key, out var known) ? known.Merge(trace, span.EndedAt) : TraceInfo.From(trace, span.EndedAt);
@@ -117,7 +123,7 @@ public sealed partial class SpanBatchWriter(
     {
         await using var importer = await connection.BeginBinaryImportAsync(
             $"COPY {StagingTable} ({SpanColumns}) FROM STDIN (FORMAT BINARY)", cancellationToken);
-        foreach (var (key, span, cost, cache, saved, prompt) in rows)
+        foreach (var (key, span, cost, cache, saved, prompt, firstToken) in rows)
         {
             await importer.StartRowAsync(cancellationToken);
             await importer.WriteAsync(key.ProjectId, NpgsqlDbType.Uuid, cancellationToken);
@@ -146,6 +152,7 @@ public sealed partial class SpanBatchWriter(
             await WriteNullableAsync(importer, saved, NpgsqlDbType.Numeric, cancellationToken);
             await WriteNullableAsync(importer, prompt?.Name, NpgsqlDbType.Text, cancellationToken);
             await WriteNullableAsync(importer, prompt?.Version, NpgsqlDbType.Text, cancellationToken);
+            await WriteNullableAsync(importer, firstToken, NpgsqlDbType.Double, cancellationToken);
         }
 
         await importer.CompleteAsync(cancellationToken);
@@ -173,7 +180,7 @@ public sealed partial class SpanBatchWriter(
                           (SELECT jsonb_object_agg(a.key, a.value) FROM jsonb_each(attributes) AS a
                            WHERE starts_with(a.key, '{PrivacyCounts.Prefix}'))
                       END,
-                      cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version
+                      cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version, first_token_ms
             """,
             connection);
 
@@ -203,7 +210,8 @@ public sealed partial class SpanBatchWriter(
                 reader.IsDBNull(18) ? null : reader.GetInt32(18),
                 reader.IsDBNull(19) ? null : reader.GetDecimal(19),
                 reader.IsDBNull(20) ? null : reader.GetString(20),
-                reader.IsDBNull(21) ? null : reader.GetString(21)));
+                reader.IsDBNull(21) ? null : reader.GetString(21),
+                reader.IsDBNull(22) ? null : reader.GetDouble(22)));
         }
 
         return inserted;
@@ -443,14 +451,14 @@ public sealed partial class SpanBatchWriter(
             """
             INSERT INTO rollups_minute (project_id, bucket, provider, model, calls, errors, input_tokens, output_tokens,
                                         cost_usd, duration_ms_sum, latency_histogram,
-                                        cache_read_tokens, cache_write_tokens, cache_saved_usd)
+                                        cache_read_tokens, cache_write_tokens, cache_saved_usd, first_token_histogram)
             SELECT r.project_id, r.bucket, r.provider, r.model, r.calls, r.errors, r.input_tokens, r.output_tokens,
                    r.cost_usd, r.duration_ms_sum, r.histogram::integer[],
-                   r.cache_read_tokens, r.cache_write_tokens, r.cache_saved_usd
+                   r.cache_read_tokens, r.cache_write_tokens, r.cache_saved_usd, r.first_token_histogram::integer[]
             FROM unnest(@project, @bucket, @provider, @model, @calls, @errors, @input, @output, @cost, @duration, @histogram,
-                        @cache_read, @cache_write, @cache_saved)
+                        @cache_read, @cache_write, @cache_saved, @first_token)
                  AS r(project_id, bucket, provider, model, calls, errors, input_tokens, output_tokens, cost_usd,
-                      duration_ms_sum, histogram, cache_read_tokens, cache_write_tokens, cache_saved_usd)
+                      duration_ms_sum, histogram, cache_read_tokens, cache_write_tokens, cache_saved_usd, first_token_histogram)
             ON CONFLICT (project_id, bucket, provider, model) DO UPDATE SET
                 calls              = rollups_minute.calls + EXCLUDED.calls,
                 errors             = rollups_minute.errors + EXCLUDED.errors,
@@ -461,7 +469,10 @@ public sealed partial class SpanBatchWriter(
                 latency_histogram  = pulse_merge_histograms(rollups_minute.latency_histogram, EXCLUDED.latency_histogram),
                 cache_read_tokens  = rollups_minute.cache_read_tokens + EXCLUDED.cache_read_tokens,
                 cache_write_tokens = rollups_minute.cache_write_tokens + EXCLUDED.cache_write_tokens,
-                cache_saved_usd    = rollups_minute.cache_saved_usd + EXCLUDED.cache_saved_usd
+                cache_saved_usd    = rollups_minute.cache_saved_usd + EXCLUDED.cache_saved_usd,
+                -- Most models never stream or always do: skip the merge when there is nothing to add.
+                first_token_histogram = CASE WHEN EXCLUDED.first_token_histogram = '{}' THEN rollups_minute.first_token_histogram
+                                             ELSE pulse_merge_histograms(rollups_minute.first_token_histogram, EXCLUDED.first_token_histogram) END
             """,
             connection);
 
@@ -475,13 +486,11 @@ public sealed partial class SpanBatchWriter(
         command.Parameters.Add(Array("output", rollups.Select(r => r.OutputTokens), NpgsqlDbType.Bigint));
         command.Parameters.Add(Array("cost", rollups.Select(r => r.CostUsd), NpgsqlDbType.Numeric));
         command.Parameters.Add(Array("duration", rollups.Select(r => r.DurationMsSum), NpgsqlDbType.Double));
-        command.Parameters.Add(Array(
-            "histogram",
-            rollups.Select(r => "{" + string.Join(',', r.LatencyHistogram.Select(c => c.ToString(CultureInfo.InvariantCulture))) + "}"),
-            NpgsqlDbType.Text));
+        command.Parameters.Add(Array("histogram", rollups.Select(r => ArrayText(r.LatencyHistogram)), NpgsqlDbType.Text));
         command.Parameters.Add(Array("cache_read", rollups.Select(r => r.CacheReadTokens), NpgsqlDbType.Bigint));
         command.Parameters.Add(Array("cache_write", rollups.Select(r => r.CacheWriteTokens), NpgsqlDbType.Bigint));
         command.Parameters.Add(Array("cache_saved", rollups.Select(r => r.CacheSavedUsd), NpgsqlDbType.Numeric));
+        command.Parameters.Add(Array("first_token", rollups.Select(r => ArrayText(r.FirstTokenHistogram ?? [])), NpgsqlDbType.Text));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -551,12 +560,13 @@ public sealed partial class SpanBatchWriter(
         command.Parameters.Add(Array("output", rows.Select(r => r.OutputTokens), NpgsqlDbType.Bigint));
         command.Parameters.Add(Array("cost", rows.Select(r => r.CostUsd), NpgsqlDbType.Numeric));
         command.Parameters.Add(Array("duration", rows.Select(r => r.DurationMsSum), NpgsqlDbType.Double));
-        command.Parameters.Add(Array(
-            "histogram",
-            rows.Select(r => "{" + string.Join(',', r.LatencyHistogram.Select(c => c.ToString(CultureInfo.InvariantCulture))) + "}"),
-            NpgsqlDbType.Text));
+        command.Parameters.Add(Array("histogram", rows.Select(r => ArrayText(r.LatencyHistogram)), NpgsqlDbType.Text));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    /// <summary>A histogram as a PostgreSQL array literal: an array parameter cannot hold arrays of different lengths.</summary>
+    private static string ArrayText(IReadOnlyList<int> counts) =>
+        "{" + string.Join(',', counts.Select(c => c.ToString(CultureInfo.InvariantCulture))) + "}";
 
     private static NpgsqlParameter Array<T>(string name, IEnumerable<T> values, NpgsqlDbType elementType) =>
         new(name, NpgsqlDbType.Array | elementType) { Value = values.ToArray() };
@@ -599,7 +609,7 @@ public sealed partial class SpanBatchWriter(
 
     private sealed record QueuedCall(StoredSpan Span, Guid EvaluatorId);
 
-    private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved, PromptRef? Prompt);
+    private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved, PromptRef? Prompt, double? FirstTokenMs);
 
     /// <summary>Trace-level fields gathered from a batch; the latest-ending span wins.</summary>
     private sealed record TraceInfo(string? Name, string? UserRef, string? SessionRef, IReadOnlyList<string> Tags, string? Metadata, DateTimeOffset SeenAt)
