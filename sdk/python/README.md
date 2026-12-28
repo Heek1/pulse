@@ -81,6 +81,46 @@ For any other call, a `with pulse.span("...", kind="llm") as span:` block with
 `span.set_model(...)` and `span.set_usage(...)` records the same fields. Design notes:
 [decision 0013](../../docs/decisions/0013-sdk-client-wrappers.md).
 
+## LangChain and LangGraph
+
+One line records everything LangChain runs in the process:
+
+```python
+import pulse
+import pulse.langchain
+
+pulse.init(api_key="pk_...")
+pulse.langchain.instrument()
+
+chain.invoke({"question": "Where is my order?"}, config={"run_name": "answer_ticket"})
+```
+
+To record some calls only, pass a handler instead:
+`config={"callbacks": [pulse.langchain.PulseCallbackHandler()]}`.
+
+A run becomes a trace with its model calls, tools, retrievers, graph nodes and
+named chains; a graph is an `agent`. Prompt templates, output parsers and
+unnamed sequences are left out.
+
+- **The rest of the SDK works as usual.** Prompts and answers go through Privacy
+  Shield, a run inside `pulse.trace` joins that trace, `pulse.prompt` marks the
+  model calls inside it, and a `pulse.span` or a wrapped client used in a tool
+  or a node is nested under it.
+- **The run's config describes the trace:** `run_name` is its name, `tags` its
+  tags, and in `metadata` the keys `session_id` (or `conversation_id`,
+  `thread_id`) and `user_id` its session and user.
+- **Tokens** are those LangChain reports. `ChatOpenAI` includes them in streams,
+  except with a `base_url` of your own: add `stream_usage=True` there.
+- **Budget Guard does not stop these calls.** A listener cannot change a call
+  before it is made. What they cost still counts towards the budget and its
+  alerts.
+- A graph that waits for a person (`interrupt`) is not a failure; its node
+  carries `langgraph.interrupted`.
+
+`pulse-llm` does not install LangChain. The module works with `langchain-core`
+0.3 and 1.x. Design notes:
+[decision 0056](../../docs/decisions/0056-frameworks.md).
+
 ## Prompt versions
 
 Wrap the calls that use a prompt template in `pulse.prompt`, and the

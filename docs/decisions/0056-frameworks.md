@@ -58,8 +58,12 @@ AI SDK before version 7 uses names of its own for most of what matters.
 - **Budget Guard does not act on these calls.** It has to change or stop a call
   before it is made, and a listener can do neither. What the calls cost still
   counts towards the budget, and its alerts still fire. The guides say so.
-- The frameworks are test dependencies of the SDKs. A new major version of one
-  shows up as a failing Dependabot pull request.
+- In TypeScript the frameworks are test dependencies, so a new major version of
+  one shows up as a failing Dependabot pull request. In Python they cannot be:
+  LangChain installs MPL-2.0 packages, which the licence policy excludes
+  (decision 0013). CI reports runs to the handler the way LangChain does, and
+  `tests/test_langchain_real.py` checks the same with LangChain and LangGraph
+  themselves. Run it before a release of the SDK.
 
 ## Alternatives
 
