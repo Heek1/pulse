@@ -214,7 +214,7 @@ and the older names many instrumentations still send.
 | Pulse field | Read from |
 |---|---|
 | `kind` | `gen_ai.operation.name`: `chat`, `text_completion`, `generate_content`, `embeddings` → `llm`; `execute_tool` → `tool`; `invoke_agent`, `create_agent` → `agent`. Otherwise `llm` when a provider and model are set, `retrieval` when `db.system` is, else `chain` |
-| `provider` | `gen_ai.provider.name`, then `gen_ai.system`, lower-cased; `gcp.gemini`, `gcp.vertex_ai` → `google`, `azure.ai.openai` → `openai` |
+| `provider` | `gen_ai.provider.name`, then `gen_ai.system`, lower-cased; `gcp.gemini`, `gcp.vertex_ai` → `google`, `azure.ai.openai` → `openai`. For `gateway` and `openrouter` it is the part of the model's name before the slash: `openai/gpt-5` → `openai` and `gpt-5` |
 | `model` | `gen_ai.response.model`, then `gen_ai.request.model` |
 | `inputTokens`, `outputTokens` | On `llm` spans only: `gen_ai.usage.input_tokens` / `output_tokens`, then `prompt_tokens` / `completion_tokens`. An agent's span repeats the sum of its calls, so there they stay attributes |
 | `input` | `gen_ai.input.messages` (with `gen_ai.system_instructions`), then `gen_ai.prompt`, `gen_ai.prompt.N.*`, and `gen_ai.{system,user,assistant,tool}.message` events; for tools, `gen_ai.tool.call.arguments` |

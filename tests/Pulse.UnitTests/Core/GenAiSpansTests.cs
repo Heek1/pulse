@@ -205,6 +205,11 @@ public sealed class GenAiSpansTests
     [InlineData("gcp.vertex_ai", "models/gemini-2.5-pro", "google", "gemini-2.5-pro")]
     [InlineData("azure.ai.openai", "gpt-4.1", "openai", "gpt-4.1")]
     [InlineData("mistral_ai", "mistral-large", "mistral", "mistral-large")]
+    [InlineData("gateway", "openai/gpt-5", "openai", "gpt-5")]
+    [InlineData("openrouter", "anthropic/claude-sonnet-5", "anthropic", "claude-sonnet-5")]
+    [InlineData("openrouter", "mistralai/mistral-large", "mistral", "mistral-large")]
+    [InlineData("gateway", "gpt-5", "gateway", "gpt-5")]
+    [InlineData("huggingface", "meta-llama/Llama-4", "huggingface", "meta-llama/Llama-4")]
     [InlineData("not a token", "has space", null, null)]
     public void ProvidersAndModels_AreNormalised(string provider, string model, string? expectedProvider, string? expectedModel)
     {
@@ -212,6 +217,20 @@ public sealed class GenAiSpansTests
 
         request.Provider.ShouldBe(expectedProvider);
         request.Model.ShouldBe(expectedModel);
+    }
+
+    [Fact]
+    public void AGatewaysResponse_CanNameTheModelAlone()
+    {
+        var request = Map(Span(
+            ChildId,
+            RootId,
+            ("gen_ai.provider.name", "gateway"),
+            ("gen_ai.request.model", "openai/gpt-5"),
+            ("gen_ai.response.model", "gpt-5-2026-08-07")));
+
+        request.Provider.ShouldBe("openai");
+        request.Model.ShouldBe("gpt-5-2026-08-07");
     }
 
     [Theory]

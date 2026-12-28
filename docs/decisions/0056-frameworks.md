@@ -25,6 +25,9 @@ AI SDK before version 7 uses names of its own for most of what matters.
   dropped, because apps put keys in them, and so are embedding vectors.
 - **An agent's name names its trace.** The AI SDK calls every root span
   `invoke_agent gpt-4.1`; `gen_ai.agent.name` says which feature it was.
+- **A model belongs to its maker, whoever sells it.** The AI Gateway and
+  OpenRouter name models `openai/gpt-5`. Pulse records OpenAI's `gpt-5`, so the
+  call has a price and stands beside the same model called directly.
 - **The SDKs plug into the frameworks directly**, and this is the way the docs
   recommend. OpenTelemetry sends prompts as they are. The SDKs mask them first,
   put the framework's steps in the same trace as the app's own, and add the
