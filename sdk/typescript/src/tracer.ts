@@ -19,9 +19,33 @@ const storage = shared("span", () => new AsyncLocalStorage<Span>());
 // The API accepts spans that started within the last 7 days; an hour of margin covers clock skew.
 const MAX_AGE_MS = (7 * 24 - 1) * 60 * 60 * 1000;
 
+const frameworks = shared("frameworks", () => new Map<string, () => Span | undefined>());
+
 /** The span active in the current async context, if any. */
 export function currentSpan(): Span | undefined {
-  return storage.getStore();
+  return [...frameworks.values()].reduce<Span | undefined>((span, find) => innermost(span, find()), storage.getStore());
+}
+
+/**
+ * Registers a framework that keeps the running step in a context of its own (see
+ * `langchain.ts`), so that spans the application starts inside a step nest under it.
+ */
+export function follow(framework: string, find: () => Span | undefined): void {
+  frameworks.set(framework, find);
+}
+
+/** Of two spans running around the same code, the one that started last is inside the other. */
+export function innermost(one: Span | undefined, other: Span | undefined): Span | undefined {
+  if (one === undefined || other === undefined) {
+    return one ?? other;
+  }
+
+  return one.order > other.order ? one : other;
+}
+
+/** Runs `fn` with `span` as the current one. Starting and finishing it stays with the caller. */
+export function runWithin<T>(span: Span, fn: () => T): T {
+  return storage.run(span, fn);
 }
 
 /** Starts and finishes spans for one configuration. */
@@ -41,8 +65,8 @@ export class Tracer {
     return this.sink !== null;
   }
 
-  start(name: string, kind: SpanKind, trace: TraceInfo | null): Span {
-    const parent = storage.getStore();
+  /** Starts a span under `parent`: by default the one the caller is running in. */
+  start(name: string, kind: SpanKind, trace: TraceInfo | null, parent: Span | undefined = currentSpan()): Span {
     let traceId: string;
     let parentId: string | null;
     let sampled: boolean;
