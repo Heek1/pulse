@@ -11,12 +11,16 @@
     "directory": "sdk/typescript"
   },
   "bugs": "https://github.com/Heek1/pulse/issues",
-  "keywords": ["llm", "observability", "tracing", "openai", "anthropic", "gemini", "privacy"],
+  "keywords": ["llm", "observability", "tracing", "openai", "anthropic", "gemini", "ai-sdk", "privacy"],
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./ai-sdk": {
+      "types": "./dist/ai-sdk.d.ts",
+      "default": "./dist/ai-sdk.js"
     }
   },
   "types": "./dist/index.d.ts",
@@ -32,6 +36,7 @@
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "ai": "7.1.21",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
