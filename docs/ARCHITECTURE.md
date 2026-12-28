@@ -183,6 +183,7 @@ def answer(ticket):
     return client.chat.completions.create(...)
 ```
 
+- **Frameworks:** LangChain, LangGraph and the Vercel AI SDK make the model calls themselves, so there is no client to wrap. `pulse.langchain.instrument()`, `langchainHandler()` and `pulseTelemetry()` listen to what they report and record it with the same masking and nesting ([decision 0056](decisions/0056-frameworks.md)).
 - **Never breaks the app:** every SDK error is caught and logged; if Pulse is down, the app runs exactly as before.
 - **Background sender:** a thread (Python) or timer (TypeScript) flushes every 2 s or 100 spans, gzip, with retries and jitter; `atexit`/`beforeExit` flush on shutdown.
 - **Context propagation:** `contextvars` (Python) and `AsyncLocalStorage` (Node) keep the parent span across `await`, so agent steps nest correctly.
@@ -266,7 +267,7 @@ pulse/
 ├── deploy/
 │   ├── docker-compose.yml  # api, worker, postgres, redis, web
 │   └── render.yaml         # demo deployment
-├── examples/               # tiny apps that send traces (FastAPI, Node)
+├── examples/               # the traffic simulator, agents on LangGraph and the AI SDK
 └── docs/
     ├── ARCHITECTURE.md
     └── decisions/          # one short record per important decision

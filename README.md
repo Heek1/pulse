@@ -206,6 +206,12 @@ make start FAKE_GITHUB=1
    const openai = pulse.wrap(new OpenAI()); // every model call becomes a span
    ```
 
+   If LangChain, LangGraph or the Vercel AI SDK makes your model calls, one line
+   records them all: see [LangChain](sdk/python#langchain-and-langgraph) for
+   Python, the [AI SDK](sdk/typescript#vercel-ai-sdk) and
+   [LangChain](sdk/typescript#langchain-and-langgraph) for TypeScript, and two
+   [examples](examples) that run without a model key.
+
    Any other language can post to the
    [ingest API](docs/api/ingest.md), and apps already instrumented with
    OpenTelemetry can point their OTLP exporter at `/v1/traces`, or at port 4317
@@ -281,7 +287,7 @@ tests/      unit tests, Testcontainers integration tests and the k6 load test
 sdk/        the Python, TypeScript and .NET SDKs
 web/        the Next.js dashboard, the landing page and the static demo
 deploy/     Docker Compose files
-examples/   the traffic simulator
+examples/   the traffic simulator, and agents on LangGraph and the Vercel AI SDK
 docs/       architecture, threat model, operations, API references and decision records
 ```
 
