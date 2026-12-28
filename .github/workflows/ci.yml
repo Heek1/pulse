@@ -164,6 +164,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: make start runs a release, and never builds one
+        run: |
+          make --dry-run start FAKE_GITHUB=1 | grep -F -- '-f deploy/docker-compose.fake-github.yml up --pull always --no-build'
+          # Every service of ours names the image a release publishes.
+          images=$(PULSE_VERSION=1.2.3 docker compose config --format json | jq -r '[.services[] | select(.build) | .image] | unique | join(" ")')
+          test "$images" = "ghcr.io/heek1/pulse-api:1.2.3 ghcr.io/heek1/pulse-web:1.2.3 ghcr.io/heek1/pulse-worker:1.2.3"
+
       - name: make up FAKE_GITHUB=1 adds the fake GitHub to the stack
         run: |
           make --dry-run up FAKE_GITHUB=1 | grep -F -- '-f deploy/docker-compose.yml -f deploy/docker-compose.fake-github.yml'
