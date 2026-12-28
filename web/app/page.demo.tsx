@@ -29,7 +29,7 @@ pulse.init(api_key="pk_...")
 client = pulse.wrap(OpenAI())`;
 
 const RUN = `git clone ${REPOSITORY_URL}.git && cd pulse
-docker compose up -d --build`;
+docker compose up -d --no-build`;
 
 const SECURITY = [
   {
