@@ -57,7 +57,10 @@ _PROVIDERS = {
     "google_vertexai": "google",
     "google_anthropic_vertex": "anthropic",
     "mistralai": "mistral",
+    "x-ai": "xai",
 }
+# These sell other providers' models, named like "openai/gpt-5".
+_RESELLERS = {"gateway", "openrouter"}
 _PARAMETERS = {
     "temperature": "gen_ai.request.temperature",
     "top_p": "gen_ai.request.top_p",
@@ -425,14 +428,25 @@ def _start_call(
     model = described.get("ls_model_name") or parameters.get("model") or parameters.get("model_name")
     name = f"{operation} {model}" if model else operation
     span = _start(run_id, _find(parent_run_id), name=name, kind="llm", asked=asked, tags=tags, metadata=metadata)
-    span.model = str(model) if model else None
-    provider = described.get("ls_provider")
-    if provider:
-        span.provider = _PROVIDERS.get(str(provider).lower(), str(provider).lower())
+    _identify(span, described.get("ls_provider"), model)
     for key, attribute in _PARAMETERS.items():
         value = parameters.get(key)
         if isinstance(value, int | float) and not isinstance(value, bool):
             span.set_attribute(attribute, value)
+
+
+def _identify(span: Span, provider: Any, model: Any) -> None:
+    """Names a call's provider and model as the price list does."""
+    name = _PROVIDERS.get(str(provider).lower(), str(provider).lower()) if provider else None
+    known = str(model).removeprefix("models/") if model else ""
+    owner, slash, alone = known.partition("/")
+    owner = _PROVIDERS.get(owner, owner) if slash else ""
+    if name in _RESELLERS and owner:
+        name = owner
+    if owner and owner == name:
+        known = alone
+    span.model = known or span.model
+    span.provider = name or span.provider
 
 
 def _first_token(run_id: UUID) -> None:
@@ -459,7 +473,7 @@ def _read_response(span: Span, response: Any) -> None:
     about = get(messages[0], "response_metadata") if messages else None
     model = get(about, "model_name") or get(about, "model") or get(response, "llm_output", "model_name")
     if isinstance(model, str) and model:
-        span.model = model.removeprefix("models/")
+        _identify(span, span.provider, model)
     reason = get(about, "finish_reason") or get(about, "stop_reason")
     if isinstance(reason, str):
         span.set_attribute("gen_ai.response.finish_reasons", reason)
