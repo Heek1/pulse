@@ -282,6 +282,15 @@ test("a problem in Pulse never reaches the call", async () => {
   expect(log.warnings.join()).toContain("could not record a step of the AI SDK");
 });
 
+test("a gateway's response can name the model with its owner or alone", () => {
+  const span = new Span("0".repeat(32), "0".repeat(16), null, "llm", "chat", 0, true, true);
+  identify(span, "gateway", "mistralai/mistral-large");
+  identify(span, "gateway", "mistral-large-2512");
+  expect([span.provider, span.model]).toEqual(["mistral", "mistral-large-2512"]);
+  identify(span, span.provider, "mistralai/mistral-large-2512"); // LangChain names only the model at the end
+  expect([span.provider, span.model]).toEqual(["mistral", "mistral-large-2512"]);
+});
+
 test.each([
   ["openai.chat", "gpt-5", "openai", "gpt-5"],
   ["azure.responses", "gpt-5", "openai", "gpt-5"],
@@ -290,6 +299,8 @@ test.each([
   ["vertex.anthropic.messages", "claude-sonnet-5", "anthropic", "claude-sonnet-5"],
   ["gateway", "openai/gpt-5", "openai", "gpt-5"],
   ["openrouter.chat", "anthropic/claude-sonnet-5", "anthropic", "claude-sonnet-5"],
+  ["openrouter", "mistralai/mistral-large", "mistral", "mistral-large"],
+  ["gateway", "gpt-5", "gateway", "gpt-5"],
   ["huggingface", "meta-llama/Llama-4", "huggingface", "meta-llama/Llama-4"],
   [undefined, undefined, null, null],
 ])("%s with %s is %s's %s", (provider, id, expectedProvider, expectedModel) => {
