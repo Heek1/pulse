@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Pulse.Core.Errors;
 using Pulse.Core.Ingest;
 using Pulse.Core.Metrics;
 using Pulse.Data.Ingest;
@@ -205,6 +206,16 @@ public sealed class SpanBatchWriterTests(InfrastructureFixture infrastructure) :
         await Writer.WriteAsync([Envelope([spans[1] with { SpanId = 12 }])], Ct);
         await Writer.WriteAsync([Envelope([spans[1] with { SpanId = 13, Attributes = null }])], Ct);
         (await ScalarAsync<int[]>("SELECT pulse_sum_histograms(first_token_histogram) FROM rollups_minute"))[LatencyHistogram.BucketOf(300)].ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AFailedSpan_IsStoredWithWhatTellsItsErrorApart()
+    {
+        await Writer.WriteAsync([Envelope(AgentTrace())], Ct);
+
+        (await ScalarAsync<long>("SELECT count(*) FROM spans WHERE error_fingerprint IS NOT NULL")).ShouldBe(1);
+        (await ScalarAsync<Guid>("SELECT error_fingerprint FROM spans WHERE span_id = 3"))
+            .ShouldBe(ErrorFingerprint.Of(SpanKind.Llm, "chat.completions", "rate limited"));
     }
 
     [Fact]

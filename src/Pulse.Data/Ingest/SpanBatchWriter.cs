@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
+using Pulse.Core.Errors;
 using Pulse.Core.Evals;
 using Pulse.Core.Ingest;
 using Pulse.Core.Metrics;
@@ -39,7 +40,7 @@ public sealed partial class SpanBatchWriter(
     private const string SpanColumns =
         "project_id, retention_days, day, trace_id, span_id, parent_span_id, kind, name, started_at, ended_at, " +
         "duration_ms, status, error_message, provider, model, input_tokens, output_tokens, cost_usd, input, output, attributes, " +
-        "cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version, first_token_ms";
+        "cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version, first_token_ms, error_fingerprint";
 
     public async Task<SpanWriteResult> WriteAsync(IReadOnlyList<IngestEnvelope> envelopes, CancellationToken cancellationToken)
     {
@@ -83,7 +84,8 @@ public sealed partial class SpanBatchWriter(
                     : null;
                 // And the prompt the call ran with (docs/decisions/0048); a malformed one is left out.
                 rows.Add(new SpanRow(
-                    key, span, price?.Cost, cache, cache.IsEmpty ? null : price?.CacheSaved, PromptRef.From(span.Attributes), firstToken));
+                    key, span, price?.Cost, cache, cache.IsEmpty ? null : price?.CacheSaved, PromptRef.From(span.Attributes), firstToken,
+                    span.Status == SpanStatus.Error ? ErrorFingerprint.Of(span.Kind, span.Name, span.ErrorMessage) : null));
                 if (span.Trace is { } trace)
                 {
                     traceInfo[key] = traceInfo.TryGetValue(key, out var known) ? known.Merge(trace, span.EndedAt) : TraceInfo.From(trace, span.EndedAt);
@@ -123,7 +125,7 @@ public sealed partial class SpanBatchWriter(
     {
         await using var importer = await connection.BeginBinaryImportAsync(
             $"COPY {StagingTable} ({SpanColumns}) FROM STDIN (FORMAT BINARY)", cancellationToken);
-        foreach (var (key, span, cost, cache, saved, prompt, firstToken) in rows)
+        foreach (var (key, span, cost, cache, saved, prompt, firstToken, error) in rows)
         {
             await importer.StartRowAsync(cancellationToken);
             await importer.WriteAsync(key.ProjectId, NpgsqlDbType.Uuid, cancellationToken);
@@ -153,6 +155,7 @@ public sealed partial class SpanBatchWriter(
             await WriteNullableAsync(importer, prompt?.Name, NpgsqlDbType.Text, cancellationToken);
             await WriteNullableAsync(importer, prompt?.Version, NpgsqlDbType.Text, cancellationToken);
             await WriteNullableAsync(importer, firstToken, NpgsqlDbType.Double, cancellationToken);
+            await WriteNullableAsync(importer, error, NpgsqlDbType.Uuid, cancellationToken);
         }
 
         await importer.CompleteAsync(cancellationToken);
@@ -609,7 +612,7 @@ public sealed partial class SpanBatchWriter(
 
     private sealed record QueuedCall(StoredSpan Span, Guid EvaluatorId);
 
-    private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved, PromptRef? Prompt, double? FirstTokenMs);
+    private sealed record SpanRow(TraceKey Key, IngestSpan Span, decimal? Cost, CacheUsage Cache, decimal? CacheSaved, PromptRef? Prompt, double? FirstTokenMs, Guid? Error);
 
     /// <summary>Trace-level fields gathered from a batch; the latest-ending span wins.</summary>
     private sealed record TraceInfo(string? Name, string? UserRef, string? SessionRef, IReadOnlyList<string> Tags, string? Metadata, DateTimeOffset SeenAt)
