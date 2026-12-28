@@ -10,8 +10,8 @@ publishing, so there are no registry tokens to create or store
 workflow only stages a release: it goes live when a maintainer approves it
 with 2FA ([decision 0040](decisions/0040-staged-npm-releases.md)).
 
-Pulse itself is released as a tag and its notes on GitHub, because everyone
-builds it from the source: see [the last section](#releasing-pulse-itself).
+Pulse itself is released as a tag, its notes and its container images on
+GitHub: see [the last section](#releasing-pulse-itself).
 
 ## One-time setup
 
@@ -146,3 +146,16 @@ version nuget.org already has.
    git tag v1.1.0 && git push origin v1.1.0
    gh release create v1.1.0 --verify-tag --title "Pulse v1.1.0" --notes-file notes.md
    ```
+4. The tag also starts
+   [`publish-images.yml`](../.github/workflows/publish-images.yml), which builds
+   the three container images, starts them and publishes them to
+   `ghcr.io/heek1`
+   ([decision 0053](decisions/0053-container-images.md)). Check one as a
+   visitor would, signed out:
+   ```bash
+   docker logout ghcr.io
+   docker pull ghcr.io/heek1/pulse-api:latest
+   gh attestation verify oci://ghcr.io/heek1/pulse-api:latest --repo Heek1/pulse
+   ```
+   To publish images for a tag that has none, run the workflow by hand:
+   `gh workflow run publish-images.yml -f tag=v1.1.0`.
