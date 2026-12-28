@@ -41,6 +41,7 @@ const PROVIDERS: Readonly<Record<string, string>> = {
   google_vertexai: "google",
   vertex: "google",
   mistralai: "mistral",
+  "x-ai": "xai",
 };
 // These sell other providers' models, named like "openai/gpt-5".
 const RESELLERS = new Set(["gateway", "openrouter"]);
@@ -51,15 +52,20 @@ const RESELLERS = new Set(["gateway", "openrouter"]);
  */
 export function identify(span: Span, provider: unknown, model: unknown): void {
   const parts = typeof provider === "string" ? provider.toLowerCase().split(".") : [];
-  let name = parts.includes("anthropic") ? "anthropic" : (parts[0] ?? "");
+  const known = (owner: string): string => PROVIDERS[owner] ?? owner;
+  let name = known(parts.includes("anthropic") ? "anthropic" : (parts[0] ?? ""));
   let id = typeof model === "string" ? model.replace(/^models\//, "") : "";
-  const slash = id.indexOf("/");
-  if (RESELLERS.has(name) && slash > 0) {
-    name = id.slice(0, slash);
-    id = id.slice(slash + 1);
+  const owner = known(id.slice(0, Math.max(id.indexOf("/"), 0)));
+  if (RESELLERS.has(name)) {
+    // The response can name the model alone; whose it is was in the request.
+    name = owner || span.provider || name;
   }
 
-  span.provider = PROVIDERS[name] ?? (name || span.provider);
+  if (owner !== "" && owner === name) {
+    id = id.slice(id.indexOf("/") + 1);
+  }
+
+  span.provider = name || span.provider;
   span.model = id || span.model;
 }
 
