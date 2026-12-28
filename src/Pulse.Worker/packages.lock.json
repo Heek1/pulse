@@ -68,7 +68,7 @@
       "pulse.data": {
         "type": "Project",
         "dependencies": {
-          "Anthropic": "[13.23.0, )",
+          "Anthropic": "[13.25.0, )",
           "EFCore.NamingConventions": "[10.0.1, )",
           "Konscious.Security.Cryptography.Argon2": "[1.3.1, )",
           "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[10.0.16, )",
@@ -89,9 +89,9 @@
       },
       "Anthropic": {
         "type": "CentralTransitive",
-        "requested": "[13.23.0, )",
-        "resolved": "13.23.0",
-        "contentHash": "0zwBBvF/v3C/2mAQPYt1fJIgUc2CMAaDbztCKqg2flL0JFqeOMOiXFtwhDxQlchiICNiIqGW+P4vHrynAqlENQ==",
+        "requested": "[13.25.0, )",
+        "resolved": "13.25.0",
+        "contentHash": "Yev2OyKE2XROXyEjzpJreXgxS4q1rV13nx8lsKVwdPUqdTZyiQsz57qbDxtoc8UA/1bNY0/sIV+6LHu3iEOtMA==",
         "dependencies": {
           "Microsoft.Extensions.AI.Abstractions": "10.5.1"
         }
