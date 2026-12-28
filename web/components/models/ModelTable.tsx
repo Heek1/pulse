@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Table } from "@/components/ui/Page";
 import type { CallStats, ModelSeries } from "@/lib/api/types";
+import { errorsHref } from "@/lib/errors";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
 import { errorRate, formatPercent, niceTicks } from "@/lib/metrics";
 import { modelColor } from "@/lib/modelColor";
@@ -35,7 +36,7 @@ function LatencyRange({ p50, p95, top, color }: { p50: number; p95: number; top:
 /**
  * Every model of the window, costliest first: calls, errors, tokens, its share
  * of the cost, its latency and how fast its streamed answers start. A model's
- * name opens its traces.
+ * name opens its traces, and its error count what went wrong.
  */
 export function ModelTable({ projectId, models, totals, range, stale = false }: ModelTableProps) {
   // A project that never streams has no first tokens to compare.
@@ -85,7 +86,14 @@ export function ModelTable({ projectId, models, totals, range, stale = false }: 
                   {m.totals.errors > 0 ? (
                     <span className={styles.errors}>
                       <span className={styles.errorDot} aria-hidden="true" />
-                      {formatCount(m.totals.errors)}
+                      <Link
+                        className={styles.errorCount}
+                        href={errorsHref(projectId, { range, model: m.model })}
+                        title={`The errors of ${m.model}`}
+                        prefetch={false}
+                      >
+                        {formatCount(m.totals.errors)}
+                      </Link>
                       <span className="muted"> ({formatPercent(errorRate(m.totals))})</span>
                     </span>
                   ) : (
