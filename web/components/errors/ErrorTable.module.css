@@ -1,0 +1,79 @@
+/* Takes the room the numbers leave; a message can be any length. */
+.error {
+  width: 100%;
+  min-width: 260px;
+  max-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  white-space: normal;
+}
+
+.title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.where {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.step {
+  color: var(--text);
+}
+
+.models {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ago {
+  display: none;
+}
+
+.trend {
+  display: block;
+}
+
+.bar {
+  fill: var(--error);
+}
+
+.none {
+  fill: var(--line-strong);
+}
+
+@media (max-width: 720px) {
+  .error {
+    min-width: 0;
+  }
+
+  .where {
+    flex-wrap: wrap;
+    gap: 4px var(--space-2);
+  }
+
+  .ago {
+    display: inline;
+  }
+}

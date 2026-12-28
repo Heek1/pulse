@@ -18,7 +18,7 @@ import { contentToText, isEmptyContent } from "@/lib/content";
 import { evalsBySpan } from "@/lib/evals";
 import { formatCost, formatCount, formatDateTime, formatDuration, shortId } from "@/lib/format";
 import { sessionHref } from "@/lib/sessions";
-import { isSessionHref, listHrefFor, tracesHref } from "@/lib/traceFilters";
+import { listHrefFor, listNameOf, tracesHref } from "@/lib/traceFilters";
 import { useHotkeys } from "@/lib/useHotkeys";
 import { useQuery } from "@/lib/useQuery";
 import { timeline } from "@/lib/waterfall";
@@ -26,7 +26,7 @@ import styles from "./TraceView.module.css";
 
 const noSubscription = () => () => {};
 
-/** The list or session the trace was opened from (filters included), read only in the browser. */
+/** The list, session or error the trace was opened from (filters included), read only in the browser. */
 function useBackHref(projectId: string): string {
   return useSyncExternalStore(
     noSubscription,
@@ -92,7 +92,7 @@ export function TraceView({ traceId }: { traceId: string }) {
       <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
         <path d="M7.5 3 4.5 6l3 3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      {isSessionHref(backHref) ? "Session" : "Traces"}
+      {listNameOf(backHref)}
     </Link>
   );
 

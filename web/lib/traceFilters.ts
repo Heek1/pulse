@@ -189,7 +189,7 @@ export function tracesHref(projectId: string, filters: Partial<TraceFilters> = {
 
 const LIST_KEY = "pulse:traces-list";
 
-/** Remembers the list or session a trace was opened from, filters included, for the way back. */
+/** Remembers the list, session or error a trace was opened from, filters included, for the way back. */
 export function rememberListHref(href: string): void {
   try {
     sessionStorage.setItem(LIST_KEY, href);
@@ -198,18 +198,21 @@ export function rememberListHref(href: string): void {
   }
 }
 
-/** Whether a trace was opened from a session's conversation rather than from the traces list. */
-export function isSessionHref(href: string): boolean {
-  return /^\/projects\/[^/]+\/sessions\?/.test(href);
+/** What a trace was opened from, in a word for the way back: a session's conversation, an error, or the traces list. */
+export function listNameOf(href: string): "Session" | "Error" | "Traces" {
+  const page = /^\/projects\/[^/]+\/(sessions|errors)\?/.exec(href)?.[1];
+  return page === "sessions" ? "Session" : page === "errors" ? "Error" : "Traces";
 }
 
-/** The list or session a trace of this project was opened from, or the plain list. */
+/** The list, session or error a trace of this project was opened from, or the plain list. */
 export function listHrefFor(projectId: string): string {
   const plain = tracesHref(projectId);
-  const sessions = `/projects/${encodeURIComponent(projectId)}/sessions?`;
+  const others = ["sessions", "errors"].map((page) => `/projects/${encodeURIComponent(projectId)}/${page}?`);
   try {
     const saved = sessionStorage.getItem(LIST_KEY);
-    return saved !== null && (saved === plain || saved.startsWith(`${plain}?`) || saved.startsWith(sessions)) ? saved : plain;
+    return saved !== null && (saved === plain || saved.startsWith(`${plain}?`) || others.some((page) => saved.startsWith(page)))
+      ? saved
+      : plain;
   } catch {
     return plain;
   }
