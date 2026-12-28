@@ -159,6 +159,10 @@ public sealed class ErrorApiTests(InfrastructureFixture infrastructure) : IAsync
                 (first[0].TraceId.ToString("N"), "0000000000000002", "No order 1042", "gpt-4.1", "answer_ticket", "ana"),
             ]);
 
+        // Each trace names the error at the step where it started.
+        var trace = await octocat.GetJsonAsync($"/v1/projects/{projectId}/traces/{second[0].TraceId:N}", Ct);
+        trace.GetProperty("spans").EnumerateArray().Select(s => Text(s, "errorId")).ShouldBe([null, id]);
+
         // Not in this window, and not an id at all.
         var from = Uri.EscapeDataString(Now.AddMinutes(-3).ToString("O"));
         await ShouldBeProblemAsync(await octocat.GetAsync($"/v1/projects/{projectId}/errors/{id}?from={from}", Ct), HttpStatusCode.NotFound, "not_found");

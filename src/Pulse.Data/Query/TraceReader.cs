@@ -62,7 +62,8 @@ public sealed record SpanSummary(
     decimal? CacheSavedUsd = null,
     string? PromptName = null,
     string? PromptVersion = null,
-    double? FirstTokenMs = null);
+    double? FirstTokenMs = null,
+    Guid? Error = null);
 
 /// <summary>A trace with its spans in waterfall order.</summary>
 public sealed record TraceDetail(TraceSummary Trace, JsonElement? Metadata, IReadOnlyList<Placed<SpanSummary>> Spans, bool Truncated);
@@ -262,7 +263,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             SELECT span_id, parent_span_id, kind, name, started_at, ended_at, duration_ms, status, error_message,
                    provider, model, input_tokens, output_tokens, cost_usd,
                    attributes ->> @guardAction, attributes ->> @guardReason, attributes ->> @guardPeriod, attributes ->> @guardModel,
-                   cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version, first_token_ms
+                   cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version, first_token_ms, error_fingerprint
             FROM spans
             WHERE project_id = @project AND trace_id = @trace AND day = ANY(@days) AND retention_days = ANY(@retentions)
             ORDER BY started_at, span_id
@@ -292,6 +293,10 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         {
             spans.RemoveAt(MaxSpans);
         }
+
+        // A step that failed because one inside it did is not where its error started (docs/decisions/0055).
+        var explained = spans.Where(s => s.Error is not null && s.ParentSpanId is not null).Select(s => s.ParentSpanId!.Value).ToHashSet();
+        spans = [.. spans.Select(s => s.Error is not null && explained.Contains(s.SpanId) ? s with { Error = null } : s)];
 
         var models = spans.Where(s => s.Model is not null).Select(s => s.Model!).Distinct().Order(StringComparer.Ordinal).ToList();
         var trace = Combine([.. rows.Select(r => r.Summary)]) with { Models = models };
@@ -499,7 +504,8 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         reader.IsDBNull(20) ? null : reader.GetDecimal(20),
         Text(reader, 21),
         Text(reader, 22),
-        reader.IsDBNull(23) ? null : reader.GetDouble(23));
+        reader.IsDBNull(23) ? null : reader.GetDouble(23),
+        reader.IsDBNull(24) ? null : reader.GetGuid(24));
 
     private static string? Text(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
