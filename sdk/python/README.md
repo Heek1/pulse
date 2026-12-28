@@ -83,7 +83,7 @@ For any other call, a `with pulse.span("...", kind="llm") as span:` block with
 
 ## LangChain and LangGraph
 
-One line records everything LangChain runs in the process:
+One line records everything LangChain runs in the process (since 0.5.0):
 
 ```python
 import pulse
