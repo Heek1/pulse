@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -16,6 +17,7 @@ KINDS: frozenset[str] = frozenset({"llm", "tool", "retrieval", "chain", "agent"}
 
 _MAX_ERROR_MESSAGE = 4096
 _MAX_DURATION = timedelta(hours=24)
+_order = itertools.count()
 
 
 @dataclass(slots=True)
@@ -53,6 +55,8 @@ class Span:
     attributes: dict[str, Any] = field(default_factory=dict)
     trace: TraceInfo | None = None
     privacy: Masker | None = field(default=None, repr=False)
+    order: int = field(default_factory=_order.__next__, repr=False)
+    """Spans in the order they started, which a clock cannot always tell. Not sent."""
 
     def set_attribute(self, key: str, value: str | int | float | bool | None) -> None:
         """Attaches a small value; text is masked by Privacy Shield like captured content."""
