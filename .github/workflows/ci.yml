@@ -433,6 +433,9 @@ jobs:
       - name: Type-check (strict, sources and tests)
         run: npm run typecheck
 
+      - name: Type-check the AI SDK example against these sources
+        run: npx tsc -p ../../examples/ai-sdk/tsconfig.json
+
       - name: Test
         run: npm test
 
