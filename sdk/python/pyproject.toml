@@ -57,6 +57,7 @@ ignore = ["PLR0913", "PLR2004", "ANN401"]
 [tool.ruff.lint.per-file-ignores]
 # Callback signatures are LangChain's.
 "src/pulse/langchain.py" = ["ARG002"]
+"tests/test_langchain_real.py" = ["E402"]
 "tests/**" = ["S101", "ANN", "PLR2004", "ARG", "S105", "S106", "PLR0915", "BLE001"]
 
 [tool.mypy]
@@ -64,6 +65,7 @@ strict = true
 python_version = "3.11"
 warn_unreachable = true
 files = ["src", "tests"]
+exclude = ["tests/test_langchain_real\\.py"] # needs LangChain, which is not a test dependency
 
 [[tool.mypy.overrides]]
 module = ["langchain_core.*"]

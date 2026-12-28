@@ -71,6 +71,9 @@ GitHub: see [the last section](#releasing-pulse-itself).
    - Python: `sdk/python/pyproject.toml` and `src/pulse/_version.py`.
    - TypeScript: `sdk/typescript/package.json` (run `npm install --package-lock-only`) and `src/version.ts`.
    - .NET: `<Version>` in `sdk/dotnet/src/Pulse.Llm/Pulse.Llm.csproj`.
+   For Python, also run `tests/test_langchain_real.py` in a scratch environment
+   with the newest `langchain-core` and `langgraph`: CI cannot install them
+   (decision 0056).
 2. After it is merged, tag `main` and push the tag:
    ```bash
    git tag python-sdk/v0.2.0 && git push origin python-sdk/v0.2.0
