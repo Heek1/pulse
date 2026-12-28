@@ -325,3 +325,24 @@ def test_runs_that_never_end_are_forgotten(transport: FakeTransport, monkeypatch
         HANDLER.on_tool_end("done", run_id=run_id)
     assert len(sent(transport)) == 3
     assert not pulse.langchain._runs
+
+
+@pytest.mark.parametrize(
+    ("provider", "asked", "answered", "expected"),
+    [
+        ("openrouter", "openai/gpt-5", "openai/gpt-5-2026-08-07", ("openai", "gpt-5-2026-08-07")),
+        ("openrouter", "mistralai/mistral-large", "mistralai/mistral-large", ("mistral", "mistral-large")),
+        ("openrouter", "openai/gpt-5", "gpt-5", ("openai", "gpt-5")),
+        ("huggingface", "meta-llama/Llama-4", "meta-llama/Llama-4", ("huggingface", "meta-llama/Llama-4")),
+        ("google_genai", "models/gemini-3-pro", "gemini-3-pro", ("google", "gemini-3-pro")),
+    ],
+)
+def test_a_model_belongs_to_its_maker_whoever_sells_it(
+    transport: FakeTransport, provider: str, asked: str, answered: str, expected: tuple[str, str]
+) -> None:
+    metadata = {"ls_provider": provider, "ls_model_name": asked}
+    with fake.run(HANDLER, "chat_model", [[human("Hi")]], metadata=metadata) as call:
+        call.answer = result(fake.BaseMessage("ai", "Hello", response_metadata={"model_name": answered}))
+
+    span = sent(transport)[0]
+    assert (span["provider"], span["model"]) == expected
