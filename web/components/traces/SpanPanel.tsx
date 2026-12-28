@@ -10,6 +10,7 @@ import { Badge, ErrorState, Notice, Skeleton } from "@/components/ui/States";
 import type { Span, SpanEval } from "@/lib/api/types";
 import { describeGuard } from "@/lib/budget";
 import { asMessages, contentToText, isEmptyContent } from "@/lib/content";
+import { errorsHref, rangeSince } from "@/lib/errors";
 import { checksText } from "@/lib/evals";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
 import { cacheSavingText, cacheTokensText, cacheUse } from "@/lib/promptCache";
@@ -123,6 +124,7 @@ export function SpanPanel({ projectId, traceId, at, span, checks, traceStartMs, 
   const saving = cache && cacheSavingText(cache);
   const owner = useCurrentProject()?.organization.role === "owner";
   const [replaying, setReplaying] = useState(false);
+  const [openedAt] = useState(() => Date.now());
 
   // A new span starts at the top of the panel; on narrow screens, where the panel
   // sits under the waterfall, the page scrolls to it.
@@ -149,7 +151,19 @@ export function SpanPanel({ projectId, traceId, at, span, checks, traceStartMs, 
         </button>
       </div>
 
-      {span.status === "error" && <Notice tone="error">{span.errorMessage ?? "This step failed without a message."}</Notice>}
+      {span.status === "error" && (
+        <Notice tone="error">
+          {span.errorMessage ?? "This step failed without a message."}
+          {span.errorId && (
+            <>
+              {" "}
+              <Link href={errorsHref(projectId, { error: span.errorId, range: rangeSince(span.startedAt, openedAt) })}>
+                How often this happens
+              </Link>
+            </>
+          )}
+        </Notice>
+      )}
       {span.guard && <Notice tone={span.guard.action === "block" ? "error" : "warn"}>{describeGuard(span.guard, span.model)}</Notice>}
 
       <dl className={styles.facts}>

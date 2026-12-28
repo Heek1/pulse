@@ -67,6 +67,17 @@ tbody tr:hover > th.modelCell {
   background: var(--error);
 }
 
+.errorCount {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.errorCount:hover {
+  text-decoration-color: currentColor;
+}
+
 .cost {
   display: inline-flex;
   align-items: center;
