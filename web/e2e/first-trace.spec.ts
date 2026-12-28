@@ -346,6 +346,7 @@ test("sign in, create a key, send a trace and see it", async ({ page, request })
   });
 
   await test.step("an owner deletes a project by typing its slug", async () => {
+    await project.getByRole("link", { name: "Alerts" }).click();
     await page.getByRole("link", { name: "audit log of hubot" }).click();
     await page.getByRole("button", { name: "New project" }).click();
     const create = page.getByRole("dialog", { name: "New project" });
