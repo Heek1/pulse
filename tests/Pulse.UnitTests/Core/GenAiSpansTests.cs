@@ -127,6 +127,23 @@ public sealed class GenAiSpansTests
     public void Operation_PicksTheKind(string operation, string kind) =>
         Map(Span(ChildId, RootId, ("gen_ai.operation.name", operation))).Kind.ShouldBe(kind);
 
+    /// <summary>An agent's span carries the sum of its calls; counting it too would double the trace.</summary>
+    [Fact]
+    public void AgentSpan_KeepsItsUsageAsAttributes_NotAsTokens()
+    {
+        var request = Map(Span(ChildId, RootId,
+            ("gen_ai.operation.name", "invoke_agent"),
+            ("gen_ai.provider.name", "openai"),
+            ("gen_ai.request.model", "gpt-4.1"),
+            ("gen_ai.usage.input_tokens", 1200L),
+            ("gen_ai.usage.output_tokens", 340L)));
+
+        request.Kind.ShouldBe("agent");
+        request.InputTokens.ShouldBeNull();
+        request.OutputTokens.ShouldBeNull();
+        Keys(request.Attributes).ShouldContain("gen_ai.usage.input_tokens");
+    }
+
     [Fact]
     public void Kind_FallsBackOnOtherHints()
     {

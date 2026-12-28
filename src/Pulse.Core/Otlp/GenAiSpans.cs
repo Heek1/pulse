@@ -58,6 +58,10 @@ public static class GenAiSpans
         var (input, output) = Content(kind, attributes, span.Events);
         var failed = span.StatusCode == OtlpTraces.StatusError;
 
+        // Only model calls are counted and priced. An agent's span repeats what the calls
+        // under it used, so counting both would double the trace's tokens and cost.
+        var called = kind == SpanKind.Llm;
+
         return new SpanRequest
         {
             TraceId = span.TraceId,
@@ -71,8 +75,8 @@ public static class GenAiSpans
             ErrorMessage = failed ? ErrorMessage(span, attributes) : null,
             Provider = provider,
             Model = model,
-            InputTokens = Tokens(attributes, "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens"),
-            OutputTokens = Tokens(attributes, "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens"),
+            InputTokens = called ? Tokens(attributes, "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens") : null,
+            OutputTokens = called ? Tokens(attributes, "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens") : null,
             Input = Element(input),
             Output = Element(output),
             Attributes = Element(Remaining(span, attributes)),
