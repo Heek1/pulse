@@ -387,6 +387,8 @@ export interface Span {
   cacheReadTokens?: number | null;
   cacheWriteTokens?: number | null;
   cacheSavedUsd?: number | null;
+  /** How long a streamed call took to its first token; null when it did not stream (docs/decisions/0054). */
+  firstTokenMs?: number | null;
   /** What Budget Guard did to this call, as the SDK recorded it; null when it did nothing. */
   guard: SpanGuard | null;
   /** The prompt the call was made with (docs/decisions/0048); absent from APIs older than it. */
@@ -453,6 +455,10 @@ export interface CallStats {
   avgMs: number | null;
   p50Ms: number | null;
   p95Ms: number | null;
+  /** The calls that streamed, and how long they took to their first token; absent from APIs older than decision 0054. */
+  streamedCalls?: number;
+  firstTokenP50Ms?: number | null;
+  firstTokenP95Ms?: number | null;
 }
 
 export interface MetricsPoint {

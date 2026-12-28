@@ -635,6 +635,20 @@ describe("model metrics", () => {
     expect(defaultInterval(92 * DAY_MS)).toBe("1d");
   });
 
+  it("tells how long streamed calls took to their first token", async () => {
+    const metrics = await api.modelMetrics(P, { from: iso(NOW - 6 * HOUR_MS), to: iso(NOW) });
+    const { calls, streamedCalls = 0, firstTokenP50Ms, firstTokenP95Ms, p50Ms } = metrics.totals;
+
+    expect(streamedCalls).toBeGreaterThan(0);
+    expect(streamedCalls).toBeLessThan(calls);
+    expect(metrics.models.reduce((sum, m) => sum + (m.totals.streamedCalls ?? 0), 0)).toBe(streamedCalls);
+    expect(firstTokenP50Ms!).toBeLessThan(p50Ms!);
+    expect(firstTokenP95Ms!).toBeGreaterThan(firstTokenP50Ms!);
+    // This model only ranks titles, and nobody waits to read that.
+    const quiet = metrics.models.find((m) => m.model === "gpt-5-nano")!.totals;
+    expect([quiet.streamedCalls, quiet.firstTokenP50Ms, quiet.firstTokenP95Ms]).toEqual([0, null, null]);
+  });
+
   it("adds up what the prompt cache read, wrote and saved", async () => {
     const metrics = await api.modelMetrics(P, { from: iso(NOW - HOUR_MS), to: iso(NOW) });
     const sum = (pick: (stats: CallStats) => number | undefined) => metrics.models.reduce((total, m) => total + (pick(m.totals) ?? 0), 0);
