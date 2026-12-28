@@ -19,6 +19,12 @@ import type {
   BudgetResponse,
   CallStats,
   DeadLetterPage,
+  ErrorDetail,
+  ErrorGroup,
+  ErrorList,
+  ErrorPoint,
+  ErrorQuery,
+  ErrorSort,
   EvalPreview,
   EvalPreviewCall,
   EvalResult,
@@ -64,6 +70,7 @@ import type {
   SessionTurnsQuery,
   Span,
   SpanContent,
+  SpanKind,
   SpanStatus,
   Trace,
   TraceDetail,
@@ -109,6 +116,7 @@ import { auditEntryView, buildDemoChain } from "./audit";
 import { evaluateBudget, historyStart } from "./budget";
 import { demoDeadLetters } from "./deadLetters";
 import { applies, DEMO_EVALUATORS, planResults, replyOf, ruleCheck, type Outcome } from "./evals";
+import { countsOf, ERROR_ORDERS, failuresOf, groupOf, newestFailure, searchFrom, stepErrorId, type Failure } from "./errors";
 import { isModelName, MAX_MODEL_LENGTH, MAX_SPAN_NAME_LENGTH, NO_REPLY, PREVIEW_CALLS, RECENT_DAYS, valueProblem } from "../evals";
 import { simulateSwap, type SwapUsage } from "./modelSwap";
 import { DEMO_PRICES, findPrice } from "./prices";
@@ -209,6 +217,21 @@ function windowOf(query: { from?: string; to?: string }, now: number, length = D
   }
 
   return { from, to };
+}
+
+/** The step of a series over the window: what was asked for, or the finest that fits. */
+function intervalOf(query: MetricsQuery, window: { from: number; to: number }): MetricsInterval {
+  const interval = query.interval ?? defaultInterval(window.to - window.from);
+  const step = INTERVAL_MS[interval];
+  if (step === undefined) {
+    invalid("interval", "Use 1m, 5m, 15m, 1h, 6h or 1d.");
+  }
+
+  if (Math.ceil((window.to - window.from) / step) > 500) {
+    invalid("interval", "That is more than 500 points; choose a longer interval or a shorter window.");
+  }
+
+  return interval;
 }
 
 /** A trace exists once it has ended, until the project's retention removes it. */
@@ -441,6 +464,22 @@ async function eachPlan(
   }
 }
 
+const SPAN_KINDS: readonly SpanKind[] = ["llm", "tool", "retrieval", "chain", "agent"];
+
+/** The trace a failure happened in. */
+const planOf = (failure: Failure): TracePlan => tracesInMinute(failure.minute)[failure.index]!;
+
+/** Failures per step of `stepMs`, only the steps that have any, oldest first. */
+function errorSeries(failures: readonly Failure[], stepMs: number): ErrorPoint[] {
+  const counts = new Map<number, number>();
+  for (const failure of failures) {
+    const at = Math.floor(failure.at / stepMs) * stepMs;
+    counts.set(at, (counts.get(at) ?? 0) + 1);
+  }
+
+  return [...counts].sort(([a], [b]) => a - b).map(([at, errors]) => ({ at: iso(at), errors }));
+}
+
 /** Longest or costliest first, then by trace id, as the API orders them. */
 function sortedBy(sort: "slowest" | "costliest"): (a: Trace, b: Trace) => number {
   const key = sort === "slowest" ? (t: Trace) => t.durationMs ?? -1 : (t: Trace) => t.costUsd;
@@ -497,6 +536,7 @@ function spansOf(plan: TracePlan): Span[] {
           ? null
           : { action: step.guard.action, reason: "exceeded", period: "day", requestedModel: step.guard.requestedModel },
       prompt: step.prompt === null ? null : { name: step.prompt.name, version: step.prompt.version },
+      errorId: stepErrorId(plan, index),
     });
     const order = children[index]!.sort((a, b) => plan.steps[a]!.offsetMs - plan.steps[b]!.offsetMs || a - b);
     for (const child of order) {
@@ -1471,6 +1511,9 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
   const ratedHours = new Map<number, Ratings & { comments: number }>();
   /** The sessions of each settled stretch, by its start. */
   const stretches = new Map<number, Stretch>();
+  // The failures of hours that can no longer change, and when each error was first seen.
+  const failureHours = new Map<number, Failure[]>();
+  const firstSeen = new Map<string, number>();
   // The alert firings of days whose incidents are over, evaluated once.
   const alertDays = new Map<number, AlertEvent[]>();
   // The evaluators' tallies and the judges' usage of days that are over.
@@ -1596,6 +1639,84 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
     return [...users.values()]
       .filter((u) => status === undefined || (u.errorTraces > 0) === (status === "error"))
       .map((u) => ({ ...u, costUsd: round(u.costUsd, 8) }));
+  }
+
+  /** The failures of the traces that started in one hour, in no order. */
+  async function failuresInHour(start: number, now: number, tick: () => Promise<void>): Promise<Failure[]> {
+    const cached = failureHours.get(start);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const failures: Failure[] = [];
+    await eachPlan(start, start + HOUR_MS, now, tick, (plan) => failures.push(...failuresOf(plan)));
+    if (start + HOUR_MS + 10 * MINUTE_MS <= now && start >= now - RETENTION_MS) {
+      failureHours.set(start, failures);
+    }
+
+    return failures;
+  }
+
+  /** The window's failures. A step can start a little after its trace, so traces from just before the window count too. */
+  async function failuresIn(window: { from: number; to: number }, now: number, tick: () => Promise<void>): Promise<Failure[]> {
+    const found: Failure[] = [];
+    const from = Math.max(window.from, now - RETENTION_MS);
+    const to = Math.min(window.to, now);
+    for (let start = Math.floor((from - 5 * MINUTE_MS) / HOUR_MS) * HOUR_MS; start < to; start += HOUR_MS) {
+      found.push(...(await failuresInHour(start, now, tick)).filter((f) => f.at >= from && f.at < to));
+    }
+
+    return found;
+  }
+
+  /** When an error first happened, over everything the demo keeps, and `upTo` at the latest. */
+  async function firstSeenAt(errorId: string, name: string, message: string | null, upTo: number, now: number, tick: () => Promise<void>) {
+    const oldest = now - RETENTION_MS;
+    const known = firstSeen.get(errorId);
+    if (known !== undefined && known >= oldest) {
+      return Math.min(known, upTo);
+    }
+
+    for (let start = Math.floor(searchFrom(name, message, oldest, now) / HOUR_MS) * HOUR_MS; start <= upTo; start += HOUR_MS) {
+      const times = (await failuresInHour(start, now, tick)).filter((f) => f.errorId === errorId && f.at >= oldest).map((f) => f.at);
+      if (times.length > 0) {
+        const first = Math.min(...times);
+        firstSeen.set(errorId, first);
+        return first;
+      }
+    }
+
+    return upTo;
+  }
+
+  /** The errors of a window by id, each with its failures there. */
+  async function errorsIn(
+    window: { from: number; to: number },
+    matches: (failure: Failure, plan: TracePlan) => boolean,
+    now: number,
+    tick: () => Promise<void>,
+  ): Promise<{ failures: Failure[]; groups: ErrorGroup[] }> {
+    const byId = new Map<string, Failure[]>();
+    const failures = (await failuresIn(window, now, tick)).filter((failure) => matches(failure, planOf(failure)));
+    for (const failure of failures) {
+      const same = byId.get(failure.errorId);
+      if (same === undefined) {
+        byId.set(failure.errorId, [failure]);
+      } else {
+        same.push(failure);
+      }
+    }
+
+    const knowsNew = window.from > now - RETENTION_MS;
+    const groups: ErrorGroup[] = [];
+    for (const [id, same] of byId) {
+      const sample = planOf(same[0]!).steps[same[0]!.step]!;
+      const earliest = same.reduce((min, failure) => Math.min(min, failure.at), Infinity);
+      const first = await firstSeenAt(id, sample.name, sample.errorMessage, earliest, now, tick);
+      groups.push(groupOf(same, window, first, knowsNew, planOf));
+    }
+
+    return { failures, groups };
   }
 
   /** Model calls per minute over the minutes [first, last]. */
@@ -2152,20 +2273,85 @@ export function createDemoApi(options: DemoOptions = {}): PulseApi {
       };
     },
 
+    async errors(projectId, query: ErrorQuery, signal): Promise<ErrorList> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const interval = intervalOf(query, window);
+      const kind = nonEmpty(query.kind);
+      if (kind !== undefined && !SPAN_KINDS.includes(kind as SpanKind)) {
+        invalid("kind", "Use llm, tool, retrieval, chain or agent.");
+      }
+
+      const sort = nonEmpty(query.sort) ?? "frequent";
+      if (!Object.hasOwn(ERROR_ORDERS, sort)) {
+        invalid("sort", "Use frequent, newest or recent.");
+      }
+
+      const limit = query.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        invalid("limit", "Use a whole number from 1 to 100.");
+      }
+
+      const model = nonEmpty(query.model);
+      const { failures, groups } = await errorsIn(
+        window,
+        (failure, plan) => (kind === undefined || plan.steps[failure.step]!.kind === kind) && (model === undefined || failure.model === model),
+        now,
+        slicer(signal),
+      );
+      return {
+        from: iso(window.from),
+        to: iso(window.to),
+        interval,
+        totals: {
+          ...countsOf(failures),
+          groups: groups.length,
+          newGroups: window.from > now - RETENTION_MS ? groups.filter((g) => g.isNew).length : null,
+        },
+        series: errorSeries(failures, INTERVAL_MS[interval]),
+        items: groups.sort(ERROR_ORDERS[sort as ErrorSort]).slice(0, limit),
+      };
+    },
+
+    async error(projectId, errorId, query: MetricsQuery, signal): Promise<ErrorDetail> {
+      const now = begin(signal);
+      checkProject(projectId);
+      const window = windowOf(query, now);
+      const interval = intervalOf(query, window);
+      const { failures, groups } = await errorsIn(window, (failure) => failure.errorId === errorId, now, slicer(signal));
+      const error = groups[0];
+      if (error === undefined) {
+        notFound("error");
+      }
+
+      return {
+        from: iso(window.from),
+        to: iso(window.to),
+        interval,
+        error,
+        series: errorSeries(failures, INTERVAL_MS[interval]),
+        occurrences: [...failures].sort(newestFailure).slice(0, 50).map((failure) => {
+          const plan = planOf(failure);
+          return {
+            traceId: traceIdOf(plan),
+            spanId: spanIdOf(plan, failure.step),
+            startedAt: iso(failure.at),
+            message: plan.steps[failure.step]!.errorMessage,
+            model: failure.model,
+            traceName: plan.name,
+            userRef: plan.userRef,
+          };
+        }),
+      };
+    },
+
     async modelMetrics(projectId, query: MetricsQuery, signal): Promise<ModelMetrics> {
       const now = begin(signal);
       checkProject(projectId);
       const window = windowOf(query, now);
-      const interval = query.interval ?? defaultInterval(window.to - window.from);
+      const interval = intervalOf(query, window);
       const intervalMs = INTERVAL_MS[interval];
-      if (intervalMs === undefined) {
-        invalid("interval", "Use 1m, 5m, 15m, 1h, 6h or 1d.");
-      }
-
-      if (Math.ceil((window.to - window.from) / intervalMs) > 500) {
-        invalid("interval", "That is more than 500 points; choose a longer interval or a shorter window.");
-      }
-
       const tick = slicer(signal);
       const oldest = now - RETENTION_MS;
       const from = Math.max(window.from, oldest);

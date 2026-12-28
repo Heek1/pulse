@@ -391,6 +391,49 @@ function incidentAt(minute: number, provider: string): Incident | undefined {
   );
 }
 
+/** A bug that a release brings each day, and the hotfix that ends it an hour or two later. */
+export interface Release {
+  startMinute: number;
+  endMinute: number;
+  /** The step that starts to fail. */
+  step: string;
+  /** The field its data no longer has. */
+  field: string;
+}
+
+const RELEASED_STEPS = ["rerank", "lookup_order", "vector_search", "check_order", "search_help_center"];
+const RELEASED_FIELDS = ["locale", "sku", "warehouse_id", "currency", "tax_code", "carrier", "updated_at", "score"];
+
+/**
+ * The release of a UTC day (counted from the epoch), out around lunchtime. No
+ * two days within the retention break the same field of the same step, so each
+ * brings an error nobody has seen before (docs/decisions/0055).
+ */
+export function releaseOn(day: number): Release {
+  const r = random(hash(day, 0x4e1));
+  const startMinute = day * 1440 + int(r, 12 * 60, 13 * 60);
+  return {
+    startMinute,
+    endMinute: startMinute + int(r, 50, 130),
+    step: RELEASED_STEPS[day % RELEASED_STEPS.length]!,
+    field: RELEASED_FIELDS[day % RELEASED_FIELDS.length]!,
+  };
+}
+
+/** How often the broken step fails while the release is out. */
+const RELEASE_FAILURES = 0.12;
+
+/** The failure a day's release gives this step of a trace, or null. Its draws are its own, as for the first token. */
+function brokenByRelease(ctx: Ctx, name: string): string | null {
+  const release = releaseOn(Math.floor(ctx.minute / 1440));
+  if (name !== release.step || ctx.minute < release.startMinute || ctx.minute >= release.endMinute) {
+    return null;
+  }
+
+  const r = random(hash(ctx.seed, ctx.steps.length, 55));
+  return r() < RELEASE_FAILURES ? `KeyError: record ${int(r, 10_000, 99_999)} has no field "${release.field}"` : null;
+}
+
 const USERS = 420;
 
 export function userRefOf(user: number): string {
@@ -615,9 +658,11 @@ function work(
   failure?: { chance: number; message: string },
 ): boolean {
   const duration = Math.round(between(ctx.r, durationMs[0], durationMs[1]) * Math.exp(0.15 * normal(ctx.r)));
-  if (failure !== undefined && ctx.r() < failure.chance) {
-    step(ctx, { kind, name, durationMs: duration, status: "error", errorMessage: failure.message });
-    ctx.failed = failure.message;
+  const usual = failure !== undefined && ctx.r() < failure.chance ? failure.message : null;
+  const message = brokenByRelease(ctx, name) ?? usual;
+  if (message !== null) {
+    step(ctx, { kind, name, durationMs: duration, status: "error", errorMessage: message });
+    ctx.failed = message;
     return false;
   }
 

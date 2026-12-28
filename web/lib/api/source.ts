@@ -14,6 +14,9 @@ import type {
   CreatedApiKey,
   DeadLetterPage,
   DeadLettersRetried,
+  ErrorDetail,
+  ErrorList,
+  ErrorQuery,
   EvalChecked,
   EvalPreview,
   EvalResults,
@@ -114,6 +117,10 @@ export interface PulseApi {
   /** The people named on the traces of a window, the costliest first unless asked otherwise. */
   users(projectId: string, query: UserQuery, signal?: AbortSignal): Promise<UserList>;
   userTotals(projectId: string, query: UserFilterQuery, signal?: AbortSignal): Promise<UserTotals>;
+  /** The different errors of a window, the most frequent first unless asked otherwise (docs/decisions/0055). */
+  errors(projectId: string, query: ErrorQuery, signal?: AbortSignal): Promise<ErrorList>;
+  /** One of them, with the latest times it happened. */
+  error(projectId: string, errorId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ErrorDetail>;
   modelMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<ModelMetrics>;
   privacyMetrics(projectId: string, query: MetricsQuery, signal?: AbortSignal): Promise<PrivacyMetrics>;
   /** How people rated the answers: totals and a series by the hour or longer (docs/decisions/0051). */

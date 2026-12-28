@@ -362,6 +362,82 @@ export interface UserTotals {
   unnamedTraces: number;
 }
 
+/** The orders of the error list; each is the top of its window. */
+export type ErrorSort = "frequent" | "newest" | "recent";
+
+export interface ErrorQuery extends MetricsQuery {
+  kind?: SpanKind;
+  model?: string;
+  sort?: ErrorSort;
+  limit?: number;
+}
+
+/** Failures that are the same: one step failing with one message (docs/decisions/0055). */
+export interface ErrorGroup {
+  id: string;
+  kind: SpanKind;
+  name: string;
+  /** The latest message, with the ids and amounts it had. */
+  message: string | null;
+  errors: number;
+  traces: number;
+  /** The different users whose traces failed this way. */
+  users: number;
+  /** The first time still stored, which can be before the window. */
+  firstSeenAt: string;
+  lastSeenAt: string;
+  /** Whether it was first seen in the window; null when the project keeps nothing older to tell. */
+  isNew: boolean | null;
+  models: string[];
+  /** How often it happened in each of 24 equal parts of the window. */
+  trend: number[];
+  latest: { traceId: string; spanId: string; startedAt: string };
+}
+
+export interface ErrorTotals {
+  errors: number;
+  groups: number;
+  newGroups: number | null;
+  traces: number;
+  users: number;
+}
+
+export interface ErrorPoint {
+  at: string;
+  errors: number;
+}
+
+export interface ErrorList {
+  from: string;
+  to: string;
+  interval: MetricsInterval;
+  totals: ErrorTotals;
+  /** Only the steps with errors. */
+  series: ErrorPoint[];
+  items: ErrorGroup[];
+}
+
+/** One time an error happened. */
+export interface ErrorOccurrence {
+  traceId: string;
+  spanId: string;
+  startedAt: string;
+  message: string | null;
+  model: string | null;
+  traceName: string | null;
+  userRef: string | null;
+}
+
+export interface ErrorDetail {
+  from: string;
+  to: string;
+  interval: MetricsInterval;
+  error: ErrorGroup;
+  series: ErrorPoint[];
+  /** The 50 latest in the window. */
+  occurrences: ErrorOccurrence[];
+}
+
 export interface Span {
   spanId: string;
   parentSpanId: string | null;
@@ -393,6 +469,8 @@ export interface Span {
   guard: SpanGuard | null;
   /** The prompt the call was made with (docs/decisions/0048); absent from APIs older than it. */
   prompt?: SpanPrompt | null;
+  /** The error a failed step is one of; null when a step inside it failed first (docs/decisions/0055). */
+  errorId?: string | null;
 }
 
 /** A prompt template and its version, as the app named them; `version` is null when the app gave none. */

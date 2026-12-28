@@ -207,6 +207,19 @@ describe("createHttpApi", () => {
     ]);
   });
 
+  it("reads errors and one of them", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const api = createHttpApi({ fetch });
+
+    await api.errors("p/1", { kind: "tool", model: "gpt-4.1", sort: "newest", limit: 50 });
+    await api.error("p1", "10aa3e501b1853315f1dc94dc14929a0", { from: "2026-12-06T00:00:00Z" });
+
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["GET", "/v1/projects/p%2F1/errors?kind=tool&model=gpt-4.1&sort=newest&limit=50"],
+      ["GET", "/v1/projects/p1/errors/10aa3e501b1853315f1dc94dc14929a0?from=2026-12-06T00%3A00%3A00Z"],
+    ]);
+  });
+
   it("passes the trace start to narrow the lookup", async () => {
     const { fetch, calls } = fakeFetch(() => json(200, {}));
     const api = createHttpApi({ fetch });

@@ -16,6 +16,7 @@ import {
   guardedAt,
   HOUR_MS,
   incidentsOn,
+  releaseOn,
   ingestSpans,
   isBrief,
   maskedCounts,
@@ -222,6 +223,17 @@ describe("the simulator", () => {
     expect(at(DAY, 14.5)).toBeGreaterThan(at(DAY, 3) * 1.6);
     expect(at(DAY + 3 * 1440, 14.5)).toBeLessThan(at(DAY, 14.5) * 0.8); // Saturday
     expect(plansIn(DAY + 14 * 60, 60).length).toBeGreaterThan(plansIn(DAY + 3 * 60, 60).length * 1.4);
+  });
+
+  it("ships one bug a day, never the same twice while the first is kept", () => {
+    const today = Math.floor(Date.UTC(2026, 11, 2) / DAY_MS);
+    const releases = Array.from({ length: 31 }, (_, i) => releaseOn(today - i));
+    expect(new Set(releases.map((r) => `${r.step}.${r.field}`)).size).toBe(31);
+    for (const [i, release] of releases.entries()) {
+      expect(release.startMinute).toBeGreaterThanOrEqual((today - i) * 1440 + 12 * 60);
+      expect(release.endMinute).toBeGreaterThan(release.startMinute);
+      expect(release.endMinute).toBeLessThan((today - i + 1) * 1440);
+    }
   });
 
   it("has two incidents a day that show in the traffic", () => {

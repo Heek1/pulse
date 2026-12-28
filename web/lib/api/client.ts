@@ -1,6 +1,7 @@
 import type { PulseApi } from "./source";
 import type {
   AuditQuery,
+  ErrorQuery,
   ExportQuery,
   MetricsQuery,
   ModelSwapQuery,
@@ -297,6 +298,9 @@ export function createHttpApi(options: HttpApiOptions = {}): PulseApi {
       get(path`/v1/projects/${id}/sessions/turns` + queryString({ ...query }), signal),
     users: (id, query: UserQuery, signal) => get(path`/v1/projects/${id}/users` + queryString({ ...query }), signal),
     userTotals: (id, query: UserFilterQuery, signal) => get(path`/v1/projects/${id}/users/summary` + queryString({ ...query }), signal),
+    errors: (id, query: ErrorQuery, signal) => get(path`/v1/projects/${id}/errors` + queryString({ ...query }), signal),
+    error: (id, errorId, query: MetricsQuery, signal) =>
+      get(path`/v1/projects/${id}/errors/${errorId}` + queryString({ ...query }), signal),
     modelMetrics: (id, query: MetricsQuery, signal) =>
       get(path`/v1/projects/${id}/metrics/models` + queryString({ ...query }), signal),
     privacyMetrics: (id, query: MetricsQuery, signal) =>
