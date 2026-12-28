@@ -82,7 +82,8 @@ spans   (project_id, retention_days, day, trace_id uuid, span_id bigint,
          error_message, provider, model, input_tokens, output_tokens, cost_usd,
          input jsonb, output jsonb, attributes jsonb,
          cache_read_tokens, cache_write_tokens, cache_saved_usd,              -- decision 0042
-         prompt_name, prompt_version)                                         -- decision 0048
+         prompt_name, prompt_version,                                         -- decision 0048
+         first_token_ms)                                                      -- decision 0054
          PARTITION BY LIST (retention_days) → PARTITION BY RANGE (day)
 
 model_prices   (provider, model, valid_from, input_per_mtok, output_per_mtok,
@@ -91,7 +92,8 @@ model_prices   (provider, model, valid_from, input_per_mtok, output_per_mtok,
 rollups_minute (project_id, bucket, provider, model, calls, errors,
                 input_tokens, output_tokens, cost_usd, duration_ms_sum,
                 latency_histogram int[],
-                cache_read_tokens, cache_write_tokens, cache_saved_usd)
+                cache_read_tokens, cache_write_tokens, cache_saved_usd,
+                first_token_histogram int[])                                 -- decision 0054
 privacy_rollups_hour (project_id, bucket, kind, span_name, masked, spans)   -- counts only, decision 0025
 prompt_rollups_hour (project_id, bucket, prompt_name, prompt_version, model, calls,
                 priced_calls, errors, input_tokens, output_tokens, cost_usd,
