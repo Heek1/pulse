@@ -5,8 +5,9 @@ using Pulse.Core.Query;
 namespace Pulse.Data.Query;
 
 /// <summary>
-/// Model-call totals with latency percentiles from merged histograms, and what
-/// the prompt cache read, wrote and saved (docs/decisions/0042).
+/// Model-call totals with latency percentiles from merged histograms, what the
+/// prompt cache read, wrote and saved (docs/decisions/0042), and how long the
+/// calls that streamed took to their first token (docs/decisions/0054).
 /// </summary>
 public sealed record CallStats(
     long Calls,
@@ -19,7 +20,10 @@ public sealed record CallStats(
     double? P95Ms,
     long CacheReadTokens = 0,
     long CacheWriteTokens = 0,
-    decimal CacheSavedUsd = 0);
+    decimal CacheSavedUsd = 0,
+    long StreamedCalls = 0,
+    double? FirstTokenP50Ms = null,
+    double? FirstTokenP95Ms = null);
 
 /// <summary>One point of a series: the bucket that starts at <paramref name="At"/>.</summary>
 public sealed record MetricsPoint(DateTimeOffset At, CallStats Stats);
@@ -54,7 +58,8 @@ public sealed class ModelMetricsReader(NpgsqlDataSource dataSource)
     private const string Measures =
         "sum(calls)::bigint, sum(errors)::bigint, sum(input_tokens)::bigint, sum(output_tokens)::bigint, " +
         "sum(cost_usd), sum(duration_ms_sum), pulse_sum_histograms(latency_histogram), " +
-        "sum(cache_read_tokens)::bigint, sum(cache_write_tokens)::bigint, sum(cache_saved_usd)";
+        "sum(cache_read_tokens)::bigint, sum(cache_write_tokens)::bigint, sum(cache_saved_usd), " +
+        "pulse_sum_histograms(first_token_histogram)";
 
     /// <summary>Buckets are aligned to whole UTC days counted from this instant.</summary>
     private static readonly DateTime Origin = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -173,9 +178,10 @@ public sealed class ModelMetricsReader(NpgsqlDataSource dataSource)
         IReadOnlyList<int> Histogram,
         long CacheReadTokens,
         long CacheWriteTokens,
-        decimal CacheSavedUsd)
+        decimal CacheSavedUsd,
+        IReadOnlyList<int> FirstToken)
     {
-        public static Measured Zero { get; } = new(0, 0, 0, 0, 0, 0, [], 0, 0, 0);
+        public static Measured Zero { get; } = new(0, 0, 0, 0, 0, 0, [], 0, 0, 0, []);
 
         public static Measured Read(NpgsqlDataReader reader, int first) => new(
             reader.GetInt64(first),
@@ -187,7 +193,8 @@ public sealed class ModelMetricsReader(NpgsqlDataSource dataSource)
             reader.GetFieldValue<int[]>(first + 6),
             reader.GetInt64(first + 7),
             reader.GetInt64(first + 8),
-            reader.GetDecimal(first + 9));
+            reader.GetDecimal(first + 9),
+            reader.GetFieldValue<int[]>(first + 10));
 
         public static Measured operator +(Measured left, Measured right) => new(
             left.Calls + right.Calls,
@@ -199,7 +206,8 @@ public sealed class ModelMetricsReader(NpgsqlDataSource dataSource)
             LatencyHistogram.Merge(left.Histogram, right.Histogram),
             left.CacheReadTokens + right.CacheReadTokens,
             left.CacheWriteTokens + right.CacheWriteTokens,
-            left.CacheSavedUsd + right.CacheSavedUsd);
+            left.CacheSavedUsd + right.CacheSavedUsd,
+            LatencyHistogram.Merge(left.FirstToken, right.FirstToken));
 
         public CallStats ToStats() => new(
             Calls,
@@ -212,6 +220,9 @@ public sealed class ModelMetricsReader(NpgsqlDataSource dataSource)
             LatencyHistogram.Percentile(Histogram, 0.95),
             CacheReadTokens,
             CacheWriteTokens,
-            CacheSavedUsd);
+            CacheSavedUsd,
+            FirstToken.Sum(count => (long)count),
+            LatencyHistogram.Percentile(FirstToken, 0.50),
+            LatencyHistogram.Percentile(FirstToken, 0.95));
     }
 }

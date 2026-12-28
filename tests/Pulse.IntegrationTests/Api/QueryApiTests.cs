@@ -602,6 +602,44 @@ public sealed class QueryApiTests(InfrastructureFixture infrastructure) : IAsync
         totals.GetProperty("cacheSavedUsd").GetDecimal().ShouldBe(0.0012m);
     }
 
+    [Fact]
+    public async Task StreamedCalls_ShowTheirFirstToken_InTheTraceAndTheModelMetrics()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        var trace = Guid.NewGuid();
+        var spans = AgentTrace(trace, Now.AddSeconds(-10));
+        using var streamed = JsonDocument.Parse("""{"gen_ai.response.time_to_first_chunk": 0.3}""");
+        spans[1] = spans[1] with { Attributes = streamed.RootElement.Clone() };
+        await SeedAsync(projectId, spans);
+
+        var detail = await octocat.GetJsonAsync($"/v1/projects/{projectId}/traces/{trace:N}", Ct);
+        detail.GetProperty("spans")[1].GetProperty("firstTokenMs").GetDouble().ShouldBe(300);
+        detail.GetProperty("spans")[2].GetProperty("firstTokenMs").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        var metrics = await octocat.GetJsonAsync($"/v1/projects/{projectId}/metrics/models", Ct);
+        var totals = metrics.GetProperty("totals");
+        totals.GetProperty("streamedCalls").GetInt64().ShouldBe(1);
+        // From a histogram, so within about 9 %.
+        totals.GetProperty("firstTokenP50Ms").GetDouble().ShouldBe(300, tolerance: 27);
+        totals.GetProperty("firstTokenP95Ms").GetDouble().ShouldBe(300, tolerance: 27);
+        metrics.GetProperty("series")[0].GetProperty("stats").GetProperty("streamedCalls").GetInt64().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task WithoutStreaming_TheModelMetricsHaveNoFirstToken()
+    {
+        var octocat = await _host.SignInAsync(1, "octocat", Ct);
+        var (_, projectId) = await octocat.PersonalAsync(Ct);
+        await SeedAsync(projectId, AgentTrace(Guid.NewGuid(), Now.AddSeconds(-10)));
+
+        var totals = (await octocat.GetJsonAsync($"/v1/projects/{projectId}/metrics/models", Ct)).GetProperty("totals");
+
+        totals.GetProperty("streamedCalls").GetInt64().ShouldBe(0);
+        totals.GetProperty("firstTokenP50Ms").ValueKind.ShouldBe(JsonValueKind.Null);
+        totals.GetProperty("firstTokenP95Ms").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
     private Task SeedAsync(Guid projectId, IReadOnlyList<IngestSpan> spans, DateTimeOffset? receivedAt = null) =>
         _host.WithServicesAsync(services => services.GetRequiredService<SpanBatchWriter>().WriteAsync(
             [new IngestEnvelope(IngestEnvelope.CurrentVersion, projectId, 30, Guid.CreateVersion7(), receivedAt ?? Now, spans)], Ct));
