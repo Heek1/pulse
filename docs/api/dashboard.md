@@ -728,7 +728,7 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
       "startedAt": "…", "endedAt": "…", "durationMs": 3000, "status": "ok", "errorMessage": null,
       "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null,
       "cacheReadTokens": null, "cacheWriteTokens": null, "cacheSavedUsd": null, "firstTokenMs": null,
-      "guard": null, "prompt": null },
+      "guard": null, "prompt": null, "errorId": null },
     { "spanId": "0000000000000002", "parentSpanId": "0000000000000001", "depth": 1, "kind": "llm", "…": "…",
       "model": "gpt-4.1-mini", "firstTokenMs": 412.5,
       "guard": { "action": "downgrade", "reason": "exceeded", "period": "day", "requestedModel": "gpt-4.1" },
@@ -759,6 +759,10 @@ are `null` for a call that did not use the cache.
 `firstTokenMs` is how long a streamed model call took to send its first token
 ([decision 0054](../decisions/0054-time-to-first-token.md)). It is `null` for a
 call that did not stream, and for calls stored before Pulse read it.
+
+`errorId` names the [error](#errors) a failed span is one of. It is `null` for
+a span that failed because one inside it did, and for spans stored before
+Pulse grouped errors.
 
 `guard` says what Budget Guard did to the call, read from the `pulse.guard.*`
 attributes the SDK sets, or is `null`. `action` is `warn`, `downgrade` or

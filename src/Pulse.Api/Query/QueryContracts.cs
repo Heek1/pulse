@@ -318,7 +318,8 @@ internal sealed record SpanView(
     decimal? CacheSavedUsd,
     double? FirstTokenMs,
     SpanGuard? Guard,
-    PromptView? Prompt)
+    PromptView? Prompt,
+    string? ErrorId)
 {
     public static SpanView From(Placed<SpanSummary> placed)
     {
@@ -344,7 +345,8 @@ internal sealed record SpanView(
             span.CacheSavedUsd,
             span.FirstTokenMs is { } firstToken ? Math.Round(firstToken, 2) : null,
             span.Guard,
-            span.PromptName is { } prompt ? new PromptView(prompt, span.PromptVersion) : null);
+            span.PromptName is { } prompt ? new PromptView(prompt, span.PromptVersion) : null,
+            span.Error?.ToString("N"));
     }
 }
 
