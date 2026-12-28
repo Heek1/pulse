@@ -21,6 +21,7 @@
  * into your application because Pulse is down or misconfigured.
  */
 
+import { activate, activeClient, activeTracer } from "./active.js";
 import { Client } from "./client.js";
 import { isSendableApiKey, type PulseOptions, resolveConfig } from "./config.js";
 import type { FeedbackRating } from "./feedback.js";
@@ -60,8 +61,6 @@ export interface TraceOptions extends SpanOptions {
   metadata?: Readonly<Record<string, unknown>>;
 }
 
-let active = new Client(resolveConfig({ enabled: false }, {}));
-let exitHook = false;
 
 /**
  * Configures Pulse for this process. Options override `PULSE_*` environment
@@ -82,9 +81,8 @@ let exitHook = false;
 export function init(options: PulseOptions = {}): Client {
   const config = resolveConfig(options);
   setLogger(options.logger);
-  const previous = active;
-  active = new Client(config);
-  void previous.shutdown();
+  const client = new Client(config);
+  void activate(client).shutdown();
   if (config.enabled && config.apiKey === undefined) {
     log.warn("no API key (set PULSE_API_KEY); spans will not be sent");
   } else if (config.enabled && config.apiKey !== undefined && !isSendableApiKey(config.apiKey)) {
@@ -94,14 +92,7 @@ export function init(options: PulseOptions = {}): Client {
     );
   }
 
-  if (!exitHook) {
-    exitHook = true;
-    // Sends what is queued when the event loop runs dry. Call shutdown() yourself
-    // before process.exit() or on a signal: neither fires this event.
-    process.once("beforeExit", () => void active.shutdown());
-  }
-
-  return active;
+  return client;
 }
 
 function checkKind(kind: SpanKind): SpanKind {
@@ -127,7 +118,7 @@ export function trace<T>(nameOrOptions: string | TraceOptions, fn: (span: Span) 
     tags: [...(options.tags ?? [])],
     metadata: { ...options.metadata },
   };
-  return runInSpan(() => active.tracer, name, checkKind(options.kind ?? "chain"), info, fn);
+  return runInSpan(activeTracer, name, checkKind(options.kind ?? "chain"), info, fn);
 }
 
 export interface PromptOptions {
@@ -157,7 +148,7 @@ export function prompt<T>(nameOrOptions: string | PromptOptions, fn: () => T): T
 export function span<T>(nameOrOptions: string | SpanOptions, fn: (span: Span) => T): T {
   const options: SpanOptions = typeof nameOrOptions === "string" ? { name: nameOrOptions } : nameOrOptions;
   const name = options.name ?? (fn.name || "span");
-  return runInSpan(() => active.tracer, name, checkKind(options.kind ?? "chain"), null, fn);
+  return runInSpan(activeTracer, name, checkKind(options.kind ?? "chain"), null, fn);
 }
 
 /**
@@ -174,7 +165,7 @@ export function span<T>(nameOrOptions: string | SpanOptions, fn: (span: Span) =>
  * `BudgetExceeded` before the provider is called.
  */
 export function wrap<T>(client: T, options: { provider?: string } = {}): T {
-  return wrapClient(client, () => active.tracer, SHAPES, options.provider);
+  return wrapClient(client, activeTracer, SHAPES, options.provider);
 }
 
 /**
@@ -184,7 +175,7 @@ export function wrap<T>(client: T, options: { provider?: string } = {}): T {
  */
 export function currentTraceId(): string | undefined {
   const current = currentSpan();
-  return current?.sampled && active.tracer.recording ? current.traceId : undefined;
+  return current?.sampled && activeTracer().recording ? current.traceId : undefined;
 }
 
 export interface FeedbackOptions {
@@ -206,15 +197,15 @@ export interface FeedbackOptions {
  * at once, and a value Pulse cannot use is a warning in the log, never an exception.
  */
 export function feedback(traceId: string | undefined, rating: FeedbackRating, options?: FeedbackOptions): void {
-  active.feedback(traceId, rating, options);
+  activeClient().feedback(traceId, rating, options);
 }
 
 /** Sends queued spans and feedback now; resolves to false if the timeout expired first. */
 export function flush(timeoutMs?: number): Promise<boolean> {
-  return active.flush(timeoutMs);
+  return activeClient().flush(timeoutMs);
 }
 
 /** Flushes and stops sending. Call it before `process.exit()`. */
 export function shutdown(timeoutMs?: number): Promise<void> {
-  return active.shutdown(timeoutMs);
+  return activeClient().shutdown(timeoutMs);
 }

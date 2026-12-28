@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as pulse from "../src/index.js";
 import { Span } from "../src/span.js";
 import { captureLog, fakeFetch } from "./helpers.js";
@@ -188,6 +188,25 @@ describe("trace and span", () => {
     expect(server.requests).toHaveLength(0);
     expect(log.warnings[0]).toContain("spaces or invisible characters");
     expect(log.warnings.join()).not.toContain("pk_te");
+  });
+});
+
+describe("a package that a bundler copied", () => {
+  it("is one Pulse: a copy records with what the other was given", async () => {
+    const server = setup();
+    vi.resetModules();
+    const copy = await import("../src/index.js");
+    expect(copy.trace).not.toBe(pulse.trace);
+
+    await copy.trace("ticket", () => copy.prompt("support", () => pulse.span({ name: "ask", kind: "llm" }, async () => pulse.span("inner", () => 1))));
+
+    const [inner, ask, ticket] = await server.sent();
+    expect([inner!.name, ask!.name, ticket!.name]).toEqual(["inner", "ask", "ticket"]);
+    expect([inner!.parentSpanId, ask!.parentSpanId]).toEqual([ask!.spanId, ticket!.spanId]);
+    expect(ask!.attributes).toEqual({ "gen_ai.prompt.name": "support" });
+    const error = new pulse.BudgetExceeded({ provider: "openai", model: "gpt-5", period: "day", spentUsd: 5, limitUsd: 5 });
+    expect(error).toBeInstanceOf(copy.BudgetExceeded);
+    expect(new Error("BudgetExceeded")).not.toBeInstanceOf(pulse.BudgetExceeded);
   });
 });
 

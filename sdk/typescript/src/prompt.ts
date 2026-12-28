@@ -6,6 +6,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { log } from "./log.js";
+import { shared } from "./shared.js";
 
 export const NAME_ATTRIBUTE = "gen_ai.prompt.name";
 export const VERSION_ATTRIBUTE = "gen_ai.prompt.version";
@@ -18,7 +19,7 @@ export interface PromptRef {
   readonly version?: string;
 }
 
-const storage = new AsyncLocalStorage<PromptRef>();
+const storage = shared("prompt", () => new AsyncLocalStorage<PromptRef>());
 
 /** The prompt of the innermost prompt block in the current async context, if any. */
 export function currentPrompt(): PromptRef | undefined {

@@ -1,3 +1,5 @@
+import { shared } from "./shared.js";
+
 /** Where the SDK reports its own problems. Nothing the SDK does throws into the application. */
 export interface Logger {
   warn(message: string): void;
@@ -9,11 +11,11 @@ const consoleLogger: Logger = {
   ...(process.env.PULSE_DEBUG ? { debug: (message: string) => console.debug(message) } : {}),
 };
 
-let current: Logger = consoleLogger;
+const current = shared("log", () => ({ logger: consoleLogger }));
 
 /** Sends the SDK's messages to `logger`; `undefined` restores the console. */
 export function setLogger(logger: Logger | undefined): void {
-  current = logger ?? consoleLogger;
+  current.logger = logger ?? consoleLogger;
 }
 
 export function describeError(error: unknown): string {
@@ -23,14 +25,14 @@ export function describeError(error: unknown): string {
 export const log = {
   warn(message: string, error?: unknown): void {
     try {
-      current.warn(`pulse: ${message}${error === undefined ? "" : ` (${describeError(error)})`}`);
+      current.logger.warn(`pulse: ${message}${error === undefined ? "" : ` (${describeError(error)})`}`);
     } catch {
       // A logger that fails must not take the application with it.
     }
   },
   debug(message: string): void {
     try {
-      current.debug?.(`pulse: ${message}`);
+      current.logger.debug?.(`pulse: ${message}`);
     } catch {
       // As above.
     }
