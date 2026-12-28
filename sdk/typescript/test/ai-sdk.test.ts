@@ -4,7 +4,7 @@ import { embed, embedMany, generateObject, generateText, isStepCount, jsonSchema
 import { MockEmbeddingModelV4, MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { pulseTelemetry } from "../src/ai-sdk.js";
-import { identify } from "../src/frameworks.js";
+import { identify, Running } from "../src/frameworks.js";
 import * as pulse from "../src/index.js";
 import { Span, type WireSpan } from "../src/span.js";
 import { captureLog, fakeFetch } from "./helpers.js";
@@ -280,6 +280,12 @@ test("a problem in Pulse never reaches the call", async () => {
   vi.restoreAllMocks();
   expect(text).toBe("Hi");
   expect(log.warnings.join()).toContain("could not record a step of the AI SDK");
+});
+
+test("what never ends is forgotten, the oldest first", () => {
+  const running = new Running<number>(2);
+  ["a", "b", "c"].forEach((id, index) => running.add(id, index));
+  expect([running.get("a"), running.get("b"), running.take("c"), running.take("c")]).toEqual([undefined, 1, 2, undefined]);
 });
 
 test("a gateway's response can name the model with its owner or alone", () => {

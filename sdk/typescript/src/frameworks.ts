@@ -84,10 +84,6 @@ export class Running<T> {
 
   constructor(private readonly limit = 10_000) {}
 
-  get size(): number {
-    return this.entries.size;
-  }
-
   get(id: string | undefined): T | undefined {
     return id === undefined ? undefined : this.entries.get(id);
   }
