@@ -1,6 +1,7 @@
 /** A span: one step of a trace, in the shape of the ingest contract (docs/api/ingest.md). */
 
 import type { Masker } from "./privacy.js";
+import { shared } from "./shared.js";
 import * as wire from "./wire.js";
 import type { Json } from "./wire.js";
 
@@ -42,6 +43,8 @@ export interface WireSpan {
 const MAX_ERROR_MESSAGE = 4096;
 const MAX_DURATION_MS = 24 * 60 * 60 * 1000;
 
+const count = shared("count", () => ({ started: 0 }));
+
 /** A unit of work. Get one from `span(...)` or `trace(...)`; do not construct it yourself. */
 export class Span {
   endedAt: number | null = null;
@@ -54,12 +57,14 @@ export class Span {
   input: Json = null;
   output: Json = null;
   readonly attributes: Record<string, unknown> = {};
+  /** Spans in the order they started, which a clock cannot always tell. Not sent. */
+  readonly order: number = count.started++;
 
   constructor(
     readonly traceId: string,
     readonly spanId: string,
     readonly parentSpanId: string | null,
-    readonly kind: SpanKind,
+    public kind: SpanKind,
     public name: string,
     readonly startedAt: number,
     /** Whether the trace was sampled; unsampled spans are timed but never sent. */
