@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Pulse.Core.Ingest;
+using Pulse.Core.Metrics;
 using Pulse.Core.Otlp;
 using Pulse.Core.Pricing;
+using Pulse.Core.Query;
 
 namespace Pulse.UnitTests.Core;
 
@@ -84,6 +86,100 @@ public sealed class GenAiSpansTests
         Keys(request.Attributes).ShouldContain("gen_ai.prompt.name");
         Keys(request.Attributes).ShouldContain("gen_ai.prompt.version");
         Keys(request.Attributes).ShouldNotContain("gen_ai.prompt.0.content");
+    }
+
+    /// <summary>What <c>generateText</c> of the Vercel AI SDK 5 and 6 sends for its model call.</summary>
+    [Fact]
+    public void AiSdkCall_IsReadLikeAnyOther()
+    {
+        var request = Map(Span(ChildId, RootId,
+            ("ai.operationId", "ai.streamText.doStream"),
+            ("ai.model.provider", "openai.responses"),
+            ("ai.model.id", "gpt-4.1"),
+            ("gen_ai.system", "openai.responses"),
+            ("gen_ai.request.model", "gpt-4.1"),
+            ("gen_ai.usage.input_tokens", 1200L),
+            ("ai.usage.outputTokens", 34L),
+            ("ai.usage.cachedInputTokens", 1000L),
+            ("ai.request.headers.authorization", "Bearer not-for-pulse"),
+            ("ai.response.msToFirstChunk", 180L),
+            ("ai.prompt.messages", """[{"role":"user","content":[{"type":"text","text":"Where is order 7?"}]}]"""),
+            ("ai.response.text", "Let me look."),
+            ("ai.response.toolCalls", """[{"toolCallId":"c1","toolName":"get_order","input":{"id":7}}]""")));
+
+        request.Kind.ShouldBe("llm");
+        request.Provider.ShouldBe("openai");
+        request.Model.ShouldBe("gpt-4.1");
+        request.InputTokens.ShouldBe(1200);
+        request.OutputTokens.ShouldBe(34);
+        request.Input!.Value.GetRawText().ShouldBe("""[{"role":"user","content":[{"type":"text","text":"Where is order 7?"}]}]""");
+        request.Output!.Value.GetRawText().ShouldBe(
+            """{"role":"assistant","content":"Let me look.","tool_calls":[{"id":"c1","name":"get_order","arguments":{"id":7}}]}""");
+        CacheUsage.From(request.Attributes, 1200).Read.ShouldBe(1000);
+        FirstToken.From(request.Attributes, 1000).ShouldBe(180);
+        Keys(request.Attributes).ShouldNotContain(key => key.StartsWith("ai.request.headers", StringComparison.Ordinal) || key.StartsWith("ai.prompt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AiSdkOperation_IsAnAgent_NamedByItsFunction()
+    {
+        var request = Map(Span(RootId, null,
+            ("ai.operationId", "ai.generateText"),
+            ("ai.model.provider", "openai.responses"),
+            ("ai.model.id", "gpt-4.1"),
+            ("ai.telemetry.functionId", "answer_ticket"),
+            ("ai.telemetry.metadata.userId", "user-7"),
+            ("ai.telemetry.metadata.sessionId", "chat-1"),
+            ("ai.usage.inputTokens", 1200L),
+            ("ai.prompt", """{"prompt":"Where is order 7?"}"""),
+            ("ai.response.text", "It ships tomorrow.")));
+
+        request.Kind.ShouldBe("agent");
+        request.InputTokens.ShouldBeNull();
+        request.Trace!.Name.ShouldBe("answer_ticket");
+        request.Trace.UserRef.ShouldBe("user-7");
+        request.Trace.SessionRef.ShouldBe("chat-1");
+        TurnText.Asked(request.Input).ShouldBe("Where is order 7?");
+        TurnText.Answered(request.Output).ShouldBe("It ships tomorrow.");
+    }
+
+    [Fact]
+    public void AiSdkToolsAndEmbeddings_KeepWhatTheyDid_NotTheVectors()
+    {
+        var tool = Map(Span(ChildId, RootId,
+            ("ai.operationId", "ai.toolCall"),
+            ("ai.toolCall.name", "get_order"),
+            ("ai.toolCall.args", """{"id":7}"""),
+            ("ai.toolCall.result", """{"state":"shipped"}""")));
+        tool.Kind.ShouldBe("tool");
+        tool.Input!.Value.GetRawText().ShouldBe("""{"id":7}""");
+        tool.Output!.Value.GetRawText().ShouldBe("""{"state":"shipped"}""");
+
+        var embedding = Map(Span(ChildId, RootId,
+            ("ai.operationId", "ai.embed.doEmbed"),
+            ("ai.model.provider", "openai.embedding"),
+            ("ai.model.id", "text-embedding-3-small"),
+            ("ai.usage.tokens", 12L),
+            ("ai.values", "where is my order"),
+            ("ai.embeddings", "[0.1,0.2]")));
+        embedding.Kind.ShouldBe("llm");
+        embedding.Provider.ShouldBe("openai");
+        embedding.InputTokens.ShouldBe(12);
+        embedding.Input!.Value.GetString().ShouldBe("where is my order");
+        embedding.Output.ShouldBeNull();
+        Keys(embedding.Attributes).ShouldNotContain("ai.embeddings");
+    }
+
+    /// <summary>The Vercel AI SDK 7 names every root span after its model; the function says which one it was.</summary>
+    [Fact]
+    public void NamedAgent_NamesItsTrace()
+    {
+        var root = Span(RootId, null, ("gen_ai.operation.name", "invoke_agent"), ("gen_ai.agent.name", "answer_ticket")) with { Name = "invoke_agent gpt-4.1" };
+
+        var request = Map(root);
+
+        request.Name.ShouldBe("invoke_agent gpt-4.1");
+        request.Trace!.Name.ShouldBe("answer_ticket");
     }
 
     [Fact]

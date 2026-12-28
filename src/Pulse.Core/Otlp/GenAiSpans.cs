@@ -49,6 +49,7 @@ public static class GenAiSpans
     public static SpanRequest ToRequest(OtlpSpan span)
     {
         ArgumentNullException.ThrowIfNull(span);
+        span = AiSdkSpans.Translate(span);
         var attributes = Index(span.Attributes);
         var operation = String(attributes, "gen_ai.operation.name");
         var provider = Provider(String(attributes, "gen_ai.provider.name") ?? String(attributes, "gen_ai.system"));
@@ -80,7 +81,7 @@ public static class GenAiSpans
             Input = Element(input),
             Output = Element(output),
             Attributes = Element(Remaining(span, attributes)),
-            Trace = Trace(span, name, attributes),
+            Trace = Trace(span, TraceName(kind, attributes) ?? name, attributes),
         };
     }
 
@@ -93,6 +94,13 @@ public static class GenAiSpans
         _ when attributes.ContainsKey("db.system.name") || attributes.ContainsKey("db.system") => SpanKind.Retrieval,
         _ => SpanKind.Chain,
     };
+
+    /// <summary>
+    /// The name an agent was given. Some libraries call every root span
+    /// <c>invoke_agent gpt-4.1</c>, which would name all their traces alike.
+    /// </summary>
+    private static string? TraceName(SpanKind kind, Dictionary<string, JsonNode?> attributes) =>
+        kind == SpanKind.Agent ? Clean(String(attributes, "gen_ai.agent.name"), IngestLimits.MaxNameLength) : null;
 
     private static string? Provider(string? value)
     {
