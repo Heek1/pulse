@@ -91,6 +91,11 @@ const MORE = [
     text: "What each person's requests add up to: who costs the most, whose requests fail, and how much of the bill the costliest tenth make up.",
   },
   {
+    title: "Errors",
+    href: "/projects/demo/errors",
+    text: "Failures that are the same gathered into one: how often it happened, when it was first seen, whom it hit, and whether it is new.",
+  },
+  {
     title: "User feedback",
     href: "/projects/demo/evals",
     text: "People rate an answer with a thumb and a comment, sent by the SDKs. The ratings show on the request, in its session and for each prompt version.",
