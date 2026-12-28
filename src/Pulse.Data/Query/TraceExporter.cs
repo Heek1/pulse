@@ -30,7 +30,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         SpanId = 15, ParentSpanId = 16, SpanKindColumn = 17, SpanName = 18, SpanStarted = 19, SpanEnded = 20, SpanStatusColumn = 21,
         ErrorMessage = 22, Provider = 23, Model = 24, SpanInputTokens = 25, SpanOutputTokens = 26, SpanCost = 27, Attributes = 28,
         Input = 29, Output = 30, CacheRead = 31, CacheWrite = 32, CacheSaved = 33,
-        Rating = 34, Comment = 35, RatedAt = 36;
+        Rating = 34, Comment = 35, RatedAt = 36, FirstTokenMs = 37;
 
     public async Task<ExportResult> WriteAsync(
         Guid projectId, TraceFilter filter, TraceCursor? after, bool content, Stream output, int maxTraces, CancellationToken cancellationToken)
@@ -71,7 +71,7 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
                    c.span_count, c.error_count, c.input_tokens, c.output_tokens, c.total_cost_usd, c.metadata::text,
                    s.span_id, s.parent_span_id, s.kind, s.name, s.started_at, s.ended_at, s.status, s.error_message,
                    s.provider, s.model, s.input_tokens, s.output_tokens, s.cost_usd, s.attributes::text, {contentColumns},
-                   s.cache_read_tokens, s.cache_write_tokens, s.cache_saved_usd, f.rating, {commentColumn}, f.rated_at
+                   s.cache_read_tokens, s.cache_write_tokens, s.cache_saved_usd, f.rating, {commentColumn}, f.rated_at, s.first_token_ms
             FROM chosen c
             LEFT JOIN trace_feedback f ON f.project_id = c.project_id AND f.trace_id = c.trace_id
             LEFT JOIN spans s ON s.project_id = c.project_id AND s.trace_id = c.trace_id
@@ -210,6 +210,15 @@ public sealed class TraceExporter(NpgsqlDataSource dataSource)
         WriteNumber(writer, "cacheReadTokens", reader, CacheRead);
         WriteNumber(writer, "cacheWriteTokens", reader, CacheWrite);
         WriteDecimal(writer, "cacheSavedUsd", reader, CacheSaved);
+        if (reader.IsDBNull(FirstTokenMs))
+        {
+            writer.WriteNull("firstTokenMs");
+        }
+        else
+        {
+            writer.WriteNumber("firstTokenMs", Math.Round(reader.GetDouble(FirstTokenMs), 2));
+        }
+
         WriteJson(writer, "attributes", reader, Attributes);
         if (content)
         {

@@ -227,6 +227,7 @@ internal sealed record SpanView(
     int? CacheReadTokens,
     int? CacheWriteTokens,
     decimal? CacheSavedUsd,
+    double? FirstTokenMs,
     SpanGuard? Guard,
     PromptView? Prompt)
 {
@@ -252,6 +253,7 @@ internal sealed record SpanView(
             span.CacheReadTokens,
             span.CacheWriteTokens,
             span.CacheSavedUsd,
+            span.FirstTokenMs is { } firstToken ? Math.Round(firstToken, 2) : null,
             span.Guard,
             span.PromptName is { } prompt ? new PromptView(prompt, span.PromptVersion) : null);
     }
@@ -284,7 +286,10 @@ internal sealed record StatsView(
     decimal CacheSavedUsd,
     double? AvgMs,
     double? P50Ms,
-    double? P95Ms)
+    double? P95Ms,
+    long StreamedCalls,
+    double? FirstTokenP50Ms,
+    double? FirstTokenP95Ms)
 {
     public static StatsView From(CallStats stats) => new(
         stats.Calls,
@@ -297,7 +302,10 @@ internal sealed record StatsView(
         stats.CacheSavedUsd,
         Milliseconds(stats.AvgMs),
         Milliseconds(stats.P50Ms),
-        Milliseconds(stats.P95Ms));
+        Milliseconds(stats.P95Ms),
+        stats.StreamedCalls,
+        Milliseconds(stats.FirstTokenP50Ms),
+        Milliseconds(stats.FirstTokenP95Ms));
 
     private static double? Milliseconds(double? value) => value is { } ms ? Math.Round(ms, 2) : null;
 }

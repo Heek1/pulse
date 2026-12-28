@@ -61,7 +61,8 @@ public sealed record SpanSummary(
     int? CacheWriteTokens = null,
     decimal? CacheSavedUsd = null,
     string? PromptName = null,
-    string? PromptVersion = null);
+    string? PromptVersion = null,
+    double? FirstTokenMs = null);
 
 /// <summary>A trace with its spans in waterfall order.</summary>
 public sealed record TraceDetail(TraceSummary Trace, JsonElement? Metadata, IReadOnlyList<Placed<SpanSummary>> Spans, bool Truncated);
@@ -261,7 +262,7 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
             SELECT span_id, parent_span_id, kind, name, started_at, ended_at, duration_ms, status, error_message,
                    provider, model, input_tokens, output_tokens, cost_usd,
                    attributes ->> @guardAction, attributes ->> @guardReason, attributes ->> @guardPeriod, attributes ->> @guardModel,
-                   cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version
+                   cache_read_tokens, cache_write_tokens, cache_saved_usd, prompt_name, prompt_version, first_token_ms
             FROM spans
             WHERE project_id = @project AND trace_id = @trace AND day = ANY(@days) AND retention_days = ANY(@retentions)
             ORDER BY started_at, span_id
@@ -497,7 +498,8 @@ public sealed class TraceReader(NpgsqlDataSource dataSource)
         reader.IsDBNull(19) ? null : reader.GetInt32(19),
         reader.IsDBNull(20) ? null : reader.GetDecimal(20),
         Text(reader, 21),
-        Text(reader, 22));
+        Text(reader, 22),
+        reader.IsDBNull(23) ? null : reader.GetDouble(23));
 
     private static string? Text(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
