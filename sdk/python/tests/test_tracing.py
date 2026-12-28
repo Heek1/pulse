@@ -6,7 +6,7 @@ import re
 import pytest
 
 import pulse
-from pulse._tracer import Tracer
+from pulse._tracer import Tracer, follow
 
 from .conftest import FakeTransport, sent
 
@@ -185,3 +185,22 @@ def test_sdk_failures_never_reach_the_application(transport: FakeTransport, monk
     monkeypatch.setattr(Tracer, "finish", broken)
     with pulse.span("still finishes"):
         pass
+
+
+def test_a_framework_says_which_of_its_steps_is_running(
+    transport: FakeTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("pulse._tracer._framework_spans", [])
+    tracer = pulse._client.tracer
+    with pulse.trace("app") as outer:
+        step = tracer.start("step", "chain", None)
+        follow(lambda: step)
+        with pulse.span("inside the step") as inner:
+            # The step started before this span, so what comes next belongs to the span.
+            deepest = tracer.start("deepest", "tool", None, parent=step)
+        tracer.finish(deepest)
+        tracer.finish(step)
+
+    assert step.parent_span_id == outer.span_id
+    assert inner.parent_span_id == step.span_id
+    assert deepest.parent_span_id == inner.span_id

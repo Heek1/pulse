@@ -26,6 +26,8 @@ R = TypeVar("R")
 
 _current: ContextVar[Span | None] = ContextVar("pulse_current_span", default=None)
 
+_framework_spans: list[Callable[[], Span | None]] = []
+
 # The API accepts spans that started within the last 7 days; an hour of margin covers clock skew.
 _MAX_AGE = timedelta(days=7) - timedelta(hours=1)
 
@@ -60,8 +62,9 @@ class Tracer:
         """Whether finished spans go anywhere; integrations skip capture work when they do not."""
         return self._sink is not None
 
-    def start(self, name: str, kind: str, trace: TraceInfo | None) -> Span:
-        parent = _current.get()
+    def start(self, name: str, kind: str, trace: TraceInfo | None, parent: Span | None = None) -> Span:
+        """Starts a span under ``parent``, or under the current span, whichever is the inner one."""
+        parent = _innermost(parent, current_span())
         if parent is None:
             trace_id, parent_id = new_trace_id(), None
             # Sampling is decided once per trace, so a trace is always complete or absent.
@@ -103,7 +106,26 @@ class Tracer:
 
 def current_span() -> Span | None:
     """The span active in the current context, if any."""
-    return _current.get()
+    span = _current.get()
+    for find in _framework_spans:
+        span = _innermost(span, find())
+    return span
+
+
+def follow(find: Callable[[], Span | None]) -> None:
+    """
+    Registers a framework that keeps the running step in a context of its own (see
+    ``pulse.langchain``), so that spans the application starts inside a step nest under it.
+    """
+    if find not in _framework_spans:
+        _framework_spans.append(find)
+
+
+def _innermost(one: Span | None, other: Span | None) -> Span | None:
+    """Of two spans running around the same code, the one that started last is inside the other."""
+    if one is None or other is None:
+        return one or other
+    return one if one.order > other.order else other
 
 
 class SpanScope:
