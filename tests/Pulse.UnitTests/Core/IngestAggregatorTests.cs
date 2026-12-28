@@ -80,6 +80,26 @@ public sealed class IngestAggregatorTests
     }
 
     [Fact]
+    public void Rollups_CountTheFirstTokenOfOnlyTheCallsThatStreamed()
+    {
+        StoredSpan[] spans =
+        [
+            Span(1, SpanKind.Llm, Noon, 2_000, SpanStatus.Ok, "openai", "gpt-4.1", 10, 10, 0.01m) with { FirstTokenMs = 300 },
+            Span(2, SpanKind.Llm, Noon.AddSeconds(1), 2_000, SpanStatus.Ok, "openai", "gpt-4.1", 10, 10, 0.01m) with { FirstTokenMs = 600 },
+            Span(3, SpanKind.Llm, Noon.AddSeconds(2), 2_000, SpanStatus.Ok, "openai", "gpt-4.1", 10, 10, 0.01m),
+            Span(4, SpanKind.Llm, Noon, 2_000, SpanStatus.Ok, "openai", "gpt-5-nano", 10, 10, 0.01m),
+        ];
+
+        var rollups = IngestAggregator.Rollups(spans).ToDictionary(r => r.Key.Model);
+
+        var streamed = rollups["gpt-4.1"].FirstTokenHistogram.ShouldNotBeNull();
+        streamed.Sum().ShouldBe(2);
+        (streamed[LatencyHistogram.BucketOf(300)], streamed[LatencyHistogram.BucketOf(600)]).ShouldBe((1, 1));
+        rollups["gpt-4.1"].LatencyHistogram.Sum().ShouldBe(3);
+        rollups["gpt-5-nano"].FirstTokenHistogram.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Privacy_CountsMaskedValuesPerHourKindAndSpanName()
     {
         StoredSpan[] spans =

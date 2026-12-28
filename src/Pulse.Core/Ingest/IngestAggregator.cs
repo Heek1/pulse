@@ -25,7 +25,8 @@ public sealed record StoredSpan(
     int? CacheWriteTokens = null,
     decimal? CacheSavedUsd = null,
     string? PromptName = null,
-    string? PromptVersion = null);
+    string? PromptVersion = null,
+    double? FirstTokenMs = null);
 
 /// <summary>Identifies a trace row (its partition columns included).</summary>
 public sealed record TraceKey(Guid ProjectId, Guid TraceId, DateOnly Day, short RetentionDays);
@@ -45,7 +46,10 @@ public sealed record TraceIncrement(
 /// <summary>Identifies a per-minute rollup row.</summary>
 public sealed record RollupKey(Guid ProjectId, DateTimeOffset Bucket, string Provider, string Model);
 
-/// <summary>What one batch adds to a per-minute rollup row.</summary>
+/// <summary>
+/// What one batch adds to a per-minute rollup row. The first-token histogram
+/// counts only the calls that streamed, and is empty when none did (docs/decisions/0054).
+/// </summary>
 public sealed record RollupIncrement(
     RollupKey Key,
     int Calls,
@@ -57,7 +61,8 @@ public sealed record RollupIncrement(
     IReadOnlyList<int> LatencyHistogram,
     long CacheReadTokens = 0,
     long CacheWriteTokens = 0,
-    decimal CacheSavedUsd = 0);
+    decimal CacheSavedUsd = 0,
+    IReadOnlyList<int>? FirstTokenHistogram = null);
 
 /// <summary>Identifies an hourly Privacy Shield rollup row: one kind of masked value in spans of one name.</summary>
 public sealed record PrivacyKey(Guid ProjectId, DateTimeOffset Bucket, string Kind, string SpanName);
@@ -142,7 +147,10 @@ public static class IngestAggregator
                     LatencyHistogram.Create(g.Select(s => s.DurationMs)),
                     g.Sum(s => (long)(s.CacheReadTokens ?? 0)),
                     g.Sum(s => (long)(s.CacheWriteTokens ?? 0)),
-                    g.Sum(s => s.CacheSavedUsd ?? 0))),
+                    g.Sum(s => s.CacheSavedUsd ?? 0),
+                    g.Any(s => s.FirstTokenMs is not null)
+                        ? LatencyHistogram.Create(g.Where(s => s.FirstTokenMs is not null).Select(s => s.FirstTokenMs!.Value))
+                        : [])),
         ];
     }
 
