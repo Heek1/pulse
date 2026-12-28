@@ -12,8 +12,8 @@ browser ([`web/lib/demo/simulator.ts`](../../web/lib/demo/simulator.ts),
 
 From the repository root, with Docker:
 
-1. Run `make up`, then sign in at <http://localhost:3000>. Without a GitHub
-   OAuth App in `.env`, run `make up FAKE_GITHUB=1` to sign in with a fake
+1. Run `make start`, then sign in at <http://localhost:3000>. Without a GitHub
+   OAuth App in `.env`, run `make start FAKE_GITHUB=1` to sign in with a fake
    GitHub that only your machine can reach.
 2. Open the project's **Settings**, create an API key and copy it.
 3. Send traffic to that project:
@@ -30,7 +30,7 @@ sending new ones as they finish, until you press Ctrl+C. Pass options with
 Without `make` (on Windows, for example), run the same container yourself:
 
 ```bash
-docker compose up --build --detach --wait
+docker compose up --pull always --no-build --detach --wait
 PULSE_API_KEY=pk_... docker compose --profile demo run --rm --no-deps simulator
 ```
 
