@@ -172,6 +172,95 @@ internal sealed record UserTotalsView(
         totals.UnnamedTraces);
 }
 
+/// <summary>
+/// One error: the failures that are the same (docs/decisions/0055). <c>isNew</c> says whether it was
+/// first seen in the window, or is <c>null</c> when nothing older than the window is kept to tell.
+/// </summary>
+internal sealed record ErrorGroupView(
+    string Id,
+    string Kind,
+    string Name,
+    string? Message,
+    long Errors,
+    long Traces,
+    long Users,
+    DateTimeOffset FirstSeenAt,
+    DateTimeOffset LastSeenAt,
+    bool? IsNew,
+    IReadOnlyList<string> Models,
+    IReadOnlyList<int> Trend,
+    ErrorLatestView Latest)
+{
+    public static ErrorGroupView From(ErrorGroup group, TimeWindow window, bool knowsNew) => new(
+        group.Fingerprint.ToString("N"),
+        SpanWireNames.Format(group.Kind),
+        group.Name,
+        group.Message,
+        group.Errors,
+        group.Traces,
+        group.Users,
+        group.FirstSeenAt,
+        group.LastSeenAt,
+        knowsNew ? group.FirstSeenAt >= window.From : null,
+        group.Models,
+        group.Trend,
+        new ErrorLatestView(TraceIds.FormatTraceId(group.LatestTraceId), TraceIds.FormatSpanId(group.LatestSpanId), group.LastSeenAt));
+}
+
+/// <summary>The last time an error happened in the window.</summary>
+internal sealed record ErrorLatestView(string TraceId, string SpanId, DateTimeOffset StartedAt);
+
+internal sealed record ErrorTotalsView(long Errors, long Groups, long? NewGroups, long Traces, long Users);
+
+internal sealed record ErrorPointView(DateTimeOffset At, long Errors);
+
+internal sealed record ErrorListView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    string Interval,
+    ErrorTotalsView Totals,
+    IReadOnlyList<ErrorPointView> Series,
+    IReadOnlyList<ErrorGroupView> Items)
+{
+    public static ErrorListView Create(ErrorReport report, bool knowsNew) => new(
+        report.Window.From,
+        report.Window.To,
+        report.Interval.Name,
+        new ErrorTotalsView(report.Errors, report.Groups, knowsNew ? report.NewGroups : null, report.Traces, report.Users),
+        [.. report.Series.Select(p => new ErrorPointView(p.At, p.Errors))],
+        [.. report.Items.Select(g => ErrorGroupView.From(g, report.Window, knowsNew))]);
+}
+
+/// <summary>One time an error happened.</summary>
+internal sealed record ErrorOccurrenceView(
+    string TraceId, string SpanId, DateTimeOffset StartedAt, string? Message, string? Model, string? TraceName, string? UserRef)
+{
+    public static ErrorOccurrenceView From(ErrorOccurrence occurrence) => new(
+        TraceIds.FormatTraceId(occurrence.TraceId),
+        TraceIds.FormatSpanId(occurrence.SpanId),
+        occurrence.StartedAt,
+        occurrence.Message,
+        occurrence.Model,
+        occurrence.TraceName,
+        occurrence.UserRef);
+}
+
+internal sealed record ErrorDetailView(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    string Interval,
+    ErrorGroupView Error,
+    IReadOnlyList<ErrorPointView> Series,
+    IReadOnlyList<ErrorOccurrenceView> Occurrences)
+{
+    public static ErrorDetailView Create(ErrorReport report, IReadOnlyList<ErrorOccurrence> occurrences, bool knowsNew)
+    {
+        var list = ErrorListView.Create(report, knowsNew);
+        return new ErrorDetailView(
+            list.From, list.To, list.Interval, list.Items[0], list.Series, [.. occurrences.Select(ErrorOccurrenceView.From)]);
+    }
+}
+
 /// <summary>One trace of a session, with what was asked and answered in it.</summary>
 internal sealed record SessionTurnView(TraceView Trace, string? Asked, string? Answered);
 
@@ -613,6 +702,9 @@ internal sealed record SessionListRequest(SessionFilter Filter, SessionOrder Ord
 /// <summary>A valid user list request.</summary>
 internal sealed record UserListRequest(UserFilter Filter, UserOrder Order, ActivityCursor? After, int Limit);
 
+/// <summary>A valid error list request.</summary>
+internal sealed record ErrorListRequest(ErrorFilter Filter, ErrorOrder Order, MetricsInterval Interval, int Limit);
+
 /// <summary>A valid request for one session's turns.</summary>
 internal sealed record SessionTurnsRequest(string SessionRef, TimeWindow Window, TraceCursor? After);
 
@@ -855,6 +947,39 @@ internal static class QueryInput
         }
 
         filter = new UserFilter { Window = shared.Window, Status = shared.Status, UserRef = shared.UserRef };
+        return null;
+    }
+
+    /// <summary>The window, step, filters, order and length of the error list.</summary>
+    public static IResult? ErrorList(IQueryCollection query, DateTimeOffset now, out ErrorListRequest request)
+    {
+        request = null!;
+        if (Metrics(query, now, out var window, out var interval) is { } windowError)
+        {
+            return windowError;
+        }
+
+        if (Kind(query, out var kind) is { } kindError)
+        {
+            return kindError;
+        }
+
+        if (Text(query, "model", MaxModelLength, out var model) is { } modelError)
+        {
+            return modelError;
+        }
+
+        if (ErrorSort(query, out var order) is { } orderError)
+        {
+            return orderError;
+        }
+
+        if (Limit(query, out var limit) is { } limitError)
+        {
+            return limitError;
+        }
+
+        request = new ErrorListRequest(new ErrorFilter { Window = window, Kind = kind, Model = model }, order, interval, limit);
         return null;
     }
 
@@ -1217,6 +1342,51 @@ internal static class QueryInput
             default:
                 return Invalid("sort", "Use costliest, busiest, failing or recent.");
         }
+    }
+
+    private static IResult? ErrorSort(IQueryCollection query, out ErrorOrder order)
+    {
+        order = ErrorOrder.Frequent;
+        if (Single(query, "sort", out var text) is { } error)
+        {
+            return error;
+        }
+
+        switch (text)
+        {
+            case null or "frequent":
+                return null;
+            case "newest":
+                order = ErrorOrder.Newest;
+                return null;
+            case "recent":
+                order = ErrorOrder.Recent;
+                return null;
+            default:
+                return Invalid("sort", "Use frequent, newest or recent.");
+        }
+    }
+
+    private static IResult? Kind(IQueryCollection query, out SpanKind? kind)
+    {
+        kind = null;
+        if (Single(query, "kind", out var text) is { } error)
+        {
+            return error;
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!SpanWireNames.TryParseKind(text, out var parsed))
+        {
+            return Invalid("kind", "Use llm, tool, retrieval, chain or agent.");
+        }
+
+        kind = parsed;
+        return null;
     }
 
     /// <summary>Where a list of sessions or users goes on, when it is ordered by latest activity.</summary>
