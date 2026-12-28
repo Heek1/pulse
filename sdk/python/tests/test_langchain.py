@@ -346,3 +346,18 @@ def test_a_model_belongs_to_its_maker_whoever_sells_it(
 
     span = sent(transport)[0]
     assert (span["provider"], span["model"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("said", "recorded"),
+    [
+        ('{"number": 7, "state": "shipped"}', {"number": 7, "state": "shipped"}),
+        ("[1, 2", "[1, 2"),
+        ("Order 7 shipped", "Order 7 shipped"),
+    ],
+)
+def test_a_tools_json_is_recorded_as_what_it_says(transport: FakeTransport, said: str, recorded: object) -> None:
+    with fake.run(HANDLER, "tool", "7", name="get_order") as used:
+        used.answer = fake.BaseMessage("tool", said, tool_call_id="call-1", status="success")
+
+    assert sent(transport)[0]["output"] == recorded

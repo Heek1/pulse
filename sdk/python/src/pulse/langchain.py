@@ -19,6 +19,7 @@ This module needs ``langchain-core``; the rest of the SDK does not.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -242,7 +243,7 @@ class PulseCallbackHandler(BaseCallbackHandler):
         if run is not None:
             # A tool called by a model answers with a message; what it says is the result.
             result = output.content if isinstance(output, BaseMessage) else _plain(output)
-            run.span.set_output(result)
+            run.span.set_output(_parsed(result))
             if get(output, "status") == "error":
                 run.span.record_error(str(result))
             _finish(run.span)
@@ -500,6 +501,16 @@ def _count(span: Span, key: str, value: Any) -> None:
 
 
 # -- content -------------------------------------------------------------------------------------
+
+
+def _parsed(value: Any) -> Any:
+    """What a tool returned: LangChain hands objects to the model as JSON text."""
+    if isinstance(value, str) and value.lstrip()[:1] in ("{", "["):
+        try:
+            return json.loads(value)
+        except (ValueError, RecursionError):
+            pass
+    return value
 
 
 def _plain(value: Any) -> Any:
