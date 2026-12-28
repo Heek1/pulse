@@ -34,6 +34,8 @@ export interface Step {
   /** The parts of `inputTokens` read from and written to the provider's prompt cache; null without the cache. */
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
+  /** How long a streamed call took to its first token; null for a call that did not stream. */
+  firstTokenMs: number | null;
   /** What Budget Guard did to this call; null when it did nothing. */
   guard: StepGuard | null;
   /** The prompt template a model call was made with; null for other steps and calls without one. */
@@ -282,6 +284,9 @@ export const SPEED: Readonly<Record<string, { firstTokenMs: number; msPerToken: 
   "gemini-2.5-flash": { firstTokenMs: 380, msPerToken: 5 },
 };
 
+/** The calls whose answer a person reads as it is written; the app streams these and waits for the others. */
+const STREAMED: ReadonlySet<string> = new Set(["draft_answer", "final_answer", "reply", "translate"]);
+
 const round8 = (value: number) => Math.round(value * 1e8) / 1e8;
 
 /** What a call costs, in US dollars, as the worker prices it: cached input at the cache prices. */
@@ -422,6 +427,7 @@ function step(ctx: Ctx, fields: Pick<Step, "kind" | "name"> & Partial<Step>): St
     outputTokens: null,
     cacheReadTokens: null,
     cacheWriteTokens: null,
+    firstTokenMs: null,
     guard: null,
     prompt: null,
     ...fields,
@@ -523,8 +529,9 @@ function call(ctx: Ctx, name: string, requested: string, input: [number, number]
     const failed = r() < (incident?.effect === "errors" ? 0.32 : 0.007);
     if (!failed) {
       const cached = CACHED_PROMPTS[name];
+      const firstTokenMs = STREAMED.has(name) ? firstTokenOf(ctx, model, outputTokens, durationMs, attempt) : null;
       if (cached === undefined) {
-        step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs, guard, prompt });
+        step(ctx, { kind: "llm", name, provider, model, inputTokens, outputTokens, durationMs, firstTokenMs, guard, prompt });
       } else {
         const miss = random(hash(ctx.seed, ctx.steps.length, attempt))() < cached.missRate;
         step(ctx, {
@@ -535,6 +542,7 @@ function call(ctx: Ctx, name: string, requested: string, input: [number, number]
           inputTokens: inputTokens + cached.tokens,
           outputTokens,
           durationMs,
+          firstTokenMs,
           guard,
           prompt,
           cacheReadTokens: miss ? 0 : cached.tokens,
@@ -567,6 +575,18 @@ function call(ctx: Ctx, name: string, requested: string, input: [number, number]
 
     ctx.cursor += int(r, 300, 1500); // back off before the retry
   }
+}
+
+/**
+ * When the first token of a streamed call arrived: the part of the call its
+ * model waits before writing, a little earlier or later than usual. It has
+ * draws of its own, so the rest of the traffic is the same with and without it.
+ */
+function firstTokenOf(ctx: Ctx, model: string, outputTokens: number, durationMs: number, attempt: number): number {
+  const speed = SPEED[model]!;
+  const waiting = speed.firstTokenMs / (speed.firstTokenMs + outputTokens * speed.msPerToken);
+  const r = random(hash(ctx.seed, ctx.steps.length, attempt, 54));
+  return Math.round(durationMs * Math.min(0.95, waiting * between(r, 0.75, 1.3)));
 }
 
 /** A step that contains the steps `run` adds; it fails when they end in a failure. */
@@ -703,6 +723,7 @@ function planTrace(minute: number, index: number, offsetMs: number, guarded: boo
     outputTokens: null,
     cacheReadTokens: null,
     cacheWriteTokens: null,
+    firstTokenMs: null,
     guard: null,
     prompt: null,
   };
@@ -1188,6 +1209,7 @@ export function stepContent(plan: TracePlan, index: number): StepContent {
         ...guardAttributes(step),
         ...cacheAttributes(step),
         ...promptAttributes(step),
+        ...firstTokenAttributes(step),
       };
       if (failed) {
         return { input: { messages: [{ role: "user", content: text }] }, output: null, attributes };
@@ -1325,6 +1347,11 @@ export function cacheAttributes(step: Step): Record<string, number> {
     "gen_ai.usage.cache_read.input_tokens": step.cacheReadTokens ?? 0,
     "gen_ai.usage.cache_creation.input_tokens": step.cacheWriteTokens ?? 0,
   };
+}
+
+/** When a streamed call's first token arrived, under the name the SDKs send (docs/decisions/0054). */
+export function firstTokenAttributes(step: Step): Record<string, number> {
+  return step.firstTokenMs === null ? {} : { "pulse.time_to_first_token_ms": step.firstTokenMs };
 }
 
 /** Every span of a trace, ready to send, content included. */

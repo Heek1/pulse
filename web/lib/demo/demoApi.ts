@@ -491,6 +491,7 @@ function spansOf(plan: TracePlan): Span[] {
       cacheReadTokens: step.cacheReadTokens,
       cacheWriteTokens: step.cacheWriteTokens,
       cacheSavedUsd: cacheSavedUsd(step),
+      firstTokenMs: step.firstTokenMs,
       guard:
         step.guard === null
           ? null
@@ -733,6 +734,7 @@ function exportLine(plan: TracePlan, content: boolean, now: number): object {
         cacheReadTokens: span.cacheReadTokens,
         cacheWriteTokens: span.cacheWriteTokens,
         cacheSavedUsd: span.cacheSavedUsd,
+        firstTokenMs: span.firstTokenMs,
         attributes: Object.keys(captured.attributes).length > 0 ? captured.attributes : null,
         ...(content ? { input: captured.input, output: captured.output } : {}),
       };
@@ -768,6 +770,9 @@ interface Acc {
   cacheSavedUsd: number;
   totalMs: number;
   bins: Uint32Array;
+  /** The calls that streamed, and the same bins for their first tokens. */
+  streamed: number;
+  firstToken: Uint32Array;
 }
 
 /** Statistics per model (and "" for all models) of one bucket. */
@@ -786,6 +791,8 @@ function emptyAcc(provider: string): Acc {
     cacheSavedUsd: 0,
     totalMs: 0,
     bins: new Uint32Array(BINS),
+    streamed: 0,
+    firstToken: new Uint32Array(BINS),
   };
 }
 
@@ -809,8 +816,10 @@ function mergeInto(target: Acc, source: Acc): void {
   target.cacheWriteTokens += source.cacheWriteTokens;
   target.cacheSavedUsd += source.cacheSavedUsd;
   target.totalMs += source.totalMs;
+  target.streamed += source.streamed;
   for (let i = 0; i < BINS; i++) {
     target.bins[i]! += source.bins[i]!;
+    target.firstToken[i]! += source.firstToken[i]!;
   }
 }
 
@@ -818,6 +827,11 @@ function mergeBucket(target: Bucket, source: Bucket): void {
   for (const [key, acc] of source) {
     mergeInto(accOf(target, key, acc.provider), acc);
   }
+}
+
+/** The bin a time falls in. */
+function binOf(ms: number): number {
+  return Math.min(BINS - 1, Math.max(0, Math.floor(Math.log(Math.max(1, ms)) / LOG_RATIO)));
 }
 
 /** Counts one model call. */
@@ -831,18 +845,23 @@ function addCall(acc: Acc, step: Step, cost: number): void {
   acc.cacheWriteTokens += step.cacheWriteTokens ?? 0;
   acc.cacheSavedUsd += cacheSavedUsd(step) ?? 0;
   acc.totalMs += step.durationMs;
-  acc.bins[Math.min(BINS - 1, Math.max(0, Math.floor(Math.log(Math.max(1, step.durationMs)) / LOG_RATIO)))]! += 1;
+  acc.bins[binOf(step.durationMs)]! += 1;
+  if (step.firstTokenMs !== null) {
+    acc.streamed += 1;
+    acc.firstToken[binOf(step.firstTokenMs)]! += 1;
+  }
 }
 
-function percentile(acc: Acc, q: number): number | null {
-  if (acc.calls === 0) {
+/** A percentile of the `count` calls in the bins; null without any. */
+function percentile(bins: Uint32Array, count: number, q: number): number | null {
+  if (count === 0) {
     return null;
   }
 
-  const rank = Math.max(1, Math.ceil(q * acc.calls));
+  const rank = Math.max(1, Math.ceil(q * count));
   let seen = 0;
   for (let i = 0; i < BINS; i++) {
-    seen += acc.bins[i]!;
+    seen += bins[i]!;
     if (seen >= rank) {
       return round(BIN_RATIO ** (i + 0.5), 2);
     }
@@ -882,8 +901,11 @@ function statsOf(acc: Acc): CallStats {
     cacheWriteTokens: acc.cacheWriteTokens,
     cacheSavedUsd: round(acc.cacheSavedUsd, 6),
     avgMs: acc.calls === 0 ? null : round(acc.totalMs / acc.calls, 2),
-    p50Ms: percentile(acc, 0.5),
-    p95Ms: percentile(acc, 0.95),
+    p50Ms: percentile(acc.bins, acc.calls, 0.5),
+    p95Ms: percentile(acc.bins, acc.calls, 0.95),
+    streamedCalls: acc.streamed,
+    firstTokenP50Ms: percentile(acc.firstToken, acc.streamed, 0.5),
+    firstTokenP95Ms: percentile(acc.firstToken, acc.streamed, 0.95),
   };
 }
 
@@ -1355,7 +1377,7 @@ function latencyOf(accs: readonly Acc[]): LatencyEstimate {
     mergeInto(merged, acc);
   }
 
-  return { calls: merged.calls, p50Ms: percentile(merged, 0.5), p95Ms: percentile(merged, 0.95) };
+  return { calls: merged.calls, p50Ms: percentile(merged.bins, merged.calls, 0.5), p95Ms: percentile(merged.bins, merged.calls, 0.95) };
 }
 
 // --- Evals ------------------------------------------------------------------------------

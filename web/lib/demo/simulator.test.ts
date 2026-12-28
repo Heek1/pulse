@@ -12,6 +12,7 @@ import {
   DOWNGRADES,
   feedbackOf,
   findTrace,
+  firstTokenAttributes,
   guardedAt,
   HOUR_MS,
   incidentsOn,
@@ -176,6 +177,18 @@ describe("the simulator", () => {
     // 800 of the input read from the cache at $0.50, and 100 written at the input price (no write price).
     expect(costUsd("gpt-4.1", 1_000, 500, 800, 100)).toBeCloseTo((100 * 2 + 800 * 0.5 + 100 * 2 + 500 * 8) / 1e6, 10);
     expect(costUsd("unknown-model", 1_000, 500)).toBe(0);
+  });
+
+  it("streams the calls whose answer a person reads, with a first token inside the call", () => {
+    const calls = plansIn(DAY + 12 * 60, 300)
+      .flatMap((plan) => plan.steps)
+      .filter((step) => step.kind === "llm" && step.status === "ok");
+    const streamed = calls.filter((step) => step.firstTokenMs !== null);
+
+    expect(new Set(streamed.map((step) => step.name))).toEqual(new Set(["draft_answer", "final_answer", "reply", "translate"]));
+    expect(streamed.every((step) => step.firstTokenMs! > 0 && step.firstTokenMs! < step.durationMs)).toBe(true);
+    expect(firstTokenAttributes(streamed[0]!)).toEqual({ "pulse.time_to_first_token_ms": streamed[0]!.firstTokenMs });
+    expect(firstTokenAttributes(calls.find((step) => step.name === "classify")!)).toEqual({});
   });
 
   it("reads the cached system prompt in most calls that send one, and writes it when it has expired", () => {
