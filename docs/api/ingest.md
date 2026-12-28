@@ -216,15 +216,21 @@ and the older names many instrumentations still send.
 | `kind` | `gen_ai.operation.name`: `chat`, `text_completion`, `generate_content`, `embeddings` → `llm`; `execute_tool` → `tool`; `invoke_agent`, `create_agent` → `agent`. Otherwise `llm` when a provider and model are set, `retrieval` when `db.system` is, else `chain` |
 | `provider` | `gen_ai.provider.name`, then `gen_ai.system`, lower-cased; `gcp.gemini`, `gcp.vertex_ai` → `google`, `azure.ai.openai` → `openai` |
 | `model` | `gen_ai.response.model`, then `gen_ai.request.model` |
-| `inputTokens`, `outputTokens` | `gen_ai.usage.input_tokens` / `output_tokens`, then `prompt_tokens` / `completion_tokens` |
+| `inputTokens`, `outputTokens` | On `llm` spans only: `gen_ai.usage.input_tokens` / `output_tokens`, then `prompt_tokens` / `completion_tokens`. An agent's span repeats the sum of its calls, so there they stay attributes |
 | `input` | `gen_ai.input.messages` (with `gen_ai.system_instructions`), then `gen_ai.prompt`, `gen_ai.prompt.N.*`, and `gen_ai.{system,user,assistant,tool}.message` events; for tools, `gen_ai.tool.call.arguments` |
 | `output` | `gen_ai.output.messages`, then `gen_ai.completion`, `gen_ai.completion.N.*` and `gen_ai.choice` events; for tools, `gen_ai.tool.call.result` |
 | `status`, `errorMessage` | Span status `ERROR`; the status message, then the `exception` event's `exception.message`, then `error.type` |
 | `attributes` | The span's other attributes and the resource's `service.name`, up to 64; the cache counts under [Prompt caching](#prompt-caching) are priced from here |
-| `trace.name` | The root span's name |
+| `trace.name` | `gen_ai.agent.name` when the root span is an agent, else the root span's name |
 | `trace.userRef`, `trace.sessionRef` | `user.id` (or `enduser.id`), `session.id` (or `gen_ai.conversation.id`), on any span |
 | `trace.tags` | `pulse.tags`: a string array, or one comma-separated string |
 | `trace.metadata` | The resource's `service.name`, `service.version`, `deployment.environment.name`, `telemetry.sdk.language` |
+
+Spans of the Vercel AI SDK before version 7 use `ai.*` names. Pulse reads those
+too: the call, its prompt, answer and tool calls, tokens, cached tokens and time
+to first token, `ai.telemetry.functionId` as the trace's name, and `userId` and
+`sessionId` from its telemetry metadata. Request headers and embedding vectors
+are left out.
 
 JSON sent as a string attribute (as `gen_ai.input.messages` usually is) is
 stored as JSON. Instrumentations record message content only when asked to,
