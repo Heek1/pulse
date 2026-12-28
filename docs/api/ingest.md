@@ -102,6 +102,20 @@ The `pulse.usage.cache_read_tokens` and `pulse.usage.cache_write_tokens`
 attributes of SDK 0.1 are not read, because their `inputTokens` left the
 cached tokens out for Anthropic.
 
+### Time to first token
+
+For a streamed call, send how long the first token took as an attribute of its
+`llm` span ([decision 0054](../decisions/0054-time-to-first-token.md)):
+
+| Attribute | Value |
+|---|---|
+| `pulse.time_to_first_token_ms` | Milliseconds from the start of the call to its first token |
+
+`gen_ai.response.time_to_first_chunk` and
+`gen_ai.client.operation.time_to_first_chunk` (seconds) and
+`ai.response.msToFirstChunk` (milliseconds) are read too. A value that is
+negative or longer than the call is ignored.
+
 ## OpenTelemetry (OTLP)
 
 Apps already instrumented with OpenTelemetry can send to Pulse without the SDK,

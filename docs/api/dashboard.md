@@ -727,9 +727,10 @@ GET /v1/projects/0193…/traces/4bf92f3577b34da6a3ce929d0e0e4736?at=2026-12-02T1
     { "spanId": "0000000000000001", "parentSpanId": null, "depth": 0, "kind": "agent", "name": "answer_ticket",
       "startedAt": "…", "endedAt": "…", "durationMs": 3000, "status": "ok", "errorMessage": null,
       "provider": null, "model": null, "inputTokens": null, "outputTokens": null, "costUsd": null,
-      "cacheReadTokens": null, "cacheWriteTokens": null, "cacheSavedUsd": null, "guard": null, "prompt": null },
+      "cacheReadTokens": null, "cacheWriteTokens": null, "cacheSavedUsd": null, "firstTokenMs": null,
+      "guard": null, "prompt": null },
     { "spanId": "0000000000000002", "parentSpanId": "0000000000000001", "depth": 1, "kind": "llm", "…": "…",
-      "model": "gpt-4.1-mini",
+      "model": "gpt-4.1-mini", "firstTokenMs": 412.5,
       "guard": { "action": "downgrade", "reason": "exceeded", "period": "day", "requestedModel": "gpt-4.1" },
       "prompt": { "name": "answer_ticket", "version": "4" } }
   ],
@@ -754,6 +755,10 @@ from and written to the provider's prompt cache, and `cacheSavedUsd` is what
 the cache saved against the plain input price, negative when it wrote more than
 it read ([decision 0042](../decisions/0042-prompt-cache-pricing.md)). All three
 are `null` for a call that did not use the cache.
+
+`firstTokenMs` is how long a streamed model call took to send its first token
+([decision 0054](../decisions/0054-time-to-first-token.md)). It is `null` for a
+call that did not stream, and for calls stored before Pulse read it.
 
 `guard` says what Budget Guard did to the call, read from the `pulse.guard.*`
 attributes the SDK sets, or is `null`. `action` is `warn`, `downgrade` or
@@ -900,7 +905,8 @@ GET /v1/projects/0193…/metrics/models?from=2026-12-02T11:00:00Z&to=2026-12-02T
   "from": "2026-12-02T11:00:00Z", "to": "2026-12-02T12:00:00Z", "interval": "15m",
   "totals": { "calls": 14, "errors": 1, "inputTokens": 14000, "outputTokens": 5000, "costUsd": 0.124,
               "cacheReadTokens": 6000, "cacheWriteTokens": 1000, "cacheSavedUsd": 0.0218,
-              "avgMs": 964.29, "p50Ms": 663.98, "p95Ms": 1878.02 },
+              "avgMs": 964.29, "p50Ms": 663.98, "p95Ms": 1878.02,
+              "streamedCalls": 9, "firstTokenP50Ms": 331.99, "firstTokenP95Ms": 663.98 },
   "series": [ { "at": "2026-12-02T11:00:00Z", "stats": { "calls": 5, "…": "…" } } ],
   "models": [
     { "provider": "anthropic", "model": "claude-opus-5-5", "totals": { "…": "…" }, "series": [ … ] },
@@ -917,6 +923,10 @@ of the exact value; `avgMs` is exact; they are `null` without calls.
 `cacheReadTokens`, `cacheWriteTokens` and `cacheSavedUsd` add up what the
 prompt cache read, wrote and saved (as for [one trace](#one-trace)); they are
 `0` without cached calls.
+
+`streamedCalls` counts the calls whose time to the first token is known, and
+`firstTokenP50Ms` and `firstTokenP95Ms` are percentiles over those calls, as
+exact as the latency ones; they are `null` when no call streamed.
 
 ### Privacy Shield metrics
 
@@ -1142,11 +1152,11 @@ each export is recorded in the audit log as `data.exported`.
           {"spanId":"0000000000000002","parentSpanId":"0000000000000001","kind":"llm","name":"chat.completions",
            "startedAt":"…","endedAt":"…","status":"error","errorMessage":"rate limited","provider":"openai",
            "model":"gpt-4.1-2025-04-14","inputTokens":1000,"outputTokens":500,"costUsd":0.006,
-           "cacheReadTokens":null,"cacheWriteTokens":null,"cacheSavedUsd":null,
+           "cacheReadTokens":null,"cacheWriteTokens":null,"cacheSavedUsd":null,"firstTokenMs":null,
            "attributes":{"temperature":0.2},"input":{…},"output":{…}}]}
 ```
 
-Spans carry the same cache fields as [one trace](#one-trace). `feedback` is
+Spans carry the same cache fields and `firstTokenMs` as [one trace](#one-trace). `feedback` is
 `null` for a trace nobody rated.
 
 | Parameter | |
