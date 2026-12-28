@@ -40,7 +40,9 @@ public static class GenAiSpans
         ["azure.ai.openai"] = "openai",
         ["az.ai.openai"] = "openai",
         ["mistral_ai"] = "mistral",
+        ["mistralai"] = "mistral",
         ["x_ai"] = "xai",
+        ["x-ai"] = "xai",
     };
 
     // Indexed message attributes, as OpenLLMetry writes them: gen_ai.prompt.0.content.
@@ -53,7 +55,9 @@ public static class GenAiSpans
         var attributes = Index(span.Attributes);
         var operation = String(attributes, "gen_ai.operation.name");
         var provider = Provider(String(attributes, "gen_ai.provider.name") ?? String(attributes, "gen_ai.system"));
-        var model = Model(String(attributes, "gen_ai.response.model") ?? String(attributes, "gen_ai.request.model"));
+        var requested = Model(String(attributes, "gen_ai.request.model"));
+        var model = Model(String(attributes, "gen_ai.response.model") ?? requested);
+        (provider, model) = Resold(provider, model, requested);
         var kind = Kind(operation, provider, model, attributes);
         var name = Clean(span.Name, IngestLimits.MaxNameLength) ?? Clean(operation, IngestLimits.MaxNameLength) ?? "span";
         var (input, output) = Content(kind, attributes, span.Events);
@@ -114,6 +118,28 @@ public static class GenAiSpans
 
         provider = Providers.GetValueOrDefault(provider, provider);
         return IsToken(provider, IngestLimits.MaxProviderLength) ? provider : null;
+    }
+
+    /// <summary>
+    /// A gateway sells other providers' models under names such as <c>openai/gpt-5</c>.
+    /// The name says whose model it is, and so whose price applies.
+    /// </summary>
+    private static (string? Provider, string? Model) Resold(string? provider, string? model, string? requested)
+    {
+        if (provider is not ("gateway" or "openrouter"))
+        {
+            return (provider, model);
+        }
+
+        var slash = model?.IndexOf('/', StringComparison.Ordinal) ?? -1;
+        if (slash > 0)
+        {
+            return (Provider(model![..slash]), Model(model[(slash + 1)..]));
+        }
+
+        // The response can name the model alone.
+        var owner = requested?.IndexOf('/', StringComparison.Ordinal) ?? -1;
+        return owner > 0 ? (Provider(requested![..owner]), model) : (provider, model);
     }
 
     private static string? Model(string? value)
