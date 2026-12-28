@@ -57,11 +57,11 @@ export function get(value: unknown, ...path: string[]): unknown {
   return current;
 }
 
-const items = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const int = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
-const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+export const items = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+export const int = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
+export const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
-function set(span: Span, key: string, value: unknown): void {
+export function set(span: Span, key: string, value: unknown): void {
   if (typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
     span.setAttribute(key, value);
   }
@@ -72,13 +72,13 @@ const CACHE_WRITE = "gen_ai.usage.cache_creation.input_tokens";
 const CACHE_WRITE_LONG = "pulse.usage.cache_creation.long_input_tokens";
 
 /** Prompt-cache counts, each a part of the span's input tokens; Pulse prices them at the cache rates. */
-function cache(span: Span, read: unknown, written?: unknown, writtenLong?: unknown): void {
+export function cache(span: Span, read: unknown, written?: unknown, writtenLong?: unknown): void {
   set(span, CACHE_READ, int(read));
   set(span, CACHE_WRITE, int(written));
   set(span, CACHE_WRITE_LONG, int(writtenLong));
 }
 
-function parameters(span: Span, source: Params, names: Readonly<Record<string, string>>): void {
+export function parameters(span: Span, source: Params, names: Readonly<Record<string, string>>): void {
   for (const [key, attribute] of Object.entries(names)) {
     set(span, attribute, source[key]);
   }
@@ -90,11 +90,11 @@ function model(span: Span, value: unknown): void {
   }
 }
 
-function dropUndefined(values: Record<string, unknown>): Record<string, unknown> {
+export function dropUndefined(values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined && value !== null));
 }
 
-function message(content: string | null, toolCalls: ToolCall[]): Record<string, unknown> {
+export function message(content: string | null, toolCalls: ToolCall[]): Record<string, unknown> {
   return toolCalls.length > 0 ? { role: "assistant", content, tool_calls: toolCalls } : { role: "assistant", content };
 }
 
