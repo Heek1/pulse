@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import type { CallStats, Session, Trace, User } from "../api/types";
+import type { CallStats, ErrorGroup, Session, Trace, User } from "../api/types";
 import { createDemoApi, DEMO_ORGANIZATION_ID, DEMO_PROJECT_ID, defaultInterval } from "./demoApi";
 import { DEMO_RULES } from "./alerts";
-import { DAY_MS, DOWNGRADES, HOUR_MS, incidentsOn, MINUTE_MS, PRICES } from "./simulator";
+import { DAY_MS, DOWNGRADES, HOUR_MS, incidentsOn, MINUTE_MS, PRICES, releaseOn } from "./simulator";
 
 /** Wednesday 2 December 2026, 15:30:12.345 UTC. */
 const NOW = Date.UTC(2026, 11, 2, 15, 30, 12, 345);
@@ -709,6 +709,85 @@ describe("model metrics", () => {
 
     expect((await failure(api.modelMetrics(P, { ...week, interval: "1m" }))).field("interval")).toBeDefined();
     expect((await failure(api.modelMetrics(P, { ...week, interval: "2h" as never }))).field("interval")).toBeDefined();
+  });
+});
+
+describe("errors", () => {
+  const day = { from: iso(NOW - DAY_MS), to: iso(NOW) };
+  const release = releaseOn(Math.floor(NOW / DAY_MS));
+
+  it("count every failure once, where it started", async () => {
+    const [list, failed] = await Promise.all([api.errors(P, day), api.traceTotals(P, { ...day, status: "error" })]);
+
+    expect(list.items.length).toBe(list.totals.groups);
+    expect(list.items.reduce((sum, e) => sum + e.errors, 0)).toBe(list.totals.errors);
+    expect(list.series.reduce((sum, p) => sum + p.errors, 0)).toBe(list.totals.errors);
+    // Retried calls fail without failing their trace, so more traces have an error than failed.
+    expect(list.totals.traces).toBeGreaterThanOrEqual(failed.errorTraces - 1);
+    expect(list.totals.errors).toBeLessThan(list.totals.traces * 1.1);
+    expect(list.items.every((e) => e.trend.length === 24 && e.trend.reduce((a, b) => a + b, 0) === e.errors)).toBe(true);
+    // The steps around a failure fail with it, and are not errors of their own.
+    expect(list.items.filter((e) => e.kind === "agent" || e.kind === "chain")).toEqual([]);
+  });
+
+  it("group what differs only in a record's number, and know the day's release from older errors", async () => {
+    const list = await api.errors(P, { ...day, sort: "newest" });
+
+    const broken = list.items[0]!;
+    expect(broken).toMatchObject({ name: release.step, isNew: true });
+    expect(broken.message).toMatch(new RegExp(`^KeyError: record \\d{5} has no field "${release.field}"$`));
+    expect(broken.errors).toBeGreaterThan(5);
+    expect(Date.parse(broken.firstSeenAt)).toBeGreaterThanOrEqual(release.startMinute * MINUTE_MS);
+    expect(list.totals.newGroups).toBe(list.items.filter((e) => e.isNew).length);
+    const refunds = list.items.find((e) => e.name === "issue_refund")!;
+    expect(refunds.isNew).toBe(false);
+    expect(Date.parse(refunds.firstSeenAt)).toBeLessThan(NOW - 20 * DAY_MS);
+  });
+
+  it("can be sorted and narrowed", async () => {
+    const [frequent, recent, tools, model] = await Promise.all([
+      api.errors(P, { ...day, limit: 3 }),
+      api.errors(P, { ...day, sort: "recent" }),
+      api.errors(P, { ...day, kind: "tool" }),
+      api.errors(P, { ...day, model: "gpt-4.1" }),
+    ]);
+
+    const descending = (values: number[]) => expect(values).toEqual([...values].sort((a, b) => b - a));
+    expect(frequent.items).toHaveLength(3);
+    descending(frequent.items.map((e) => e.errors));
+    descending(recent.items.map((e) => Date.parse(e.lastSeenAt)));
+    expect(tools.items.every((e) => e.kind === "tool")).toBe(true);
+    expect(model.items.length).toBeGreaterThan(0);
+    expect(model.items.every((e) => e.models.join() === "gpt-4.1")).toBe(true);
+  });
+
+  it("open on the traces they happened in", async () => {
+    const list = await api.errors(P, day);
+    const first = list.items[0] as ErrorGroup;
+    const detail = await api.error(P, first.id, day);
+
+    expect(detail.error).toEqual(first);
+    expect(detail.occurrences).toHaveLength(Math.min(50, first.errors));
+    expect(detail.occurrences[0]).toMatchObject({ ...first.latest, message: first.message });
+    const trace = await api.trace(P, first.latest.traceId);
+    const named = trace.spans.filter((s) => typeof s.errorId === "string");
+    expect(named.map((s) => [s.spanId, s.errorId])).toContainEqual([first.latest.spanId, first.id]);
+    expect(trace.spans.filter((s) => s.status === "error").length).toBeGreaterThan(named.length);
+  });
+
+  it("are not called new when the window reaches as far back as the project", async () => {
+    const list = await api.errors(P, { from: iso(NOW - 30 * DAY_MS), to: iso(NOW - 29 * DAY_MS) });
+    expect(list.totals.newGroups).toBeNull();
+    expect(list.items.every((e) => e.isNew === null)).toBe(true);
+  });
+
+  it("answer as the API does to what it cannot read", async () => {
+    expect((await failure(api.errors("other", day))).status).toBe(404);
+    expect((await failure(api.error(P, "0".repeat(32), day))).status).toBe(404);
+    expect((await failure(api.errors(P, { ...day, sort: "loudest" as never }))).fields).toHaveProperty("sort");
+    expect((await failure(api.errors(P, { ...day, kind: "robot" as never }))).fields).toHaveProperty("kind");
+    expect((await failure(api.errors(P, { ...day, limit: 0 }))).fields).toHaveProperty("limit");
+    expect((await failure(api.errors(P, { ...day, interval: "1m" }))).fields).toHaveProperty("interval");
   });
 });
 
