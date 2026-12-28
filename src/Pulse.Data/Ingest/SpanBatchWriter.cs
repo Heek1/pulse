@@ -77,11 +77,11 @@ public sealed partial class SpanBatchWriter(
                 // Cache counts travel as attributes (docs/decisions/0042); they change the price of part of the input.
                 var cache = CacheUsage.From(span.Attributes, span.InputTokens);
                 var price = book.Price(span.Provider, span.Model, span.InputTokens, span.OutputTokens, cache, span.StartedAt);
-                // So does the prompt the call ran with (docs/decisions/0048); a malformed one is left out.
-                // And how long a streamed call took to its first token (docs/decisions/0054).
+                // So does the time a streamed call took to its first token (docs/decisions/0054).
                 var firstToken = span.Kind == SpanKind.Llm
                     ? FirstToken.From(span.Attributes, (span.EndedAt - span.StartedAt).TotalMilliseconds)
                     : null;
+                // And the prompt the call ran with (docs/decisions/0048); a malformed one is left out.
                 rows.Add(new SpanRow(
                     key, span, price?.Cost, cache, cache.IsEmpty ? null : price?.CacheSaved, PromptRef.From(span.Attributes), firstToken));
                 if (span.Trace is { } trace)
