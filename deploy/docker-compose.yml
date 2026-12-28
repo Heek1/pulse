@@ -1,6 +1,10 @@
 # Pulse local stack: PostgreSQL, Redis, the API, the worker and the dashboard.
 #
 #   docker compose up -d --build        (from the repository root)
+#
+# --build makes the images from this source. Without it, Compose downloads the
+# released ones (docs/decisions/0053): the newest, or the one PULSE_VERSION names.
+#
 #   open http://localhost:3000          # dashboard
 #   curl http://localhost:8080/readyz   # API
 #   curl http://localhost:8081/readyz   # worker
@@ -58,7 +62,7 @@ services:
   # One-shot: applies migrations, creates partitions, loads model prices, exits.
   migrate:
     <<: *pulse-service
-    image: pulse-worker:local
+    image: ghcr.io/heek1/pulse-worker:${PULSE_VERSION:-latest}
     build:
       context: ..
       dockerfile: Dockerfile
@@ -111,7 +115,7 @@ services:
 
   api:
     <<: *pulse-service
-    image: pulse-api:local
+    image: ghcr.io/heek1/pulse-api:${PULSE_VERSION:-latest}
     build:
       context: ..
       dockerfile: Dockerfile
@@ -143,7 +147,7 @@ services:
 
   worker:
     <<: *pulse-service
-    image: pulse-worker:local
+    image: ghcr.io/heek1/pulse-worker:${PULSE_VERSION:-latest}
     build:
       context: ..
       dockerfile: Dockerfile
@@ -155,7 +159,7 @@ services:
   # The dashboard. It forwards /auth/* and /v1/* to the API, so the browser
   # talks to one origin; PULSE_PUBLIC_URL must be the address you open it at.
   web:
-    image: pulse-web:local
+    image: ghcr.io/heek1/pulse-web:${PULSE_VERSION:-latest}
     build:
       context: ../web
     restart: unless-stopped
